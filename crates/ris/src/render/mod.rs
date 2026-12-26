@@ -25,6 +25,7 @@ pub mod merge_line;
 pub mod metrics;
 mod progress;
 pub mod push;
+mod records;
 mod report;
 mod show;
 mod state_style;
@@ -36,8 +37,9 @@ mod work;
 pub use backlog::backlog;
 pub use decisions::decisions;
 pub use progress::{GOAL_START, PROGRESS_EVENTS, progress, progress_page};
+pub use records::record;
 pub use report::{Tally, report, report_data, tally};
-pub use show::show;
+pub use show::{show, show_evidence};
 pub use summary::{phase_state, summary};
 pub use work::{Firsts, Showing, work_page};
 

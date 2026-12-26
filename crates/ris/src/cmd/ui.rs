@@ -180,6 +180,13 @@ fn hold_window(p: &Project, actor: &Actor, view: View) -> Result<Output, CliErro
     // The person's latest leap, which the log says when to read back
     // from the repository.
     let (first_leap, latest_leap) = follow_log(ris::leap_view::follower(Project::open(&p.root)?));
+    // The records an id on any view opens, as `ris show` gives them to
+    // the actor the window is opened as: the page follows when they were
+    // read, and looks each up by its id.
+    let (first_records, latest_records) = follow_log(ris::records::follower(
+        Project::open(&p.root)?,
+        actor.clone(),
+    ));
     let nonce = nonce()?;
     let page = ris::render::work_page(
         &ris::render::Firsts {
@@ -189,6 +196,7 @@ fn hold_window(p: &Project, actor: &Actor, view: View) -> Result<Output, CliErro
             backlog: &first_backlog,
             decisions: &first_decisions,
             metrics: &first_metrics,
+            records: first_records.document(),
         },
         view,
         &ris::render::Showing {
@@ -197,6 +205,7 @@ fn hold_window(p: &Project, actor: &Actor, view: View) -> Result<Output, CliErro
         },
     );
     let (root, actor) = (p.root.clone(), actor.clone());
+    let held_records = latest_records.clone();
     let served = ris_window::Served {
         page,
         nonce,
@@ -217,7 +226,14 @@ fn hold_window(p: &Project, actor: &Actor, view: View) -> Result<Output, CliErro
             ris_window::Live::new(&format!("/{}", ris::metrics_view::ASKS), move || {
                 latest_metrics.get()
             }),
+            ris_window::Live::new(&format!("/{}", ris::records::ASKS), move || {
+                latest_records.get()
+            }),
         ],
+        lookups: vec![ris_window::Lookup::new(
+            &format!("/{}", ris::records::ONE),
+            move |id| ris::records::lookup(&held_records, id),
+        )],
         acts: vec![ris_window::Act::new(
             &format!("/{}", ris::act::ASKS),
             move |asked| act(&root, &actor, asked),

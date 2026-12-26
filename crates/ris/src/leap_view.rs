@@ -136,7 +136,12 @@ impl Default for Reader {
 }
 
 impl Build<schema::LeapView> for Reader {
-    fn build(self, p: &Project, l: &Loaded, at: u64) -> (Self, Result<schema::LeapView, CliError>) {
+    fn build(
+        self,
+        p: &Project,
+        l: &std::sync::Arc<Loaded>,
+        at: u64,
+    ) -> (Self, Result<schema::LeapView, CliError>) {
         let seen = shown(l);
         if let Some((was, read)) = &self.read
             && *was == seen

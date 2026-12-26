@@ -80,6 +80,57 @@
     color: var(--text);
   }
   #map-none.stale, #map-none.failed { color: var(--deleted); }
+  /* The record an id on any view names, beside the view and above it
+     (`records.js`). */
+  #record {
+    position: fixed;
+    top: var(--top); right: 0; bottom: 0;
+    width: min(46vw, 760px);
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    background: #080a14;
+    border-left: 1px solid var(--line);
+    box-shadow: -14px 0 36px rgba(0, 0, 0, 0.55), -1px 0 14px rgba(0, 229, 255, 0.12);
+  }
+  #record[hidden] { display: none; }
+  #record-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  #record-named { flex: 1; min-width: 0; }
+  #record-id { color: var(--text); font-weight: 600; }
+  #record-built { color: var(--faint); }
+  #record-built.stale, #record-built.failed { color: var(--deleted); }
+  #record-close {
+    flex: none;
+    font: inherit;
+    color: var(--faint);
+    background: transparent;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 2px 8px;
+    cursor: pointer;
+  }
+  #record-close:hover, #record-close:focus-visible {
+    color: var(--modified);
+    border-color: var(--modified);
+    outline: none;
+  }
+  #record-body {
+    flex: 1;
+    overflow: auto;
+    margin: 0;
+    padding: 12px 14px;
+    color: var(--text);
+    font-size: 12px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
 </style>
 </head>
 <body class="listing" data-view="/*VIEW*/">
@@ -90,7 +141,7 @@
   <button id="tab-backlog" type="button" role="tab" aria-selected="false" aria-controls="backlog-view" tabindex="-1">Backlog</button>
   <button id="tab-decisions" type="button" role="tab" aria-selected="false" aria-controls="decisions-view" tabindex="-1">Decisions</button>
   <button id="tab-metrics" type="button" role="tab" aria-selected="false" aria-controls="metrics-view" tabindex="-1">Metrics</button>
-  <span>&#x2190; &#x2192; move between them</span>
+  <span>&#x2190; &#x2192; move between them; click an id to read it</span>
   <span id="hint-leap" hidden>n p: the next and the previous place; k: nothing is wrong here; w: say what is wrong here</span>
   <span id="hint-decisions" hidden>n p: the next and the previous decision; l: the other list; f: the filters</span>
   <span id="hint-metrics" hidden>n p: the next and the previous phase</span>
@@ -116,11 +167,22 @@
 <div id="metrics-view" role="tabpanel" aria-labelledby="tab-metrics" hidden>
 <!--METRICS_BODY-->
 </div>
+<aside id="record" aria-label="The record an id names" hidden>
+  <div id="record-head">
+    <div id="record-named">
+      <div id="record-id"></div>
+      <div id="record-built"></div>
+    </div>
+    <button id="record-close" type="button" title="Close the record (Esc)">esc &#x2715;</button>
+  </div>
+  <pre id="record-body" tabindex="0"></pre>
+</aside>
 <script id="progress-data" type="application/json">/*PROGRESS_DATA*/</script>
 <script id="leap-data" type="application/json">/*LEAP_DATA*/</script>
 <script id="backlog-data" type="application/json">/*BACKLOG_DATA*/</script>
 <script id="decisions-data" type="application/json">/*DECISIONS_DATA*/</script>
 <script id="metrics-data" type="application/json">/*METRICS_DATA*/</script>
+<script id="records-data" type="application/json">/*RECORDS_DATA*/</script>
 <script id="work-acts-as" type="application/json">/*ACTS_AS*/</script>
 <script id="work-map-data" type="application/json">/*MAP_DATA*/</script>
 <script nonce="/*NONCE*/">/*D3*/</script>
@@ -128,6 +190,7 @@
 <script nonce="/*NONCE*/">/*ACT*/</script>
 <script nonce="/*NONCE*/">/*SHARED*/</script>
 <script nonce="/*NONCE*/">/*CODE*/</script>
+<script nonce="/*NONCE*/">/*RECORDS*/</script>
 <script nonce="/*NONCE*/">/*PROGRESS_SCRIPT*/</script>
 <script nonce="/*NONCE*/">/*MAP_SCRIPT*/</script>
 <script nonce="/*NONCE*/">/*LEAP_SCRIPT*/</script>

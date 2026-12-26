@@ -134,6 +134,36 @@ impl Live {
     }
 }
 
+/// Documents a page shown by [`show_live`] finds beside itself, one for
+/// each key, as each is at each request: the path they are served
+/// under, and the function that gives the one for a key.
+pub struct Lookup {
+    under: String,
+    data: Box<dyn Fn(&str) -> String + Send + Sync>,
+}
+
+impl Lookup {
+    /// Documents served at `under`, a slash and a key (`/record/I-7`
+    /// for `/record`), each answered with what `data` gives for the key
+    /// at that moment: the rest of the request's path after that slash,
+    /// as the request has it.
+    ///
+    /// `data` is called while the window answers the web view, so it
+    /// looks up what the program already holds, as a [`Live`] document's
+    /// function does.
+    pub fn new(under: &str, data: impl Fn(&str) -> String + Send + Sync + 'static) -> Self {
+        Self {
+            under: format!("{under}/"),
+            data: Box::new(data),
+        }
+    }
+
+    /// The key a request's `path` asks for under this, if it is one.
+    fn key<'a>(&self, path: &'a str) -> Option<&'a str> {
+        path.strip_prefix(self.under.as_str())
+    }
+}
+
 /// One thing a page shown by [`show_live`] may ask the program to do:
 /// the path it is asked for at, and the function that does it.
 pub struct Act {
@@ -163,7 +193,8 @@ impl Act {
 }
 
 /// What [`show_live`] serves: the page, the nonce its script elements
-/// carry, the documents it follows and the acts it may ask for.
+/// carry, the documents it follows, those it looks up by a key and the
+/// acts it may ask for.
 pub struct Served {
     /// The page, self-contained.
     pub page: String,
@@ -173,6 +204,7 @@ pub struct Served {
     /// can know.
     pub nonce: String,
     pub live: Vec<Live>,
+    pub lookups: Vec<Lookup>,
     pub acts: Vec<Act>,
 }
 
@@ -232,10 +264,13 @@ fn acted<T>(act: &Act, request: &Request<T>) -> Answer {
 /// (a `POST` that says what is asked; anything else is refused); for
 /// the path of one of `served.live`, what that document's function
 /// gives at that moment, as JSON and never to be kept by the web view;
-/// for anything else, what [`respond`] answers. A function is called
-/// once for each request for its path and for no other. The page's own
-/// path is always the page's, a path that is an act's is never a
-/// document's, and of two at one path the first answers.
+/// for a path under one of `served.lookups`, what its function gives
+/// for the key the path asks for, as a document is answered; for
+/// anything else, what [`respond`] answers. A function is called once
+/// for each request for its path and for no other. The page's own path
+/// is always the page's, a path that is an act's is never a document's,
+/// a path that is a document's is never looked up, and of two at one
+/// path the first answers.
 pub fn respond_live<T>(served: &Served, request: &Request<T>) -> Answer {
     let path = request.uri().path();
     if path == "/" {
@@ -251,8 +286,15 @@ pub fn respond_live<T>(served: &Served, request: &Request<T>) -> Answer {
     if let Some(act) = served.acts.iter().find(|a| a.path == path) {
         return acted(act, request);
     }
-    match served.live.iter().find(|l| l.path == path) {
-        Some(asked) => json((asked.data)()),
+    if let Some(asked) = served.live.iter().find(|l| l.path == path) {
+        return json((asked.data)());
+    }
+    match served
+        .lookups
+        .iter()
+        .find_map(|l| l.key(path).map(|key| (l, key)))
+    {
+        Some((lookup, key)) => json((lookup.data)(key)),
         None => respond(&served.page, request),
     }
 }

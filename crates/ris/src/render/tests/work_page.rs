@@ -408,6 +408,7 @@ impl Docs {
             backlog: backlog("Later work."),
             decisions: decisions(),
             metrics: metrics(),
+            records: records(),
         }
     }
 
@@ -475,12 +476,17 @@ fn open_as(docs: &Docs, address: &str, view: View, acts_as: Option<&Actor>) -> P
         ("backlog-data", &docs.backlog),
         ("decisions-data", &docs.decisions),
         ("metrics-data", &docs.metrics),
+        ("records-data", &docs.records),
     ] {
         page.act(&format!(
             "document.getElementById('{id}').textContent = {};",
             Value::String(doc.to_string())
         ));
     }
+    // The records' pane is the shell's, run as it is, asking the stand-in
+    // for each record.
+    page.act(&record_stand_in());
+    page.act(crate::records::SCRIPT);
     page.act(&format!(
         "window.location.hash = {};",
         Value::String(address.to_owned())
@@ -604,6 +610,8 @@ fn only_the_template_s_own_places_are_filled() {
         "/*STATES*/",
         "/*D3*/",
         "/*FOLLOW*/",
+        "/*RECORDS*/",
+        "/*RECORDS_DATA*/",
     ] {
         assert!(!html.contains(marker), "{marker} is filled");
     }
@@ -632,10 +640,14 @@ fn the_page_is_made_of_the_five_pages_parts() {
         "metrics-head",
         "metrics-phases",
         "metrics-detail",
+        "record",
+        "record-body",
+        "records-data",
     ] {
         assert_eq!(html.matches(&format!("id=\"{id}\"")).count(), 1, "{id}");
     }
     assert!(html.contains(crate::follow::SCRIPT));
+    assert_eq!(html.matches(crate::records::SCRIPT).count(), 1);
     // The states' colours are stated once for the views that draw one.
     assert_eq!(html.matches(crate::render::state_style::STATES).count(), 1);
     assert!(html.contains("var drawMap = function (doc, open) {"));
@@ -684,6 +696,7 @@ fn the_test_documents_fit_the_schema() {
     fits("backlog", &backlog("Later work."));
     fits("decisions", &decisions());
     fits("metrics", &metrics());
+    fits("records", &records());
 }
 
 #[test]
@@ -716,7 +729,8 @@ fn each_view_draws_its_own_document_and_asks_for_it_at_its_own_path() {
             crate::leap_view::ASKS,
             crate::map_live::ASKS,
             crate::metrics_view::ASKS,
-            crate::progress::ASKS
+            crate::progress::ASKS,
+            crate::records::ASKS
         ])
     );
 
@@ -2548,9 +2562,9 @@ fn the_view_says_who_it_acts_as_and_offers_no_control_where_nothing_acts() {
 /// Every script element of the page that is run carries the nonce the
 /// page was written for, which is what the window's policy lets run:
 /// the library, the two scripts that ask the window, the two the views
-/// share, the six views' and the shell's. The elements that hold data
-/// carry none and are not run, and no text of a document is where a
-/// nonce is written.
+/// share, the records' pane, the six views' and the shell's. The
+/// elements that hold data carry none and are not run, and no text of a
+/// document is where a nonce is written.
 #[test]
 fn each_script_that_is_run_carries_the_nonce_and_no_document_does() {
     let marked = "/*NONCE*/ <script nonce=\"/*NONCE*/\">";
@@ -2559,15 +2573,15 @@ fn each_script_that_is_run_carries_the_nonce_and_no_document_does() {
         ..Docs::of(&progress(marked), &first_map())
     }
     .page(View::Progress);
-    assert_eq!(html.matches(run_tag().as_str()).count(), 12);
-    assert_eq!(html.matches("<script").count(), 12 + 7);
+    assert_eq!(html.matches(run_tag().as_str()).count(), 13);
+    assert_eq!(html.matches("<script").count(), 13 + 8);
     assert_eq!(
         html.matches("<script id=").count(),
-        7,
+        8,
         "each of the others holds data"
     );
-    assert_eq!(html.matches("type=\"application/json\">").count(), 7);
-    assert_eq!(html.matches(NONCE).count(), 12);
+    assert_eq!(html.matches("type=\"application/json\">").count(), 8);
+    assert_eq!(html.matches(NONCE).count(), 13);
     assert!(html.contains(crate::act::SCRIPT));
 }
 
@@ -3308,4 +3322,290 @@ fn the_view_follows_the_reader_and_the_document_and_asks_nothing_where_nothing_a
     page.act("__key('k'); __key('w');");
     let s = leap_state(&page);
     assert_eq!((&s["acted"], &s["focused"]), (&json!(""), &Value::Null));
+}
+
+/// The evidence of the failed run of a check in [`records`], and what it
+/// holds.
+const EVIDENCE: &[u8] = b"error: it failed\n";
+
+/// The records of a log with one of each kind of id: the phase P-1, its
+/// item I-1, a decision about I-1, an action that blocks it, a message
+/// about it, and the evidence of a failed run of its check, as the
+/// window holds them for the person, read at the time `AT`.
+fn held_records() -> crate::records::Held {
+    use crate::written::{add, agent, claim, loaded, open, raise, raise_action, send};
+    use ris_core::command::{Command, Tag};
+    use ris_core::ids::{CheckId, EvidenceId, Hash};
+    let l = loaded([
+        open("show the work"),
+        add("The work.", Tag::Open),
+        claim(1, "finch"),
+        Command::CheckRan {
+            item: ItemId(1),
+            check: CheckId("build".into()),
+            passed: false,
+            evidence: EvidenceId(Hash::ZERO),
+        },
+        raise(
+            agent("finch"),
+            Some(1),
+            ris_core::primitives::DecisionClass::Mechanical,
+            "Which way?",
+            &["this", "that"],
+        ),
+        raise_action("grant access", "the seat can read it", &[1], &[]),
+        send(agent("finch"), "wren", Some(1), "over to you"),
+    ]);
+    let evidence = vec![(EvidenceId(Hash::ZERO), EVIDENCE.to_vec())];
+    crate::records::held(std::sync::Arc::new(l), evidence, Actor::Person, AT)
+}
+
+/// What the page follows of [`held_records`].
+fn records() -> Value {
+    serde_json::to_value(held_records()).unwrap()
+}
+
+/// What the window answers when the page asks for the record `asked`
+/// names in [`held_records`].
+fn record_answer(asked: &str) -> Value {
+    serde_json::to_value(crate::records::answer(&held_records(), asked)).unwrap()
+}
+
+/// The web view's stand-in for the page's requests for a record: it
+/// notes each address asked for, and answers one under
+/// `crate::records::ONE` from `__recordAnswers`, by the word asked for,
+/// as the window would; a word it holds no answer for has no record. A
+/// request elsewhere fails.
+fn record_stand_in() -> String {
+    format!(
+        "var __recordAsks = [], __recordAnswers = {{}};\n\
+         function fetch(url, options) {{\n\
+           __recordAsks.push(url);\n\
+           var under = {under:?};\n\
+           if (url.indexOf(under) !== 0) {{ return Promise.reject(new Error('not asked here')); }}\n\
+           var word = url.slice(under.length);\n\
+           var a = __recordAnswers[word];\n\
+           var text = a === undefined ? JSON.stringify({{ asked: word, record: null }}) : a;\n\
+           return Promise.resolve({{ ok: true, text: function () {{ return Promise.resolve(text); }} }});\n\
+         }}\n",
+        under = format!("{}/", crate::records::ONE)
+    )
+}
+
+/// The window holds, for each of `asked`, the answer [`record_answer`]
+/// gives.
+fn answering(page: &Page, asked: &[&str]) {
+    for word in asked {
+        page.act(&format!(
+            "__recordAnswers[{word:?}] = {};",
+            Value::String(record_answer(word).to_string())
+        ));
+    }
+}
+
+/// The whole id of the evidence in [`records`].
+fn evidence_id() -> String {
+    ris_core::ids::EvidenceId(ris_core::ids::Hash::ZERO).to_string()
+}
+
+/// The page with the records of [`records`], and views that write their
+/// ids: the progress of P-1 with the decision D-1 about I-1 and a failed
+/// run of a check on I-1, whose evidence it writes the start of; and the
+/// backlog, one of whose goals writes M-1 and A-1. The window answers
+/// for each of them, and for the start of the evidence id the progress
+/// writes, from [`held_records`]; for any other word, with no record.
+fn open_naming() -> Page {
+    let named = set(&progress("show the work"), "/phase/id", json!("P-1"));
+    let named = set(
+        &named,
+        "/decisions",
+        json!([{"id": "D-1", "class": "mechanical", "by": "finch", "about": "I-1",
+                "question": "Which way?", "options": ["this", "that"], "recommended": 0,
+                "state": "open", "explained": false}]),
+    );
+    let named = set(
+        &named,
+        "/failed_checks",
+        json!([{"item": "I-1", "check": "build", "evidence": evidence_id(), "at": AT,
+                "passed_since": false}]),
+    );
+    let docs = Docs {
+        backlog: backlog("Later, after M-1 and A-1."),
+        ..Docs::of(&named, &first_map())
+    };
+    let page = open_all(&docs, "", View::Progress);
+    answering(
+        &page,
+        &["P-1", "I-1", "D-1", "M-1", "A-1", &evidence_start()],
+    );
+    page
+}
+
+/// The start of the evidence id the progress of [`open_naming`] writes:
+/// its kind and eight digits.
+fn evidence_start() -> String {
+    evidence_id().chars().take(10).collect()
+}
+
+/// The elements the Progress view is drawn in: its title and its page.
+const PROGRESS_DRAWN: &[&str] = &["title", "page"];
+
+/// The element the Backlog view draws its items in.
+const BACKLOG_DRAWN: &[&str] = &["backlog"];
+
+/// The reader puts the pointer on `word` where the elements `ids` write
+/// it, and `kind` is fired there. Panics where they write it nowhere.
+fn point(page: &Page, ids: &[&str], word: &str, kind: &str) {
+    let found = page
+        .eval(&format!(
+            "String(__pointWord({}, {word:?}, {kind:?}))",
+            json!(ids)
+        ))
+        .unwrap();
+    assert_eq!(found, "true", "{ids:?} write {word}");
+}
+
+fn record(page: &Page) -> Value {
+    read(page, "__record()")
+}
+
+/// The addresses the page has asked the window for records at.
+fn record_asks(page: &Page) -> Value {
+    read(page, "JSON.stringify(__recordAsks)")
+}
+
+/// Each kind of id, where a view writes it, opens the record it names
+/// beside the view, as `ris show` prints it for the person: the page asks
+/// the window for the word clicked, under `crate::records::ONE`, and
+/// shows what the window answers, which is what `ris show --json`
+/// carries (`render/tests/records.rs`). The start of an evidence id, as
+/// the progress writes it, opens the evidence it is the start of, by its
+/// whole id.
+#[test]
+fn a_click_on_an_id_on_any_view_opens_its_record_beside_it() {
+    let page = open_naming();
+    assert_eq!(record(&page)["hidden"], true);
+    assert_eq!(record_asks(&page), json!([]), "nothing is asked unclicked");
+    let start = evidence_start();
+    let progress_writes = [
+        ("P-1", "P-1".to_owned()),
+        ("I-1", "I-1".to_owned()),
+        ("D-1", "D-1".to_owned()),
+        (start.as_str(), evidence_id()),
+    ];
+    for (word, id) in &progress_writes {
+        point(&page, PROGRESS_DRAWN, word, "click");
+        let r = record(&page);
+        assert_eq!(r["hidden"], false, "{word}");
+        assert_eq!(r["id"], json!(id), "{word}");
+        assert_eq!(r["text"], record_answer(word)["record"]["text"], "{word}");
+        assert!(r["built"].as_str().unwrap().starts_with("built "), "{r}");
+    }
+    assert_eq!(record(&page)["text"], "error: it failed");
+    let under = crate::records::ONE;
+    assert_eq!(
+        record_asks(&page),
+        json!(progress_writes.map(|(word, _)| format!("{under}/{word}"))),
+        "one request for each click, at the word clicked"
+    );
+    page.act("__tabClick('backlog');");
+    for id in ["M-1", "A-1"] {
+        point(&page, BACKLOG_DRAWN, id, "click");
+        let r = record(&page);
+        assert_eq!(r["id"], id);
+        assert_eq!(r["text"], record_answer(id)["record"]["text"]);
+    }
+    let text = record(&page)["text"].as_str().unwrap().to_owned();
+    assert!(text.starts_with("A-1"), "{text}");
+}
+
+/// The pointer passing over an id opens nothing; a word with the form
+/// of an id that names no record opens nothing, and leaves a record
+/// open as it was.
+#[test]
+fn only_a_click_on_an_id_with_a_record_opens_one() {
+    let page = open_naming();
+    point(&page, PROGRESS_DRAWN, "D-1", "mousemove");
+    point(&page, PROGRESS_DRAWN, "D-1", "mouseover");
+    assert_eq!(record(&page)["hidden"], true);
+    page.act("__tabClick('backlog');");
+    point(&page, BACKLOG_DRAWN, "I-5", "click");
+    assert_eq!(record(&page)["hidden"], true);
+    point(&page, BACKLOG_DRAWN, "M-1", "click");
+    point(&page, BACKLOG_DRAWN, "I-6", "click");
+    let r = record(&page);
+    assert_eq!(r["hidden"], false);
+    assert_eq!(r["id"], "M-1");
+}
+
+/// Escape and the pane's button close it, and a click on another id
+/// shows that record in its place. Escape with the pane closed is left
+/// to what listens below it.
+#[test]
+fn the_record_closes_by_a_key_or_its_button_and_another_id_swaps_it() {
+    let page = open_naming();
+    point(&page, PROGRESS_DRAWN, "D-1", "click");
+    point(&page, PROGRESS_DRAWN, "P-1", "click");
+    assert_eq!(record(&page)["id"], "P-1");
+    page.act("__key('Escape');");
+    assert_eq!(record(&page)["hidden"], true);
+
+    point(&page, PROGRESS_DRAWN, "D-1", "click");
+    page.act("__fire(document.getElementById('record-close'), 'click');");
+    assert_eq!(record(&page)["hidden"], true);
+
+    // With the pane closed, Escape reaches what listens below it.
+    page.act(
+        "var __escaped = false; \
+         window.addEventListener('keydown', function (e) { \
+           if (e.key === 'Escape') { __escaped = true; } });",
+    );
+    page.act("__key('Escape');");
+    assert_eq!(page.eval("String(__escaped)").unwrap(), "true");
+    // With it open, Escape closes it and goes no further.
+    point(&page, PROGRESS_DRAWN, "D-1", "click");
+    page.act("__escaped = false; __key('Escape');");
+    assert_eq!(page.eval("String(__escaped)").unwrap(), "false");
+    assert_eq!(record(&page)["hidden"], true);
+}
+
+/// When the window has read the records again, the page asks again for
+/// the record the open pane shows and shows what the window holds now,
+/// and a record it no longer holds is said to be gone. With the pane
+/// closed, nothing is asked.
+#[test]
+fn the_open_record_is_asked_for_again_when_the_records_are_read_again() {
+    let page = open_naming();
+    point(&page, PROGRESS_DRAWN, "D-1", "click");
+    let taken = set(&record_answer("D-1"), "/record/text", json!("D-1 taken"));
+    page.act(&format!(
+        "__recordAnswers['D-1'] = {};",
+        Value::String(taken.to_string())
+    ));
+    let later = set(&records(), "/built_at", json!(AT + 1000));
+    hand(&page, crate::records::ASKS, &later);
+    assert_eq!(record(&page)["text"], "D-1 taken");
+    page.act("delete __recordAnswers['D-1'];");
+    hand(&page, crate::records::ASKS, &later);
+    assert_eq!(record(&page)["id"], "D-1");
+    assert_eq!(record(&page)["text"], "the log holds no record D-1");
+    let asked = record_asks(&page).as_array().unwrap().len();
+    assert_eq!(asked, 3, "the click and one for each reading");
+    page.act("__key('Escape');");
+    hand(&page, crate::records::ASKS, &later);
+    assert_eq!(record_asks(&page).as_array().unwrap().len(), asked);
+}
+
+/// An answer the window gives for another word than the one asked, or
+/// that is not its answer, opens nothing.
+#[test]
+fn an_answer_for_another_word_opens_nothing() {
+    let page = open_naming();
+    page.act(&format!(
+        "__recordAnswers['P-1'] = {}; __recordAnswers['I-1'] = 'not the window';",
+        Value::String(record_answer("D-1").to_string())
+    ));
+    point(&page, PROGRESS_DRAWN, "P-1", "click");
+    point(&page, PROGRESS_DRAWN, "I-1", "click");
+    assert_eq!(record(&page)["hidden"], true);
 }

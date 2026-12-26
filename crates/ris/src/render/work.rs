@@ -8,7 +8,8 @@
 //! parts of the pages that each draw one document (the progress page's,
 //! the map page's, the leap page's, the backlog page's, the decisions
 //! page's and the metrics page's: style, markup and script)
-//! inside a shell that holds a bar to move between the views. So the
+//! inside a shell that holds a bar to move between the views and the
+//! pane an id on any of them opens its record in. So the
 //! view of the map here and the page `ris map` writes are drawn by the
 //! same script, and a change to one is a change to both. The colour of
 //! each state a row is drawn in is no page's own: the shell holds the
@@ -114,6 +115,8 @@ pub struct Firsts<'a> {
     pub backlog: &'a schema::Backlog,
     pub decisions: &'a schema::Decisions,
     pub metrics: &'a schema::MetricsView,
+    /// The records an id on any view opens (`crate::records`).
+    pub records: &'a schema::Records,
 }
 
 /// What the window that serves the page gives it for one showing.
@@ -134,7 +137,8 @@ pub struct Showing<'a> {
 /// its own later documents (`crate::follow`), at
 /// `crate::progress::ASKS`, `crate::map_live::ASKS`,
 /// `crate::backlog::ASKS`, `crate::decisions::ASKS` and
-/// `crate::metrics_view::ASKS`, and may ask the window to act
+/// `crate::metrics_view::ASKS`, the records an id opens at
+/// `crate::records::ASKS`, and may ask the window to act
 /// (`crate::act`).
 pub fn work_page(firsts: &Firsts, view: View, showing: &Showing) -> String {
     compose(
@@ -145,6 +149,7 @@ pub fn work_page(firsts: &Firsts, view: View, showing: &Showing) -> String {
             backlog: document(firsts.backlog),
             decisions: document(firsts.decisions),
             metrics: document(firsts.metrics),
+            records: document(firsts.records),
         },
         view,
         showing,
@@ -159,6 +164,7 @@ pub(super) struct Docs {
     pub backlog: Value,
     pub decisions: Value,
     pub metrics: Value,
+    pub records: Value,
 }
 
 /// The page with the five documents and who the window acts as written
@@ -199,10 +205,12 @@ pub(super) fn compose(docs: &Docs, view: View, showing: &Showing) -> String {
             ("/*BACKLOG_DATA*/", &in_script(&docs.backlog)),
             ("/*DECISIONS_DATA*/", &in_script(&docs.decisions)),
             ("/*METRICS_DATA*/", &in_script(&docs.metrics)),
+            ("/*RECORDS_DATA*/", &in_script(&docs.records)),
             ("/*D3*/", crate::map::D3),
             ("/*FOLLOW*/", crate::follow::SCRIPT),
             ("/*SHARED*/", SHARED),
             ("/*CODE*/", crate::map::CODE_ROW),
+            ("/*RECORDS*/", crate::records::SCRIPT),
             ("/*PROGRESS_SCRIPT*/", progress_page.script),
             ("/*MAP_SCRIPT*/", map_page.script),
             ("/*LEAP_SCRIPT*/", leap_page.script),

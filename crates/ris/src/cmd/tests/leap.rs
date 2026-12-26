@@ -135,13 +135,14 @@ fn the_window_s_reader_reads_a_leap_back_only_when_what_it_shows_changes() {
     use ris::log_follower::Build;
     let (p, _) = delivered("leap-read-once");
     draw(&p, &Actor::Person, Some(2)).unwrap();
-    let (reader, first) = ris::leap_view::Reader::new().build(&p, &p.load().unwrap(), 5);
+    let (reader, first) =
+        ris::leap_view::Reader::new().build(&p, &std::sync::Arc::new(p.load().unwrap()), 5);
     let first = first.unwrap();
     assert_eq!(first.built_at, 5);
 
     add(&p, "something else");
     std::fs::rename(p.root.join(".git"), p.root.join("git-gone")).unwrap();
-    let l = p.load().unwrap();
+    let l = std::sync::Arc::new(p.load().unwrap());
     let (_, second) = reader.build(&p, &l, 9);
     let second = second.unwrap();
     assert_eq!(second.built_at, 9);

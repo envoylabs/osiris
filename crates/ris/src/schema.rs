@@ -2260,6 +2260,49 @@ pub struct Decisions {
     pub look_error: Option<String>,
 }
 
+/// What the window's page follows of the records it shows beside a view
+/// when an id is clicked: when the window last read them, from the log
+/// and the evidence the views name, and whether its latest look failed.
+/// The page asks for each record by its id ([`RecordAnswer`]), and asks
+/// again for the one it shows when this changes.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct Records {
+    /// When the records were read, in milliseconds since the Unix
+    /// epoch, as the log's times are.
+    pub built_at: u64,
+    /// How old the document may be, by the reader's clock, before the
+    /// page marks it stale, as the progress document's. In seconds; 60.
+    pub stale_after_seconds: u64,
+    /// Why the window's latest look at the work failed, while no look
+    /// since has succeeded: the records the window answers with are the
+    /// last ones read. Null while looks succeed.
+    pub look_error: Option<String>,
+}
+
+/// The window's answer when the page asks for the record a word names.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct RecordAnswer {
+    /// The word asked for, as the page asked for it.
+    pub asked: String,
+    /// The record it names, as `ris show` names one by it; null where it
+    /// names none the window holds.
+    pub record: Option<Record>,
+}
+
+/// One record as `ris show <id>` gives it to the person who opened the
+/// window.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct Record {
+    /// The record's id: as it was asked for, and for evidence its whole
+    /// id, of which the word asked for may be the start.
+    pub id: String,
+    /// What `ris show <id>` prints, with no colour.
+    pub text: String,
+    /// What `ris show <id> --json` carries as its data.
+    #[schemars(with = "Show")]
+    pub data: Value,
+}
+
 /// What the work cost and how it went, for the window's Metrics view to
 /// draw: every phase, each with what `ris metrics P-n --json` gives and
 /// what `ris metrics I-n --json` gives for each of its items, built by
@@ -2459,7 +2502,9 @@ pub fn data_name(command: &str) -> String {
     format!("data.{}", command.replace(' ', "_"))
 }
 
-/// Every document a page of `ris` draws, by the page's name, with its
+/// Every document a page of `ris` draws, by the page's name (what the
+/// window's page follows of the records it shows beside every view,
+/// and its answer for one record, by the paths it asks at), with its
 /// schema. Each is under `$defs` as `page.<name>`. A page's document is
 /// not an envelope: it is built for the page, not printed by a
 /// command.
@@ -2474,6 +2519,8 @@ pub fn pages(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
         (View::Backlog.as_str(), g.subschema_for::<Backlog>()),
         (View::Decisions.as_str(), g.subschema_for::<Decisions>()),
         (View::Metrics.as_str(), g.subschema_for::<MetricsView>()),
+        (crate::records::ASKS, g.subschema_for::<Records>()),
+        (crate::records::ONE, g.subschema_for::<RecordAnswer>()),
     ]
 }
 

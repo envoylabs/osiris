@@ -248,7 +248,7 @@ fn sources() -> Vec<(String, String)> {
 
 /// No page's source reaches anything that makes code or markup of text,
 /// and every page is read: the six views', the shell's, the two scripts
-/// that ask the window and the two the views share.
+/// that ask the window, the two the views share and the records' pane.
 #[test]
 fn no_page_makes_code_or_markup_of_text() {
     let sources = sources();
@@ -266,6 +266,7 @@ fn no_page_makes_code_or_markup_of_text() {
             "map.html",
             "metrics.html",
             "progress.html",
+            "records.js",
             "view.js",
             "work.html"
         ]

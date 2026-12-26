@@ -74,7 +74,45 @@ fn served(live: Vec<Live>, acts: Vec<Act>) -> Served {
         page: "the page".to_owned(),
         nonce: NONCE.to_owned(),
         live,
+        lookups: vec![],
         acts,
+    }
+}
+
+/// Documents looked up by a key are answered, under their path, with
+/// what the caller's function gives for the rest of the path, as a
+/// document is answered; the path alone, a path beside it, and a
+/// document's path are not looked up.
+#[test]
+fn a_document_looked_up_by_a_key_is_given_for_the_rest_of_the_path() {
+    let live = Served {
+        lookups: vec![Lookup::new("/record", |key| {
+            format!("{{\"key\":\"{key}\"}}")
+        })],
+        ..served(
+            vec![Live::new("/records", || "{\"all\":1}".to_owned())],
+            vec![],
+        )
+    };
+    let ask = |uri: &str| respond_live(&live, &get(uri));
+    let one = ask("ris://localhost/record/E-1a2b3c4d");
+    assert_eq!(one.status(), StatusCode::OK);
+    assert_eq!(
+        one.headers()[CONTENT_TYPE],
+        "application/json; charset=utf-8"
+    );
+    assert_eq!(one.headers()[CACHE_CONTROL], "no-store");
+    assert_eq!(one.body().as_ref(), b"{\"key\":\"E-1a2b3c4d\"}");
+    assert_eq!(
+        ask("ris://localhost/record/").body().as_ref(),
+        b"{\"key\":\"\"}"
+    );
+    assert_eq!(
+        ask("ris://localhost/records").body().as_ref(),
+        b"{\"all\":1}"
+    );
+    for beside in ["ris://localhost/record", "ris://localhost/recordI-7"] {
+        assert_eq!(ask(beside).status(), StatusCode::NOT_FOUND, "{beside}");
     }
 }
 

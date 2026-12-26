@@ -1778,3 +1778,38 @@ one a view reads carries what the act recorded.
 `crates/ris/src/tests/act.rs` pins the decision acts and the refusals,
 `crates/ris/src/cmd/tests/leap.rs` the leap's acts, and
 `crates/ris-window/src/tests/lib.rs` the request.
+
+## The records an id opens
+
+On any view of the page `ris ui` opens, a click on an id (`I-7`, `D-4`,
+`A-2`, `P-3`, `M-12`, or the start of an evidence id) shows the record
+it names in a pane beside the view, as `ris show` prints it for the
+person who opened the window. The window reads the log again whenever
+its head moves and otherwise every 30 seconds, with the evidence of
+each failed run of a check in the open phase, on its items or after its
+merges, from its store, and holds what it read. No command prints
+either of the two documents below.
+
+The page follows `page.records`, which says when the window read them:
+
+- `built_at`, `stale_after_seconds` and `look_error` are as the
+  progress document's.
+
+On a click, and again for the record the pane shows each time
+`page.records` changes, the page asks at `record/<word>` for the word
+clicked, and the window answers with `page.record`:
+
+- `asked` is the word asked for.
+- `record` is the record it names, or null where it names none: `id`,
+  the word asked for, or for evidence its whole id; `text`, what `ris
+  show <id>` prints with no colour; and `data`, what `ris show <id>
+  --json` carries as its data.
+
+The records are asked for one at a time, and not sent whole, because on
+a log of a few hundred items they come to megabytes
+(`crates/ris/benches/records.rs` measures them). The page runs no
+command to show a record. A word that has the form of an id and names
+no record opens nothing. The start of an evidence id names it as `ris
+show` takes one: `E-` or `E` in either case, and at least eight hex
+digits, the start of one piece of evidence alone (`evidence::named_start`).
+`crates/ris/src/render/tests/records.rs` pins these keys.

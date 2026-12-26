@@ -49,6 +49,7 @@ pub mod progress;
 pub mod project;
 pub mod push;
 pub mod random;
+pub mod records;
 pub mod render;
 pub mod repeat;
 pub mod review;

@@ -11,6 +11,8 @@
 //! head has moved, and otherwise once every [`crate::progress::STALE`],
 //! so that its age on the page says the window is still following.
 
+use std::sync::Arc;
+
 use ris_core::ids::Hash;
 
 use crate::progress::{Followed, Latest, Looks, Moment, due_at};
@@ -20,16 +22,17 @@ use crate::project::{CliError, Loaded, Project};
 /// document is due: from the project `p` and its log `l`, at `at`, in
 /// milliseconds since the Unix epoch. It gives itself back as the build
 /// left it, so one that reads more than the log (the Leap view's reads
-/// git) can keep what it read for the next build.
+/// git) can keep what it read for the next build. The log is shared, so
+/// a document may hold it to answer from later (`crate::records`).
 pub trait Build<D>: Sized {
-    fn build(self, p: &Project, l: &Loaded, at: u64) -> (Self, Result<D, CliError>);
+    fn build(self, p: &Project, l: &Arc<Loaded>, at: u64) -> (Self, Result<D, CliError>);
 }
 
 /// A document built from the log alone, by a function of it.
 pub type FromLog<D> = fn(&Loaded, u64) -> D;
 
 impl<D> Build<D> for FromLog<D> {
-    fn build(self, _: &Project, l: &Loaded, at: u64) -> (Self, Result<D, CliError>) {
+    fn build(self, _: &Project, l: &Arc<Loaded>, at: u64) -> (Self, Result<D, CliError>) {
         let doc = self(l, at);
         (self, Ok(doc))
     }
@@ -92,7 +95,7 @@ impl<D: Followed, B: Build<D>> Follower<D, B> {
             Ok((head, due.then(|| self.p.load()).transpose()?))
         });
         match read {
-            Ok((head, Some(l))) => self.built_at(head, &l, now),
+            Ok((head, Some(l))) => self.built_at(head, &Arc::new(l), now),
             Ok((_, None)) => {
                 self.latest.succeeded();
                 (self, Ok(false))
@@ -107,7 +110,7 @@ impl<D: Followed, B: Build<D>> Follower<D, B> {
     fn built_at(
         self,
         head: (u64, Hash),
-        l: &Loaded,
+        l: &Arc<Loaded>,
         now: Moment,
     ) -> (Self, Result<bool, CliError>) {
         let (build, doc) = self.build.build(&self.p, l, now.wall);

@@ -6329,6 +6329,84 @@
       ],
       "type": "object"
     },
+    "Record": {
+      "description": "One record as `ris show <id>` gives it to the person who opened the\nwindow.",
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/Show",
+          "description": "What `ris show <id> --json` carries as its data."
+        },
+        "id": {
+          "description": "The record's id: as it was asked for, and for evidence its whole\nid, of which the word asked for may be the start.",
+          "type": "string"
+        },
+        "text": {
+          "description": "What `ris show <id>` prints, with no colour.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text",
+        "data"
+      ],
+      "type": "object"
+    },
+    "RecordAnswer": {
+      "description": "The window's answer when the page asks for the record a word names.",
+      "properties": {
+        "asked": {
+          "description": "The word asked for, as the page asked for it.",
+          "type": "string"
+        },
+        "record": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Record"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The record it names, as `ris show` names one by it; null where it\nnames none the window holds."
+        }
+      },
+      "required": [
+        "asked",
+        "record"
+      ],
+      "type": "object"
+    },
+    "Records": {
+      "description": "What the window's page follows of the records it shows beside a view\nwhen an id is clicked: when the window last read them, from the log\nand the evidence the views name, and whether its latest look failed.\nThe page asks for each record by its id ([`RecordAnswer`]), and asks\nagain for the one it shows when this changes.",
+      "properties": {
+        "built_at": {
+          "description": "When the records were read, in milliseconds since the Unix\nepoch, as the log's times are.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "look_error": {
+          "description": "Why the window's latest look at the work failed, while no look\nsince has succeeded: the records the window answers with are the\nlast ones read. Null while looks succeed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stale_after_seconds": {
+          "description": "How old the document may be, by the reader's clock, before the\npage marks it stale, as the progress document's. In seconds; 60.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "built_at",
+        "stale_after_seconds",
+        "look_error"
+      ],
+      "type": "object"
+    },
     "Refusal": {
       "description": "Why a command was not applied.",
       "oneOf": [
@@ -12575,6 +12653,12 @@
     },
     "page.progress": {
       "$ref": "#/$defs/Progress"
+    },
+    "page.record": {
+      "$ref": "#/$defs/RecordAnswer"
+    },
+    "page.records": {
+      "$ref": "#/$defs/Records"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",

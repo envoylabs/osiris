@@ -44,6 +44,32 @@ function __expand(path) {
   });
 }
 
+// The pointer on the word `word` where the elements `ids` (each with
+// what is drawn in it, in turn) first write it, at the word's middle,
+// with `type` fired there (a `click`, a `mousemove`). False where they
+// write the word nowhere.
+function __pointWord(ids, word, type) {
+  var leaves = [].concat.apply([], ids.map(function (id) {
+    var el = document.getElementById(id);
+    return [el].concat(el.all());
+  })).filter(function (e) {
+    return e.childNodes.length === 0 && e.textContent.indexOf(word) >= 0;
+  });
+  if (leaves.length === 0) { return false; }
+  __pointAt(leaves[0], leaves[0].textContent.indexOf(word) + Math.floor(word.length / 2), type);
+  return true;
+}
+
+// What a reader sees of the pane that shows the record an id names.
+function __record() {
+  return JSON.stringify({
+    hidden: document.getElementById("record").hidden,
+    id: document.getElementById("record-id").textContent,
+    built: document.getElementById("record-built").textContent,
+    text: document.getElementById("record-body").textContent
+  });
+}
+
 // What a reader of the page sees of the two views, as JSON.
 function __work() {
   var line = document.getElementById("map-current");

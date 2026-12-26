@@ -6,6 +6,23 @@ fn temp_store(test: &str) -> EvidenceStore {
     EvidenceStore::open(crate::scratch::dir(&format!("evidence-test-{test}"))).unwrap()
 }
 
+/// An id names evidence by `E-` or `E`, in either case, and at least
+/// eight hex digits, which come back in lower case; anything shorter,
+/// or not hex, or of another kind, names none.
+#[test]
+fn an_id_names_evidence_by_the_start_of_its_hash() {
+    for (id, hex) in [
+        ("E-1a2b3c4d", "1a2b3c4d"),
+        ("E1A2B3C4D", "1a2b3c4d"),
+        ("e-1A2b3c4d5e", "1a2b3c4d5e"),
+    ] {
+        assert_eq!(named_start(id).as_deref(), Some(hex), "{id}");
+    }
+    for id in ["E-1a2b3c4", "E-1a2b3c4g", "I-12345678", "E-", "D-1"] {
+        assert_eq!(named_start(id), None, "{id}");
+    }
+}
+
 #[test]
 fn a_blob_round_trips_and_is_named_by_its_hash() {
     let store = temp_store("round-trip");

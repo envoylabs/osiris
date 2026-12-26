@@ -208,6 +208,22 @@ function __fire(el, type, props) {
   });
 }
 
+// Where the pointer is in the page's text, as a browser gives it for a
+// point (`caretRangeFromPoint`): the text under it and the place in
+// that text. Null, as over no text, but while `__pointAt` puts the
+// pointer on an element's text.
+var __caret = null;
+document.caretRangeFromPoint = function () { return __caret; };
+
+// The pointer at the character `offset` of the text of `el`, an element
+// that holds only text, with `type` fired at it there: a `click` is the
+// reader clicking that character, a `mousemove` passing over it.
+function __pointAt(el, offset, type) {
+  __caret = { startContainer: { nodeType: 3, data: el.textContent }, startOffset: offset };
+  __fire(el, type, { clientX: 0, clientY: 0 });
+  __caret = null;
+}
+
 // A key pressed where the focus is, the body when nothing has it.
 function __key(key) { __fire(document.activeElement, "keydown", { key: key }); }
 
