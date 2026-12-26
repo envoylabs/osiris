@@ -3,6 +3,7 @@ use crate::config::SpotScope;
 use crate::project::{CliError, Loaded, Project};
 use ris_core::event::Structure;
 use ris_core::ids::PhaseId;
+use ris_core::text::Text;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -16,6 +17,24 @@ pub struct Place {
     pub changed: bool,
 }
 
+/// The places of a draw as the text its event keeps them in, which
+/// [`recorded`] reads back: each place's path and function scanned
+/// under the project's policy, as every text that enters the log is,
+/// and then the list as a whole.
+pub fn to_record(p: &Project, places: &[Place]) -> Result<Text, CliError> {
+    places.iter().try_for_each(|place| {
+        p.text("path", &place.path)?;
+        p.text("function", &place.function)?;
+        Ok::<(), CliError>(())
+    })?;
+    p.text(
+        "places",
+        &serde_json::to_string(places).expect("place list serializes"),
+    )
+}
+
+/// The places the draw recorded at `pick` kept, as [`to_record`] wrote
+/// them.
 pub fn recorded(l: &Loaded, pick: u64) -> Result<Vec<Place>, CliError> {
     serde_json::from_str(l.text(pick, "places"))
         .map_err(|_| CliError::Other(format!("locations for spot check {pick} are unavailable")))

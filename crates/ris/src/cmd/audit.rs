@@ -27,10 +27,6 @@ pub(crate) fn pick(p: &Project, actor: &Actor) -> Result<Output, CliError> {
         ));
     }
     let (commit, places) = ris::spot::draw(p, &l, phase)?;
-    for place in &places {
-        p.text("path", &place.path)?;
-        p.text("function", &place.function)?;
-    }
     let (_, events) = p.run(&Command::SpotPick {
         by,
         phase,
@@ -40,10 +36,7 @@ pub(crate) fn pick(p: &Project, actor: &Actor) -> Result<Output, CliError> {
             .get(&phase)
             .and_then(|v| v.last().copied()),
         tip: ris_core::ids::CommitHash(commit.clone()),
-        places: p.text(
-            "places",
-            &serde_json::to_string(&places).expect("place list serializes"),
-        )?,
+        places: ris::spot::to_record(p, &places)?,
         count: places.len(),
     })?;
     let pick = events[0].seq;

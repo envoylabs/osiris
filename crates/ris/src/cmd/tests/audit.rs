@@ -210,6 +210,9 @@ fn spot_picks_record_the_commit_and_route_findings() {
     let second = pick(&p, &wren).unwrap().json;
     assert_eq!(second["places"], json!([]));
     let number = first["pick"].as_u64().unwrap();
+    // What the pick stored is read back as the places it drew.
+    let kept = ris::spot::recorded(&p.load().unwrap(), number).unwrap();
+    assert_eq!(serde_json::to_value(kept).unwrap(), first["places"]);
 
     let found = |p: &Project, about: Option<u32>| {
         finding(

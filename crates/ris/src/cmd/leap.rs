@@ -70,18 +70,11 @@ fn drawn(p: &Project, actor: &Actor, count: Option<usize>) -> Result<schema::Lea
         &config,
         ris::spot::seed()?,
     );
-    for place in &drawn {
-        p.text("path", &place.path)?;
-        p.text("function", &place.function)?;
-    }
     let (l, events) = p.run(&Command::LeapDraw {
         by: actor.clone(),
         phase,
         tip: ris_core::ids::CommitHash(survey.tip.clone()),
-        places: p.text(
-            "places",
-            &serde_json::to_string(&drawn).expect("place list serializes"),
-        )?,
+        places: ris::spot::to_record(p, &drawn)?,
         count: drawn.len(),
     })?;
     Ok(ris::leap::of_survey(
