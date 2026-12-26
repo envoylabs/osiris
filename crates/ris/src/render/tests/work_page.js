@@ -1,13 +1,13 @@
 // The part of the stand-in for a browser that belongs to the page of
-// five views, loaded after the browser's (`dom.js`) and the map,
-// progress, backlog, decisions and metrics pages' own. The map and
-// progress helpers each say what a reader sees of their own view; the
-// test keeps them as `__mapState` and `__progressState`, and the
-// others' are `__backlogState`, `__decisionsState` and
+// six views, loaded after the browser's (`dom.js`) and the map,
+// progress, leap, backlog, decisions and metrics pages' own. The map
+// and progress helpers each say what a reader sees of their own view;
+// the test keeps them as `__mapState` and `__progressState`, and the
+// others' are `__leapState`, `__backlogState`, `__decisionsState` and
 // `__metricsState`. The `__` helpers here act on the bar and read the
 // whole page back.
 
-var __VIEWS = ["progress", "map", "backlog", "decisions", "metrics"];
+var __VIEWS = ["progress", "map", "leap", "backlog", "decisions", "metrics"];
 
 function __tab(name) { return document.getElementById("tab-" + name); }
 
@@ -55,6 +55,8 @@ function __work() {
     hidden: {
       progress: document.getElementById("progress-view").hidden,
       map: document.getElementById("map-view").hidden,
+      leap: document.getElementById("leap-view").hidden,
+      leap_hint: document.getElementById("hint-leap").hidden,
       backlog: document.getElementById("backlog-view").hidden,
       decisions: document.getElementById("decisions-view").hidden,
       decisions_hint: document.getElementById("hint-decisions").hidden,

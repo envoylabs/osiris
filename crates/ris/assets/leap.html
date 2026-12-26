@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ris leap</title>
+<style>
+  /* Every rule is for an element of this page by its id, or inside one,
+     so the page's parts can stand in a page that holds another's
+     (`crate::render::work_page`). That page gives the colours named
+     here, and the map page's style for a row of code (`.diff .row`),
+     which this page's code is drawn in. */
+  #leap-head, #leap-place, #leap-code {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+  }
+  #leap-head, #leap-place { padding: 8px 12px; }
+  #leap-head { flex: none; margin: 12px 12px 0; }
+  #leap-head h1 {
+    margin: 0 0 2px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--modified);
+    text-shadow: 0 0 8px rgba(0, 229, 255, 0.7);
+  }
+  #leap-head p { margin: 0; color: var(--faint); }
+  /* A document older than a following window ever leaves one, or a
+     look at the work that failed: what is shown may not be now. */
+  #leap-head p#leap-built.stale, #leap-head p#leap-built.failed { color: var(--deleted); }
+  /* The controls that step through the places of the leap. */
+  #leap-steps { margin: 4px 0; color: var(--faint); }
+  #leap-steps[hidden] { display: none; }
+  #leap-steps button {
+    margin-right: 1ch;
+    background: var(--ground);
+    color: var(--modified);
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    font: inherit;
+    cursor: pointer;
+  }
+  #leap-steps button:focus-visible { outline: 1px solid var(--modified); }
+  #leap-steps button:disabled { color: var(--faint); cursor: default; }
+  /* What ris holds about the place on the left and its code on the
+     right, each scrolling on its own. */
+  #leap-main {
+    flex: 1;
+    min-height: 0;
+    margin: 12px;
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: 12px;
+  }
+  #leap-place, #leap-code { overflow: auto; }
+  #leap-place h2 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--text); }
+  #leap-place div { white-space: pre-wrap; margin: 2px 0; }
+  #leap-place .orientation { color: var(--faint); }
+  #leap-place .answers { margin-top: 10px; color: var(--faint); }
+  #leap-place .answer { color: var(--text); padding-left: 3ch; user-select: all; }
+</style>
+</head>
+<body>
+<header id="leap-head">
+  <h1 id="leap-title">leap</h1>
+  <p id="leap-line"></p>
+  <div id="leap-steps" role="group" aria-label="The places of the leap">
+    <button id="leap-previous" type="button" tabindex="0">previous</button>
+    <button id="leap-next" type="button" tabindex="0">next</button>
+    <span id="leap-count"></span>
+  </div>
+  <p id="leap-built"></p>
+</header>
+<main id="leap-main" aria-label="The place shown">
+  <article id="leap-place" aria-live="polite"></article>
+  <div id="leap-code" tabindex="0" aria-label="The code of the place shown"></div>
+</main>
+<script id="leap-data" type="application/json">/*DATA*/</script>
+<script>
+(function () {
+  "use strict";
+  // Everything drawn is read from the latest document given to
+  // `showLeap`; the page keeps only the reader's place: the place of
+  // the leap shown and where its code is scrolled to. It writes no
+  // words about a place but the document's, which are what `ris leap`
+  // prints, and it changes nothing: what is wrong at a place is
+  // recorded by a command, which the place shows.
+  var place = document.getElementById("leap-place");
+  var codeBox = document.getElementById("leap-code");
+  var steps = {
+    p: document.getElementById("leap-previous"),
+    n: document.getElementById("leap-next")
+  };
+  var current = null;
+  // The place shown, by its number in the leap as the address holds it,
+  // and the leap and place whose code is drawn now.
+  var chosen = null;
+  var drawnAt = null;
+  // The part of the page's address that names the place shown.
+  var ADDRESSED = "leap_place";
+
+  var el = function (tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) { e.className = cls; }
+    if (text !== undefined) { e.textContent = text; }
+    return e;
+  };
+  var add = function (parent, child) { parent.appendChild(child); return child; };
+
+  // The places of the leap shown, each by its number, in their order.
+  var numbers = function () {
+    return current.leap ? current.leap.places.map(function (p) { return String(p.place); }) : [];
+  };
+
+  // The code of the place `p`, a row to a line, numbered from its first
+  // line and coloured as the document says, as the Map draws a file's
+  // lines (`codeRow`).
+  var drawCode = function (p) {
+    var colours = ((current.colours || {})[p.path] || {})["new"] || {};
+    var rows = add(codeBox, el("div", "diff"));
+    var lines = p.code.split("\n");
+    if (lines[lines.length - 1] === "") { lines.pop(); }
+    lines.forEach(function (text, i) {
+      var n = p.start + i;
+      rows.appendChild(codeRow("ctx", "", n, "", text, colours[n]));
+    });
+  };
+
+  // The place shown: where it is, what ris holds about it, the command
+  // that records what is wrong there, and its code. A place the leap
+  // does not have gives way to its first.
+  var draw = function () {
+    document.getElementById("leap-line").textContent = current.line;
+    drawBuilt(document.getElementById("leap-built"), current);
+    var order = numbers();
+    if (order.indexOf(chosen) < 0) { chosen = order.length ? order[0] : null; }
+    var at = order.indexOf(chosen);
+    document.getElementById("leap-steps").hidden = order.length === 0;
+    document.getElementById("leap-count").textContent =
+      order.length ? "place " + (at + 1) + " of " + order.length : "";
+    steps.p.disabled = stepped(order, chosen, "p") === null;
+    steps.n.disabled = stepped(order, chosen, "n") === null;
+    var top = codeBox.scrollTop;
+    place.textContent = "";
+    codeBox.textContent = "";
+    if (chosen === null) { drawnAt = null; return; }
+    var shown = current.shown[at];
+    add(place, el("h2", "", shown.heading));
+    shown.orientation.forEach(function (line) { add(place, el("div", "orientation", line)); });
+    var answers = add(place, el("div", "answers"));
+    add(answers, el("div", "", "to say what is wrong here, in a terminal:"));
+    add(answers, el("div", "answer", shown.answer));
+    drawCode(current.leap.places[at]);
+    // The same place drawn again keeps where its code was read to.
+    var now = current.leap.draw + ":" + chosen;
+    codeBox.scrollTop = drawnAt === now ? top : 0;
+    drawnAt = now;
+  };
+
+  // Keep the place shown in the page's address (`keepAddressed`).
+  var keepInAddress = function () {
+    keepAddressed([ADDRESSED], chosen !== null ? [ADDRESSED + "=" + chosen] : []);
+  };
+
+  // Show the place numbered `number`, and keep it in the page's
+  // address.
+  var select = function (number) {
+    chosen = number;
+    draw();
+    keepInAddress();
+  };
+
+  // A step to the next place or the one before, by its control.
+  ["p", "n"].forEach(function (key) {
+    steps[key].addEventListener("click", function () {
+      var to = current === null ? null : stepped(numbers(), chosen, key);
+      if (to !== null) { select(to); }
+    });
+  });
+
+  // `n` shows the next place of the leap and `p` the one before, as the
+  // Decisions view moves between decisions, while this view is the one
+  // shown (`viewKey`).
+  window.addEventListener("keydown", function (event) {
+    var key = current === null ? null : viewKey(event, "leap", "np");
+    if (key === null) { return; }
+    var to = stepped(numbers(), chosen, key);
+    if (to === null) { return; }
+    event.preventDefault();
+    select(to);
+  });
+
+  // The address changed from outside the view (Back, Forward, or the
+  // reader editing it): the place it names is drawn.
+  window.addEventListener("hashchange", function () {
+    if (current === null) { return; }
+    var named = addressed(ADDRESSED) || null;
+    if (named !== null && named !== chosen) {
+      chosen = named;
+      draw();
+    }
+  });
+
+  // The one way a document reaches the page, for the first draw and
+  // every later one. A later leap is shown from its first place, and
+  // where the place shown moves, the address goes with it. A page that
+  // showed no place had none in its address, and gains none here.
+  window.showLeap = function (doc) {
+    var was = chosen;
+    var drew = function (d) { return d !== null && d.leap ? d.leap.draw : null; };
+    if (current !== null && drew(current) !== drew(doc)) { chosen = null; }
+    current = doc;
+    draw();
+    if (was !== null && chosen !== was) { keepInAddress(); }
+  };
+
+  chosen = addressed(ADDRESSED) || null;
+  window.showLeap(JSON.parse(document.getElementById("leap-data").textContent));
+
+  // The document's age grows with nothing drawn: look at it each second.
+  setInterval(function () {
+    drawBuilt(document.getElementById("leap-built"), current);
+  }, 1000);
+
+  // In the window, each later document is asked for and drawn the same
+  // way. Opened anywhere else, the asking fails and the page stays as
+  // first drawn.
+  if (typeof follow === "function") {
+    follow("leap", window.showLeap, 1000);
+  }
+}());
+</script>
+</body>
+</html>

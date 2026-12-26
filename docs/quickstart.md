@@ -890,7 +890,7 @@ nothing to clear. The window writes its process ID to `.osiris/ui.lock`.
 The file can remain after the window closes. A new window can start
 as soon as the operating system releases the lock.
 
-The window opens on its Progress view (`--view map`,
+The window opens on its Progress view (`--view map`, `--view leap`,
 `--view backlog`, `--view decisions` or `--view metrics` opens it on
 another): the phase
 and its state in one line, its items as
@@ -925,7 +925,20 @@ when a judgement was last taken in. If a look at the work fails, or
 nothing has looked for a minute, the line says the view is not current
 and why. With no phase open the view says so.
 
-The third view, Backlog, lists the items outside the open phase: those
+The third view, Leap, shows your latest leap in the open phase. `ris
+leap` draws places in the code at random, as the auditor's spot check
+draws them, and at a terminal opens this window on that view, or says
+it is open; `ris leap --list` prints the same places and opens
+nothing. The view shows one place at a time: where it is, what last
+changed it, its file's risk and whether a spot check drew it, in the
+words the printed leap has, beside its code, coloured as the Map
+colours a diff. `n` and `p`, or the two controls, step through the
+places, and the page's address keeps the one shown. The window records
+nothing: each place shows the command that says what is wrong there
+(`ris leap --answer`), which adds an item. With no leap drawn in the
+open phase the view says so.
+
+The fourth view, Backlog, lists the items outside the open phase: those
 tagged for a later phase, under that phase, then those in no phase,
 each drawn as the summary draws its tree, with whether it is ready or
 what it waits on. A line at its top counts them. Click one, or press
@@ -936,7 +949,7 @@ keeps the items you opened, where you scrolled to and the row the
 keyboard is on. With no phase open, the items tagged for the next one
 are listed here as well as under Progress.
 
-The fourth view, Decisions, has two lists: the decisions waiting for
+The fifth view, Decisions, has two lists: the decisions waiting for
 you to take, the oldest first, and, for reading back over what was
 decided and why, every decision taken, in every phase, the newest
 first. A line at the top counts each list. Each list is under a
@@ -970,7 +983,7 @@ page opens as you left
 it, and a redraw keeps them and where you scrolled to. There is no
 search: the list is read through.
 
-The fifth view, Metrics, shows what the work cost and how it went, as
+The sixth view, Metrics, shows what the work cost and how it went, as
 `ris metrics` gives it. It lists every phase, the newest first, and
 opens on the open phase, or on the last closed one where none is open.
 Click a phase in the list, or press `n` and `p` for the next and the

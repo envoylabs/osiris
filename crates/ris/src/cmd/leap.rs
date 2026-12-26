@@ -1,23 +1,80 @@
 //! `ris leap`: the person's own spot check. ris draws places in the
-//! code as the spot check draws them, records the draw and prints each
-//! place with what ris holds about it; `ris leap --answer` takes what the
-//! person finds wrong at one of them as an item.
+//! code as the spot check draws them, records the draw and shows each
+//! place with what ris holds about it, in the window on the work or
+//! printed; `ris leap --answer` takes what the person finds wrong at one
+//! of them as an item.
 
 use ris::config::{SpotCheckConfig, SpotScope};
 use ris::project::{CliError, Project};
 use ris::render::{self, Output};
 use ris::schema;
-use ris::spot::{Place, Survey};
 use ris_core::command::Command;
 use ris_core::ids::{Actor, ItemId};
 use ris_core::refusal::Refusal;
 
-use super::git::git;
+/// How `ris leap` gives the leap it drew.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Form {
+    /// In the window on the work (`ris ui`), on its Leap view.
+    Window,
+    /// Printed: each place with its orientation and its code.
+    Printed,
+}
+
+/// How `ris leap` gives a leap: in the window where the person runs it
+/// at a terminal, in a ris built with one, and asks for neither the
+/// list nor JSON, as `ris map` opens its page
+/// (`ris::map::opens_page`); printed otherwise.
+pub(crate) fn form(actor: &Actor, json: bool, list: bool, terminal: bool, window: bool) -> Form {
+    if window && !list && ris::map::opens_page(actor, json, false, terminal) {
+        Form::Window
+    } else {
+        Form::Printed
+    }
+}
 
 /// `ris leap`: draw `count` places, or the spot check's count where
-/// none is given, from the open phase's tree, record the draw and
-/// print each place with its orientation.
-pub(crate) fn draw(p: &Project, actor: &Actor, count: Option<usize>) -> Result<Output, CliError> {
+/// none is given, from the open phase's tree, record the draw, and give
+/// it as `form` says: shown in the window, or printed, each place with
+/// its orientation. Its data is the same either way.
+pub(crate) fn leap(
+    p: &Project,
+    actor: &Actor,
+    count: Option<usize>,
+    form: Form,
+) -> Result<Output, CliError> {
+    let data = drawn(p, actor, count)?;
+    let text = match form {
+        Form::Printed => render::leap::drawn(&data),
+        Form::Window => render::leap::in_window(&data, &in_the_window(p, actor)),
+    };
+    Ok(Output::of(text, &schema::Leap::Drawn(data)))
+}
+
+/// Show the leap just drawn in the window on the work (`ris ui`), on
+/// its Leap view: open the window there, unless one is open already,
+/// whose Leap view takes the leap in as it follows the log. The line
+/// that says which, or why no window opened.
+fn in_the_window(p: &Project, actor: &Actor) -> String {
+    if ris::ui::held(&ris::ui::lock_file(p)) {
+        return "the window on the work is already open: its Leap view shows this leap".to_owned();
+    }
+    match super::ui::start(p, actor, ris::ui::View::Leap) {
+        Ok(()) => "opened the window on the work on its Leap view, which shows this leap; \
+                   it stays until you close it"
+            .to_owned(),
+        Err(why) => format!(
+            "the window on the work did not open: {}\n  \
+             next: `ris leap --list` draws a leap and prints it",
+            why.lines().next().unwrap_or("")
+        ),
+    }
+}
+
+/// Draw `count` places, or the spot check's count where none is given,
+/// from the open phase's tree, and record the draw: the leap, each
+/// place with what ris holds about it.
+fn drawn(p: &Project, actor: &Actor, count: Option<usize>) -> Result<schema::LeapDrawn, CliError> {
     the_persons(actor)?;
     let l = p.load()?;
     let phase = l.state.require_open_phase()?.id;
@@ -30,10 +87,6 @@ pub(crate) fn draw(p: &Project, actor: &Actor, count: Option<usize>) -> Result<O
         &config,
         ris::spot::seed()?,
     );
-    let changes: Vec<_> = drawn
-        .iter()
-        .map(|place| last_change(p, &l, &survey, place))
-        .collect();
     for place in &drawn {
         p.text("path", &place.path)?;
         p.text("function", &place.function)?;
@@ -48,15 +101,13 @@ pub(crate) fn draw(p: &Project, actor: &Actor, count: Option<usize>) -> Result<O
         )?,
         count: drawn.len(),
     })?;
-    let data = schema::LeapDrawn {
+    Ok(ris::leap::of_survey(
+        p,
+        &l,
+        &survey,
         phase,
-        draw: events[0].seq,
-        commit: survey.tip.clone(),
-        places: ris::leap::places(&l, &survey, &drawn, &changes),
-    };
-    Ok(Output::of(
-        render::leap::drawn(&data),
-        &schema::Leap::Drawn(data),
+        events[0].seq,
+        &drawn,
     ))
 }
 
@@ -90,35 +141,6 @@ fn drawing(config: &SpotCheckConfig, count: Option<usize>) -> Result<SpotCheckCo
             ..config.clone()
         }),
     }
-}
-
-/// The commit at the survey's tip that last changed one of the lines
-/// of `place`, and the merged item whose work it is; `None` where git
-/// blames none.
-fn last_change(
-    p: &Project,
-    l: &ris::project::Loaded,
-    survey: &Survey,
-    place: &Place,
-) -> Option<(String, Option<ItemId>)> {
-    let lines = format!("{},{}", place.start, place.end);
-    let blame = git(
-        &p.work,
-        &[
-            "blame",
-            "--porcelain",
-            "-L",
-            &lines,
-            &survey.tip,
-            "--",
-            &place.path,
-        ],
-    )
-    .ok()?;
-    let commit = ris::leap::latest_blamed(&blame)?;
-    let named = super::git::named_item(&p.work, commit);
-    let item = super::item::item_of_commit(l, commit, named);
-    Some((commit.to_owned(), item))
 }
 
 /// `ris leap --answer`: what is wrong at numbered `place` of the leap

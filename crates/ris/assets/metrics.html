@@ -108,7 +108,6 @@
   // focus. It changes nothing.
   var list = document.getElementById("metrics-phases");
   var detail = document.getElementById("metrics-detail");
-  var where = window.location || { hash: "" };
   var current = null;
   // The phase shown, by id, and the one whose detail is drawn now.
   var chosen = null;
@@ -123,25 +122,10 @@
     return e;
   };
   var add = function (parent, child) { parent.appendChild(child); return child; };
-  var pad = function (n) { return (n < 10 ? "0" : "") + n; };
 
-  // When the document was built, marked when it is older than a
-  // following window ever leaves one, or when the latest look at the
-  // work failed, as the progress view marks its own.
+  // When the document was built, as every view says it (`drawBuilt`).
   var built = function (doc) {
-    var p = document.getElementById("metrics-built");
-    var stale = Date.now() - doc.built_at > doc.stale_after_seconds * 1000;
-    var at = new Date(doc.built_at);
-    var text = "built " + pad(at.getHours()) + ":" + pad(at.getMinutes()) + ":" +
-      pad(at.getSeconds());
-    if (doc.look_error) { text += "; the latest look at the work failed: " + doc.look_error; }
-    if (stale) {
-      text = "stale: " + text + "; this window has stopped following the work: " +
-        "close it and run ris ui again";
-    }
-    p.textContent = text;
-    p.classList.toggle("stale", stale);
-    p.classList.toggle("failed", Boolean(doc.look_error));
+    drawBuilt(document.getElementById("metrics-built"), doc);
   };
 
   // How each unit is written. A count is written as it is; the rest
@@ -457,24 +441,12 @@
     if (on !== null && rows[on]) { rows[on].focus({ preventScroll: true }); }
   };
 
-  // The part `name` of the page's address (`name=value`, among the
-  // parts it holds), or "" when it has none.
-  var addressed = function (name) {
-    var part = new RegExp("(?:^#|&)" + name + "=([^&]*)(?=&|$)").exec(where.hash);
-    return part ? decodeURIComponent(part[1]) : "";
-  };
   // The part of the page's address that names the phase shown: its own
   // name, since the Decisions view keeps `phase` for its filter.
   var ADDRESSED = "metrics_phase";
-  // Keep the phase shown in the page's address, beside the parts the
-  // page keeps there for anything else.
+  // Keep the phase shown in the page's address (`keepAddressed`).
   var keepInAddress = function () {
-    var parts = where.hash.replace(/^#/, "").split("&").filter(function (p) {
-      return p !== "" && p.split("=")[0] !== ADDRESSED;
-    });
-    if (chosen !== null) { parts.push(ADDRESSED + "=" + chosen); }
-    var want = parts.length ? "#" + parts.join("&") : "";
-    if (where.hash !== want) { where.hash = want; }
+    keepAddressed([ADDRESSED], chosen !== null ? [ADDRESSED + "=" + chosen] : []);
   };
 
   // Show the phase `id`, and keep it in the page's address. Where a row
@@ -501,27 +473,16 @@
     }
   });
 
-  // Whether this view is the one shown: the window's page, the one
-  // page this view is served in, says which is on its body
-  // (`data-shown`).
-  var here = function () {
-    return document.body.getAttribute("data-shown") === "metrics";
-  };
   // `n` shows the next phase in the list and `p` the previous one, as
-  // the Decisions view moves between decisions, wherever the focus is
-  // but in a field that takes text. A key with a modifier, or one taken
-  // already, is left as it is.
+  // the Decisions view moves between decisions, while this view is the
+  // one shown (`viewKey`).
   window.addEventListener("keydown", function (event) {
-    var key = event.key;
-    if (!/^[np]$/.test(key) || event.defaultPrevented || !here() || current === null) { return; }
-    if (event.altKey || event.ctrlKey || event.metaKey) { return; }
-    var t = event.target;
-    if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) { return; }
-    var order = current.phases.map(function (p) { return p.phase.id; });
-    var at = order.indexOf(chosen) + (key === "n" ? 1 : -1);
-    if (at < 0 || at >= order.length) { return; }
+    var key = current === null ? null : viewKey(event, "metrics", "np");
+    if (key === null) { return; }
+    var to = stepped(current.phases.map(function (p) { return p.phase.id; }), chosen, key);
+    if (to === null) { return; }
     event.preventDefault();
-    select(order[at]);
+    select(to);
   });
 
   // The one way a document reaches the page, for the first draw and

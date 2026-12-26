@@ -1,16 +1,111 @@
 //! The person's leap: places in the code drawn at random as the spot
 //! check draws them (`crate::spot`), each put before the person with
 //! what ris holds about it, so that they read code they did not choose
-//! and say what is wrong there. Everything here works out from the log
-//! and a survey already read; the git and the log writes are the
-//! command's (`ris leap`).
+//! and say what is wrong there. A leap is put together here from the
+//! log, a survey of the tree it was drawn at and what git blames for
+//! each place, for the command that draws one (`ris leap`) and for the
+//! window that shows the latest (`crate::leap_view`) alike; the draw
+//! and the log's writes are the command's.
 
-use crate::project::Loaded;
-use crate::schema::{LastChange, LeapPlace, LeapTotals, SpotReading};
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::colour::{LineColours, Syntaxes};
+use crate::project::{CliError, Loaded, Project};
+use crate::schema::{LastChange, LeapDrawn, LeapPlace, LeapTotals, SpotReading};
 use crate::spot::{Place, Survey};
+use itertools::Itertools;
 use ris_core::event::Structure;
 use ris_core::ids::{ItemId, PhaseId};
 use ris_core::primitives::ReviewKind;
+use ris_core::refusal::Refusal;
+
+/// The leap the window shows: the latest drawn in the open phase, with
+/// that phase. `None` with no phase open, or no leap drawn in it.
+pub fn latest(l: &Loaded) -> Option<(PhaseId, u64)> {
+    let phase = l.state.open_phase()?.id;
+    Some((phase, *l.state.leaps.get(&phase)?.last()?))
+}
+
+/// The leap `draw` of `phase`, read back: the places the log recorded
+/// for it, as the tree held them at the commit it was drawn at, each
+/// with what ris holds about it now; and the survey they were read
+/// from.
+pub fn read(
+    p: &Project,
+    l: &Loaded,
+    phase: PhaseId,
+    draw: u64,
+) -> Result<(LeapDrawn, Survey), CliError> {
+    let Some(Structure::LeapDrawn { tip, .. }) = l.event(draw).map(|e| &e.structure) else {
+        return Err(CliError::Refused(Refusal::NotALeap(draw)));
+    };
+    let range = crate::map::range_at(p, l, phase, &tip.0)?;
+    let survey = crate::spot::survey_of(p, l, range)?;
+    let drawn = crate::spot::recorded(l, draw)?;
+    Ok((of_survey(p, l, &survey, phase, draw, &drawn), survey))
+}
+
+/// The leap `draw` of `phase`, whose places `drawn` were drawn from
+/// `survey`: each with what ris holds about it, and what git blames
+/// for it at the survey's commit.
+pub fn of_survey(
+    p: &Project,
+    l: &Loaded,
+    survey: &Survey,
+    phase: PhaseId,
+    draw: u64,
+    drawn: &[Place],
+) -> LeapDrawn {
+    let changes: Vec<_> = drawn
+        .iter()
+        .map(|place| blamed(p, l, &survey.tip, place))
+        .collect();
+    LeapDrawn {
+        phase,
+        draw,
+        commit: survey.tip.clone(),
+        places: places(l, survey, drawn, &changes),
+    }
+}
+
+/// The commit at `tip` that last changed one of the lines of `place`,
+/// and the merged item whose work it is; `None` where git blames none.
+fn blamed(p: &Project, l: &Loaded, tip: &str, place: &Place) -> Option<(String, Option<ItemId>)> {
+    let lines = format!("{},{}", place.start, place.end);
+    let blame = crate::git::git(
+        &p.work,
+        &["blame", "--porcelain", "-L", &lines, tip, "--", &place.path],
+    )
+    .ok()?;
+    let commit = latest_blamed(&blame)?;
+    let named = crate::checks::commit_message(&p.work, commit)
+        .ok()
+        .and_then(|message| crate::checks::named_item(&message));
+    let item = crate::checks::item_of_commit(l, commit, named);
+    Some((commit.to_owned(), item))
+}
+
+/// The colours of the code of `places`, by path, as the map's document
+/// carries a file's: the lines of each place, in the file as `survey`
+/// read it. A file with nothing coloured is left out.
+pub fn colours(
+    survey: &Survey,
+    places: &[LeapPlace],
+    syntaxes: &Syntaxes,
+) -> BTreeMap<String, LineColours> {
+    places
+        .iter()
+        .map(|p| (p.at.path.as_str(), p.at.start..=p.at.end))
+        .into_group_map()
+        .into_iter()
+        .filter_map(|(path, lines)| {
+            let wanted: BTreeSet<u64> = lines.into_iter().flatten().collect();
+            let new = syntaxes.kept(path, survey.tree.get(path), &wanted);
+            let old = BTreeMap::new();
+            (!new.is_empty()).then(|| (path.to_owned(), LineColours { old, new }))
+        })
+        .collect()
+}
 
 /// The places of a leap, each with what ris holds about it. `changes`
 /// holds, for each place in turn, the commit that last changed one of

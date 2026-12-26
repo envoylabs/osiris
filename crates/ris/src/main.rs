@@ -317,15 +317,22 @@ enum Cmd {
         raised: Vec<ItemId>,
     },
     /// The person's own spot check: draw places in the code at random,
-    /// as the spot check draws them, and print each with what ris holds
-    /// about it; with --answer, say what is wrong at one, which ris adds
-    /// as an item, in the open phase about the item --about names or in
-    /// the backlog, then shows what spot checks found at the place.
+    /// as the spot check draws them, and show each with what ris holds
+    /// about it: in the window on the work (`ris ui`), on its Leap
+    /// view, where ris is built with one and you run it at a terminal,
+    /// and printed otherwise. With --answer, say what is wrong at one,
+    /// which ris adds as an item, in the open phase about the item
+    /// --about names or in the backlog, then shows what spot checks
+    /// found at the place.
     Leap {
         /// How many places to draw; the spot check's count where not
         /// given.
         #[arg(long, value_parser = clap::value_parser!(u16).range(1..), conflicts_with = "answer")]
         count: Option<u16>,
+        /// Print the places drawn, each with its orientation and its
+        /// code, and open nothing.
+        #[arg(long, conflicts_with = "answer")]
+        list: bool,
         /// What is wrong at a place of a leap, in a line.
         #[arg(long, requires_all = ["draw", "place"])]
         answer: Option<String>,
@@ -442,11 +449,13 @@ enum Cmd {
         #[arg(long)]
         all: bool,
     },
-    /// One window on the work, left open until you close it, with five
+    /// One window on the work, left open until you close it, with six
     /// views kept current: Progress (the phase and its items, the
     /// seats, the decisions waiting for you, failed checks and the
     /// latest events), Map (the open phase's change set, as `ris map`
-    /// draws it), Backlog (the items outside the open phase, and the
+    /// draws it), Leap (the places of your latest `ris leap`, each with
+    /// its code and what ris holds about it), Backlog (the items
+    /// outside the open phase, and the
     /// command that brings one in), Decisions (every decision taken,
     /// to read through with its case) and Metrics (what each phase's
     /// work cost and how it went, as `ris metrics` gives it). It stays across `ris up` and
@@ -455,7 +464,7 @@ enum Cmd {
     /// `--json` data.
     Ui {
         /// The view the window opens on.
-        #[arg(long, value_parser = ["progress", "map", "backlog", "decisions", "metrics"], default_value = "progress")]
+        #[arg(long, value_parser = ["progress", "map", "leap", "backlog", "decisions", "metrics"], default_value = "progress")]
         view: String,
         /// Be the process that holds the window: what `ris ui` starts
         /// and leaves running, so it is not listed in help. Its first
@@ -1609,7 +1618,11 @@ fn run_as(cli: &Cli, p: Project, actor: &Actor, styling: Styling) -> Result<Outp
             about,
             ..
         } => cmd::leap::answer(p, actor, *draw, *place, *about, goal),
-        Cmd::Leap { count, .. } => cmd::leap::draw(p, actor, count.map(usize::from)),
+        Cmd::Leap { count, list, .. } => {
+            let terminal = std::io::IsTerminal::is_terminal(&std::io::stdout());
+            let form = cmd::leap::form(actor, json, *list, terminal, cfg!(feature = "window"));
+            cmd::leap::leap(p, actor, count.map(usize::from), form)
+        }
         Cmd::Inbox { all } => cmd::message::inbox(p, actor, *all, styling),
         Cmd::Send {
             to,

@@ -953,7 +953,12 @@ Functional core, imperative shell; hexagonal between components.
   to read through, built from the log alone by the code `ris eli5`
   prints one with; and a fifth, what each phase's work cost and how it
   went, by phase and by item, built from the log alone by the code
-  `ris metrics` prints with. `ris ui` starts the window as a process of its
+  `ris metrics` prints with. Beside the map is a sixth, the person's
+  latest leap in the open phase (`ris leap`), one place at a time with
+  its code drawn by the map's own rows: read back from the log and the
+  repository at the commit the leap was drawn at, and again only when a
+  leap is drawn, a phase opens or closes, a risk judgement is recorded
+  or a spot check draws places. `ris ui` starts the window as a process of its
   own and gives the prompt back; the window stays until it is closed,
   across `ris up` and `ris down` and from one phase to the next, since
   what it shows is followed from the store. The window's process takes

@@ -1,10 +1,11 @@
-//! The page of five views, run: the page `compose` writes is taken
-//! apart and its six scripts (the progress view's, the map's, the
-//! backlog's, the decisions', the metrics' and the shell's) run in a
-//! JavaScript engine
+//! The page of six views, run: the page `compose` writes is taken
+//! apart and its seven scripts (the progress view's, the map's, the
+//! leap's, the backlog's, the decisions', the metrics' and the shell's)
+//! run in a JavaScript engine
 //! against the stand-in for the browser (`crate::page_stand_in`), with
 //! the helpers
-//! of the pages it is made of and its own (`work_page.js`). d3 is a
+//! of the pages it is made of and its own (`work_page.js`), after the
+//! two scripts the views share (`view.js`, `code.js`). d3 is a
 //! stub there, as it is for the map page: the list, the pane and the
 //! views are run, the graph's drawing is not. The script that asks the
 //! window for documents (`crate::follow`) is tested on its own; here a
@@ -24,6 +25,7 @@ use crate::page_stand_in::{Page, changed, set};
 
 const MAP_HELPERS: &str = include_str!("../../tests/map_page.js");
 const PROGRESS_HELPERS: &str = include_str!("progress_page.js");
+const LEAP_HELPERS: &str = include_str!("leap_page.js");
 const BACKLOG_HELPERS: &str = include_str!("backlog_page.js");
 const DECISIONS_HELPERS: &str = include_str!("decisions_page.js");
 const METRICS_HELPERS: &str = include_str!("metrics_page.js");
@@ -62,6 +64,57 @@ fn progress(goal: &str) -> Value {
         "seats": [], "decisions": [], "failed_checks": [], "events": [],
         "built_at": AT, "stale_after_seconds": 60, "look_error": null,
         "config_unreadable": false
+    })
+}
+
+/// The leap 7 of P-2, as the Leap document carries it: two functions of
+/// `src/a.rs`, `one` on lines 3 to 5 and `two` on line 9, each with the
+/// lines the view writes for it, and colours for the first line of
+/// `one`.
+fn leap() -> Value {
+    let place = |n: u64, function: &str, start: u64, code: &str| {
+        json!({
+            "place": n, "path": "src/a.rs", "function": function, "start": start,
+            "end": start + code.lines().count() as u64 - 1, "changed": false,
+            "code": code, "last_changed": null, "risk": null, "dependents": 0,
+            "spot_picks": []
+        })
+    };
+    let shown = |n: u64, function: &str| {
+        json!({
+            "heading": format!("{n}. src/a.rs {function}"),
+            "orientation": [
+                format!("last changed for {function}"),
+                "risk: none rated",
+                "no spot check has drawn it"
+            ],
+            "answer": format!("ris leap --answer \"what is wrong\" --draw 7 --place {n}")
+        })
+    };
+    json!({
+        "line": "leap 7 of P-2 at 1a2b3c4d5e6f: 2 place(s)",
+        "leap": {
+            "phase": "P-2", "draw": 7, "commit": "1a2b3c4d5e6f",
+            "places": [
+                place(1, "one", 3, "fn one() {\n    1\n}\n"),
+                place(2, "two", 9, "fn two() {}\n")
+            ]
+        },
+        "shown": [shown(1, "one"), shown(2, "two")],
+        "colours": {"src/a.rs": {
+            "old": {},
+            "new": {"3": [[0, 2, "keyword"], [3, 6, "function"]]}
+        }},
+        "built_at": AT, "stale_after_seconds": 60, "look_error": null
+    })
+}
+
+/// The Leap document with no leap to show.
+fn no_leap() -> Value {
+    json!({
+        "line": "no leap has been drawn in P-2: `ris leap` draws one and shows it here",
+        "leap": null, "shown": [], "colours": {},
+        "built_at": AT, "stale_after_seconds": 60, "look_error": null
     })
 }
 
@@ -329,25 +382,26 @@ const SHOWING: Showing = Showing {
 };
 
 /// The page's own scripts, in the order they run: the progress view's,
-/// the map's, the backlog's, the decisions', the metrics' and the
-/// shell's, which are its last six script elements.
+/// the map's, the leap's, the backlog's, the decisions', the metrics'
+/// and the shell's, which are its last seven script elements.
 fn scripts(html: &str) -> Vec<&str> {
     let tag = run_tag();
     let last: Vec<&str> = html
         .rsplit(tag.as_str())
-        .take(6)
+        .take(7)
         .map(|s| &s[..s.find("</script>").expect("a closed script")])
         .collect();
     last.into_iter().rev().collect()
 }
 
 impl Docs {
-    /// `progress` and `map`, with the backlog, the decisions and the
-    /// metrics of most tests.
+    /// `progress` and `map`, with the leap, the backlog, the decisions
+    /// and the metrics of most tests.
     fn of(progress: &Value, map: &Value) -> Self {
         Self {
             progress: progress.clone(),
             map: map.clone(),
+            leap: leap(),
             backlog: backlog("Later work."),
             decisions: decisions(),
             metrics: metrics(),
@@ -401,15 +455,20 @@ fn open_as(docs: &Docs, address: &str, view: View, acts_as: Option<&Actor>) -> P
     page.act("var __mapState = __state;");
     page.act(PROGRESS_HELPERS);
     page.act("var __progressState = __state;");
+    page.act(LEAP_HELPERS);
     page.act(BACKLOG_HELPERS);
     page.act(DECISIONS_HELPERS);
     page.act(METRICS_HELPERS);
     page.act(HELPERS);
     page.act(FOLLOW);
+    // What the views share is the page's own, run as it is.
+    page.act(SHARED);
+    page.act(crate::map::CODE_ROW);
     // The stand-in fills one element with its document; the others are
     // filled here.
     for (id, doc) in [
         ("progress-data", &docs.progress),
+        ("leap-data", &docs.leap),
         ("backlog-data", &docs.backlog),
         ("decisions-data", &docs.decisions),
         ("metrics-data", &docs.metrics),
@@ -429,16 +488,18 @@ fn open_as(docs: &Docs, address: &str, view: View, acts_as: Option<&Actor>) -> P
     let [
         progress_view,
         map_view,
+        leap_view,
         backlog_view,
         decisions_view,
         metrics_view,
         shell,
     ] = scripts(&html)[..]
     else {
-        panic!("the page has its six scripts");
+        panic!("the page has its seven scripts");
     };
     page.act(progress_view);
     page.act(map_view);
+    page.act(leap_view);
     page.act(backlog_view);
     page.act(decisions_view);
     page.act(metrics_view);
@@ -526,6 +587,10 @@ fn only_the_template_s_own_places_are_filled() {
     for marker in [
         "/*PROGRESS_STYLE*/",
         "/*MAP_STYLE*/",
+        "/*LEAP_STYLE*/",
+        "/*LEAP_SCRIPT*/",
+        "/*SHARED*/",
+        "/*CODE*/",
         "/*BACKLOG_STYLE*/",
         "/*BACKLOG_SCRIPT*/",
         "/*DECISIONS_STYLE*/",
@@ -553,6 +618,9 @@ fn the_page_is_made_of_the_five_pages_parts() {
         "map-head",
         "list-rows",
         "pane-body",
+        "leap-head",
+        "leap-place",
+        "leap-code",
         "backlog-head",
         "backlog",
         "decisions-head",
@@ -569,6 +637,10 @@ fn the_page_is_made_of_the_five_pages_parts() {
     assert_eq!(html.matches(crate::render::state_style::STATES).count(), 1);
     assert!(html.contains("var drawMap = function (doc, open) {"));
     assert!(html.contains("window.showProgress = function (doc) {"));
+    assert!(html.contains("window.showLeap = function (doc) {"));
+    // What the views share is written once.
+    assert_eq!(html.matches(SHARED).count(), 1);
+    assert_eq!(html.matches(crate::map::CODE_ROW).count(), 1);
     assert!(html.contains("window.showBacklog = function (doc) {"));
     assert!(html.contains("window.showDecisions = function (doc) {"));
     assert!(html.contains("window.showMetrics = function (doc) {"));
@@ -604,6 +676,8 @@ fn the_test_documents_fit_the_schema() {
     fits("progress", &progress("show the work"));
     fits("map", &first_map());
     fits("map", &value(&no_map(AT)));
+    fits("leap", &leap());
+    fits("leap", &no_leap());
     fits("backlog", &backlog("Later work."));
     fits("decisions", &decisions());
     fits("metrics", &metrics());
@@ -617,6 +691,7 @@ fn each_view_draws_its_own_document_and_asks_for_it_at_its_own_path() {
     assert_eq!(w["selected"], json!(["progress"]));
     assert_eq!(w["hidden"]["progress"], false);
     assert_eq!(w["hidden"]["map"], true);
+    assert_eq!(w["hidden"]["leap"], true);
     assert_eq!(w["hidden"]["backlog"], true);
     assert_eq!(w["hidden"]["decisions"], true);
     assert_eq!(w["hidden"]["metrics"], true);
@@ -635,6 +710,7 @@ fn each_view_draws_its_own_document_and_asks_for_it_at_its_own_path() {
         json!([
             crate::backlog::ASKS,
             crate::decisions::ASKS,
+            crate::leap_view::ASKS,
             crate::map_live::ASKS,
             crate::metrics_view::ASKS,
             crate::progress::ASKS
@@ -754,6 +830,8 @@ fn focus_in(view: &str, place: &str) -> String {
         ("on the control", v) => format!("__tab('{v}').focus();"),
         ("on a row", "progress") => "__focus('I-1');".to_owned(),
         ("on a row", "map") => "__rows()[0].focus();".to_owned(),
+        // The Leap view draws no rows to focus: its code takes the focus.
+        ("on a row", "leap") => "document.getElementById('leap-code').focus();".to_owned(),
         ("on a row", "backlog") => "__backlogRow('I-6').focus();".to_owned(),
         ("on a row", "decisions") => "__decisionsRow('D-2').focus();".to_owned(),
         ("on a row", "metrics") => "__metricsRow('P-1').focus();".to_owned(),
@@ -774,7 +852,7 @@ fn switched(page: &Page) -> (Value, Value, Value) {
 #[test]
 fn the_views_are_switched_from_the_keyboard_wherever_the_focus_is() {
     let page = open(&progress("show the work"), &first_map(), "");
-    // Each arrow moves through the five views in order and round again,
+    // Each arrow moves through the six views in order and round again,
     // either way, wherever the focus is in the view it leaves; the focus
     // goes along to the control of the view shown.
     let shown = |v: &str| (json!(v), json!(v), json!(at(v)));
@@ -782,11 +860,11 @@ fn the_views_are_switched_from_the_keyboard_wherever_the_focus_is() {
         for (key, order) in [
             (
                 "ArrowRight",
-                ["map", "backlog", "decisions", "metrics", "progress"],
+                ["map", "leap", "backlog", "decisions", "metrics", "progress"],
             ),
             (
                 "ArrowLeft",
-                ["metrics", "decisions", "backlog", "map", "progress"],
+                ["metrics", "decisions", "backlog", "leap", "map", "progress"],
             ),
         ] {
             // Each view is left for the next: the first is the one the
@@ -823,7 +901,7 @@ fn the_views_are_switched_from_the_keyboard_wherever_the_focus_is() {
     assert_eq!(
         page.eval("__VIEWS.map(function (v) { return __tab(v).tabIndex; }).join()")
             .unwrap(),
-        "-1,0,-1,-1,-1"
+        "-1,0,-1,-1,-1,-1"
     );
 }
 
@@ -2304,9 +2382,10 @@ fn the_view_says_who_it_acts_as_and_offers_no_control_where_nothing_acts() {
 
 /// Every script element of the page that is run carries the nonce the
 /// page was written for, which is what the window's policy lets run:
-/// the library, the two scripts that ask the window, the five views'
-/// and the shell's. The elements that hold data carry none and are not
-/// run, and no text of a document is where a nonce is written.
+/// the library, the two scripts that ask the window, the two the views
+/// share, the six views' and the shell's. The elements that hold data
+/// carry none and are not run, and no text of a document is where a
+/// nonce is written.
 #[test]
 fn each_script_that_is_run_carries_the_nonce_and_no_document_does() {
     let marked = "/*NONCE*/ <script nonce=\"/*NONCE*/\">";
@@ -2315,15 +2394,15 @@ fn each_script_that_is_run_carries_the_nonce_and_no_document_does() {
         ..Docs::of(&progress(marked), &first_map())
     }
     .page(View::Progress);
-    assert_eq!(html.matches(run_tag().as_str()).count(), 9);
-    assert_eq!(html.matches("<script").count(), 9 + 6);
+    assert_eq!(html.matches(run_tag().as_str()).count(), 12);
+    assert_eq!(html.matches("<script").count(), 12 + 7);
     assert_eq!(
         html.matches("<script id=").count(),
-        6,
+        7,
         "each of the others holds data"
     );
-    assert_eq!(html.matches("type=\"application/json\">").count(), 6);
-    assert_eq!(html.matches(NONCE).count(), 9);
+    assert_eq!(html.matches("type=\"application/json\">").count(), 7);
+    assert_eq!(html.matches(NONCE).count(), 12);
     assert!(html.contains(crate::act::SCRIPT));
 }
 
@@ -2718,4 +2797,131 @@ fn the_page_written_for_the_metrics_view_opens_on_it() {
     let w = work(&page);
     assert_eq!(w["selected"], json!(["metrics"]));
     assert_eq!(w["address"], at("metrics"));
+}
+
+/// What a reader of the Leap view sees.
+fn leap_state(page: &Page) -> Value {
+    read(page, "__leapState()")
+}
+
+/// The page's address when it shows the Leap view on the place `n`.
+fn at_place(n: u64) -> String {
+    format!("{}&leap_place={n}", at("leap"))
+}
+
+/// The Leap view shows the first place of its document's leap: the
+/// lines the document gives for it, written as they are, the command
+/// that answers it, and its code, numbered from its first line and
+/// coloured where the document says.
+#[test]
+fn the_leap_view_draws_the_place_its_document_gives() {
+    let page = open(&progress("show the work"), &first_map(), &at("leap"));
+    let w = work(&page);
+    assert_eq!(w["selected"], json!(["leap"]));
+    assert_eq!(w["hidden"]["leap"], false);
+    assert_eq!(w["hidden"]["leap_hint"], false);
+    assert_eq!(w["hidden"]["decisions_hint"], true);
+    let doc = leap();
+    let s = leap_state(&page);
+    assert_eq!(s["line"], doc["line"]);
+    assert_eq!(s["steps_hidden"], false);
+    assert_eq!(s["count"], "place 1 of 2");
+    assert_eq!((&s["previous"], &s["next"]), (&json!(false), &json!(true)));
+    assert_eq!(s["heading"], doc["shown"][0]["heading"]);
+    assert_eq!(s["orientation"], doc["shown"][0]["orientation"]);
+    assert_eq!(s["answer"], json!([doc["shown"][0]["answer"]]));
+    assert_eq!(
+        s["rows"],
+        json!([["3", "fn one() {"], ["4", "    1"], ["5", "}"]])
+    );
+    assert_eq!(
+        s["coloured"],
+        json!([["keyword", "fn"], ["function", "one"]])
+    );
+}
+
+/// `n` and `p`, and the view's two controls, step through the places of
+/// the leap and stop at either end; the place shown is kept in the
+/// page's address, and Back and Forward show the place it then names.
+/// With another view shown the keys are not this one's.
+#[test]
+fn the_keys_and_the_controls_step_through_the_places_of_a_leap() {
+    let page = open(&progress("show the work"), &first_map(), &at("leap"));
+    let doc = leap();
+    let heading = |page: &Page| leap_state(page)["heading"].clone();
+    page.act("__key('n');");
+    let s = leap_state(&page);
+    assert_eq!(s["heading"], doc["shown"][1]["heading"]);
+    assert_eq!(s["answer"], json!([doc["shown"][1]["answer"]]));
+    assert_eq!(s["rows"], json!([["9", "fn two() {}"]]));
+    assert_eq!(s["coloured"], json!([]));
+    assert_eq!(s["count"], "place 2 of 2");
+    assert_eq!((&s["previous"], &s["next"]), (&json!(true), &json!(false)));
+    assert_eq!(work(&page)["address"], at_place(2));
+    // The last place has none after it, and the first none before.
+    page.act("__key('n');");
+    assert_eq!(heading(&page), doc["shown"][1]["heading"]);
+    page.act("__key('p'); __key('p');");
+    assert_eq!(heading(&page), doc["shown"][0]["heading"]);
+    assert_eq!(work(&page)["address"], at_place(1));
+
+    // The controls step as the keys do.
+    page.act("__fire(document.getElementById('leap-next'), 'click');");
+    assert_eq!(heading(&page), doc["shown"][1]["heading"]);
+    page.act("__fire(document.getElementById('leap-previous'), 'click');");
+    assert_eq!(heading(&page), doc["shown"][0]["heading"]);
+
+    // Back and Forward: the place the address names is drawn.
+    go(&page, &at_place(2));
+    assert_eq!(heading(&page), doc["shown"][1]["heading"]);
+
+    // Another view shown: the keys are not the Leap view's.
+    page.act("__tabClick('progress'); __key('p');");
+    assert_eq!(heading(&page), doc["shown"][1]["heading"]);
+}
+
+/// The page opens on the place its address names.
+#[test]
+fn the_page_opens_on_the_place_of_the_leap_its_address_names() {
+    let page = open(&progress("show the work"), &first_map(), &at_place(2));
+    assert_eq!(leap_state(&page)["heading"], leap()["shown"][1]["heading"]);
+    assert_eq!(work(&page)["address"], at_place(2));
+}
+
+/// A later document of the same leap keeps the place shown and where
+/// its code was read to, and says a look that failed; a later leap is
+/// shown from its first place, and the address goes with it; a document
+/// with no leap says so and shows no place.
+#[test]
+fn a_later_leap_is_shown_from_its_first_place() {
+    let page = open(&progress("show the work"), &first_map(), &at("leap"));
+    let doc = leap();
+    page.act("__key('n'); document.getElementById('leap-code').scrollTop = 40;");
+    let failed = set(&doc, "/look_error", json!("the log could not be read"));
+    hand(&page, crate::leap_view::ASKS, &failed);
+    let s = leap_state(&page);
+    assert_eq!(s["heading"], doc["shown"][1]["heading"]);
+    assert_eq!(s["code_scroll"], 40);
+    assert_eq!(s["failed"], true);
+    assert!(
+        s["built"]
+            .as_str()
+            .unwrap()
+            .contains("the latest look at the work failed: the log could not be read")
+    );
+
+    let later = set(&doc, "/leap/draw", json!(9));
+    hand(&page, crate::leap_view::ASKS, &later);
+    let s = leap_state(&page);
+    assert_eq!(s["heading"], doc["shown"][0]["heading"]);
+    assert_eq!(s["code_scroll"], 0);
+    assert_eq!(work(&page)["address"], at_place(1));
+
+    hand(&page, crate::leap_view::ASKS, &no_leap());
+    let s = leap_state(&page);
+    assert_eq!(s["line"], no_leap()["line"]);
+    assert_eq!(s["steps_hidden"], true);
+    assert_eq!(s["heading"], Value::Null);
+    assert_eq!(s["rows"], json!([]));
+    assert_eq!(s["answer"], json!([]));
 }

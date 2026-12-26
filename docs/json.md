@@ -352,7 +352,9 @@ is `plugins and MCP servers: not named in this tool's output`.
   counts under `spot_check`. Phase review includes the recorded picks
   and findings under `spot_checks` and `spot_findings`.
 - `ris leap`, the person's: a leap drawn, `phase`, `draw` (the event
-  number, which an answer gives as `--draw`), `commit` and `places`.
+  number, which an answer gives as `--draw`), `commit` and `places`,
+  the same whether the leap is printed (`--list`, or wherever no window
+  is opened) or shown in the window on the work.
   Each place gives its one-based number `place`, the fields of a spot
   check's place (`path`, `function`, `start`, `end`, `changed`), `code`
   (those lines at `commit`, each ending in a newline), `last_changed`
@@ -1536,6 +1538,39 @@ nothing.
   the last document built; null while they succeed.
 
 `crates/ris/tests/map_live.rs` pins these keys.
+
+## The person's latest leap
+
+The Leap view of the page `ris ui` opens draws the person's latest leap
+in the open phase. No command prints the document. It is in the schema
+as `page.leap`. The leap is read back from the log and the repository:
+its places as the log recorded them, their code and what git blames for
+each at the commit the leap was drawn at, whatever has been committed
+since. It is read again only when what it shows can have changed: a
+leap was drawn, a phase opened or closed, a risk judgement was recorded
+or a spot check drew places. Any other change to the log gives the
+document as last read, with a new `built_at`.
+
+- `line` is what the view says at its top: the leap's number, phase,
+  commit and how many places it drew, or that no leap has been drawn in
+  the open phase, or that no phase is open.
+- `leap` is the leap as `ris leap --json` gives one drawn (`phase`,
+  `draw`, `commit`, `places`), or null with none to show.
+- `shown` has an entry for each place of `leap`, in its order, in the
+  words `ris leap --list` prints for the place, so the view writes none
+  of its own: `heading` (its number, file, lines and function, and
+  whether the phase changed it), `orientation` (a line each for what
+  last changed it, its file's risk and dependents, and whether a spot
+  check drew it) and `answer`, the command that records what is wrong
+  there. Empty where `leap` is null.
+- `colours` is the colours of the places' code by path, in the form of
+  the map document's `colours`: the lines of each place under `new`, by
+  line number, and nothing under `old`.
+- `built_at`, `stale_after_seconds` and `look_error` are as the backlog
+  document's below.
+
+`crates/ris/src/render/tests/leap.rs` pins the words, and
+`crates/ris/src/cmd/tests/leap.rs` the read-back.
 
 ## The items outside the open phase
 

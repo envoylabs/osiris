@@ -396,6 +396,7 @@
 <div id="tip"></div>
 <script id="map-data" type="application/json">/*DATA*/</script>
 <script>/*D3*/</script>
+<script>/*CODE*/</script>
 <script>
 // The map drawn from one document, in place of whatever was drawn
 // before. The page holds nothing the document does not: everything
@@ -637,38 +638,9 @@ var drawMap = function (doc, open) {
     s.textContent = text;
     return s;
   };
-  // A line's code. `spans` are the document's colours for the line:
-  // each `[start, end, kind]` over its text, in order. A span is drawn
-  // in its kind's colour and what lies between in the row's own; with
-  // none, or with spans that do not fit the text, the line is drawn
-  // whole in the row's colour.
-  var code = function (text, spans) {
-    var c = span("code", text);
-    var fits = spans !== undefined && spans.length > 0 && spans.every(function (s, i) {
-      return s[0] < s[1] && s[1] <= text.length && s[0] >= (i === 0 ? 0 : spans[i - 1][1]);
-    });
-    if (!fits) { return c; }
-    c.textContent = "";
-    var at = 0;
-    spans.forEach(function (s) {
-      if (s[0] > at) { c.appendChild(span("", text.slice(at, s[0]))); }
-      c.appendChild(span("tok " + s[2], text.slice(s[0], s[1])));
-      at = s[1];
-    });
-    if (at < text.length) { c.appendChild(span("", text.slice(at))); }
-    return c;
-  };
-  var row = function (cls, was, now, sign, text, spans) {
-    var r = document.createElement("div");
-    r.className = "row " + cls;
-    var gutter = span("gutter", "");
-    gutter.appendChild(span("num", was));
-    gutter.appendChild(span("num", now));
-    r.appendChild(gutter);
-    r.appendChild(span("sign", sign));
-    r.appendChild(code(text, spans));
-    return r;
-  };
+  // A row of code, with the document's colours for its line, is drawn
+  // by the script every view that shows code shares (`code.js`).
+  var row = codeRow;
   // The document's colours for a file: its lines' spans by line number,
   // in the file as it was (`old`) and as it is (`new`).
   var coloursOf = function (path) {

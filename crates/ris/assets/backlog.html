@@ -109,25 +109,10 @@
     return e;
   };
   var add = function (parent, child) { parent.appendChild(child); return child; };
-  var pad = function (n) { return (n < 10 ? "0" : "") + n; };
 
-  // When the document was built, by the reader's clock, marked when it
-  // is older than a following window ever leaves one, or when the
-  // latest look at the work failed, as the progress view marks its own.
+  // When the document was built, as every view says it (`drawBuilt`).
   var built = function (doc) {
-    var p = document.getElementById("backlog-built");
-    var stale = Date.now() - doc.built_at > doc.stale_after_seconds * 1000;
-    var at = new Date(doc.built_at);
-    var text = "built " + pad(at.getHours()) + ":" + pad(at.getMinutes()) + ":" +
-      pad(at.getSeconds());
-    if (doc.look_error) { text += "; the latest look at the work failed: " + doc.look_error; }
-    if (stale) {
-      text = "stale: " + text + "; this window has stopped following the work: " +
-        "close it and run ris ui again";
-    }
-    p.textContent = text;
-    p.classList.toggle("stale", stale);
-    p.classList.toggle("failed", Boolean(doc.look_error));
+    drawBuilt(document.getElementById("backlog-built"), doc);
   };
 
   // Whether an item is ready, or what it waits on.

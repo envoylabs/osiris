@@ -177,7 +177,6 @@
   // option and then said to take it; anywhere else it shows the command.
   var list = document.getElementById("decisions-list");
   var detail = document.getElementById("decisions-detail");
-  var where = window.location || { hash: "" };
   var current = null;
   // Who the window does what this view asks as, which the page that
   // holds the view is written with; null where nothing acts for the
@@ -243,46 +242,23 @@
   };
   var who = function (actor) { return actor.kind === "person" ? "the person" : actor.seat; };
 
-  // When the document was built, marked when it is older than a
-  // following window ever leaves one, or when the latest look at the
-  // work failed, as the progress view marks its own.
+  // When the document was built, as every view says it (`drawBuilt`).
   var built = function (doc) {
-    var p = document.getElementById("decisions-built");
-    var stale = Date.now() - doc.built_at > doc.stale_after_seconds * 1000;
-    var at = new Date(doc.built_at);
-    var text = "built " + pad(at.getHours()) + ":" + pad(at.getMinutes()) + ":" +
-      pad(at.getSeconds());
-    if (doc.look_error) { text += "; the latest look at the work failed: " + doc.look_error; }
-    if (stale) {
-      text = "stale: " + text + "; this window has stopped following the work: " +
-        "close it and run ris ui again";
-    }
-    p.textContent = text;
-    p.classList.toggle("stale", stale);
-    p.classList.toggle("failed", Boolean(doc.look_error));
+    drawBuilt(document.getElementById("decisions-built"), doc);
   };
 
-  // The part `name` of the page's address (`name=value`, among the
-  // parts it holds), or "" when it has none.
-  var addressed = function (name) {
-    var part = new RegExp("(?:^#|&)" + name + "=([^&]*)(?=&|$)").exec(where.hash);
-    return part ? decodeURIComponent(part[1]) : "";
-  };
-  // Keep the decision shown and the filters set in the page's address,
-  // beside the parts the page keeps there for anything else. The
-  // decision shown says which list is shown, the one that holds it, so
-  // the address names the list only where it shows no decision.
+  // Keep the decision shown and the filters set in the page's address
+  // (`keepAddressed`). The decision shown says which list is shown, the
+  // one that holds it, so the address names the list only where it
+  // shows no decision.
   var keepInAddress = function () {
-    var ours = ["list", "decision"].concat(FILTERS);
-    var parts = where.hash.replace(/^#/, "").split("&").filter(function (p) {
-      return p !== "" && ours.indexOf(p.split("=")[0]) < 0;
-    });
-    if (chosen !== null) { parts.push("decision=" + chosen); } else { parts.push("list=" + which); }
-    FILTERS.forEach(function (name) {
-      if (filter[name] !== "") { parts.push(name + "=" + encodeURIComponent(filter[name])); }
-    });
-    var want = parts.length ? "#" + parts.join("&") : "";
-    if (where.hash !== want) { where.hash = want; }
+    var set = FILTERS.filter(function (name) { return filter[name] !== ""; });
+    keepAddressed(
+      ["list", "decision"].concat(FILTERS),
+      [chosen !== null ? "decision=" + chosen : "list=" + which].concat(
+        set.map(function (name) { return name + "=" + encodeURIComponent(filter[name]); })
+      )
+    );
   };
 
   // Every decision of the list `name`, in the document's order.
@@ -682,24 +658,14 @@
     });
   });
 
-  // Whether this view is the one shown: the window's page, the one
-  // page this view is served in, says which is on its body
-  // (`data-shown`).
-  var here = function () {
-    return document.body.getAttribute("data-shown") === "decisions";
-  };
   // `n` shows the next decision in the list shown, as narrowed, and `p`
   // the previous one; `l` shows the other list; and `f`, with the
   // decisions taken shown, takes the focus to the first filter, from
-  // which Tab reaches the others; each wherever the focus is but in a
-  // field that takes text or a filter. A key with a modifier, or one
-  // taken already, is left as it is.
+  // which Tab reaches the others; each while this view is the one shown
+  // (`viewKey`).
   window.addEventListener("keydown", function (event) {
-    var key = event.key;
-    if (!/^[nplf]$/.test(key) || event.defaultPrevented || !here() || current === null) { return; }
-    if (event.altKey || event.ctrlKey || event.metaKey) { return; }
-    var t = event.target;
-    if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) { return; }
+    var key = current === null ? null : viewKey(event, "decisions", "nplf");
+    if (key === null) { return; }
     if (key === "l") {
       event.preventDefault();
       show(which === "waiting" ? "taken" : "waiting");
@@ -711,11 +677,10 @@
       boxes.kind.focus();
       return;
     }
-    var ids = listed().map(function (x) { return x.decision.id; });
-    var at = ids.indexOf(chosen) + (key === "n" ? 1 : -1);
-    if (at < 0 || at >= ids.length) { return; }
+    var to = stepped(listed().map(function (x) { return x.decision.id; }), chosen, key);
+    if (to === null) { return; }
     event.preventDefault();
-    select(ids[at]);
+    select(to);
   });
 
   // The one way a document reaches the page, for the first draw and

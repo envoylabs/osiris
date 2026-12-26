@@ -30,6 +30,7 @@ pub mod hook;
 pub mod import;
 pub mod install;
 pub mod leap;
+pub mod leap_view;
 pub mod lock;
 pub mod log_follower;
 pub mod log_wait;

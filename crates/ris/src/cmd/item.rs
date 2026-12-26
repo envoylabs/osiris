@@ -2,12 +2,12 @@
 //! `bring-in`, and a seat's `ris claim` and `ris release`.
 
 use itertools::Itertools;
+use ris::checks::item_of_commit;
 use ris::project::{CliError, Project};
 use ris::render::Output;
 use ris::schema;
 use ris_core::command::{Command, Rework, Tag};
 use ris_core::ids::{Actor, ItemId, PhaseId};
-use ris_core::primitives::ItemState;
 
 use super::agent_only;
 use super::git::git;
@@ -225,32 +225,6 @@ fn blamed_commit(blame: &str) -> Option<&str> {
         .split_whitespace()
         .next()
         .filter(|c| !c.bytes().all(|b| b == b'0'))
-}
-
-/// The item whose work `commit` is: the item the log records as merged
-/// at it, or else the item its message names (`named`, by
-/// `ris::checks::named_item`), where that item is merged. A message
-/// naming an item not merged (a done commit in a seat's worktree) names
-/// no item: its work is not merged work, which is what an item that
-/// reworks it must name.
-pub(super) fn item_of_commit(
-    l: &ris::project::Loaded,
-    commit: &str,
-    named: Option<ItemId>,
-) -> Option<ItemId> {
-    let merged_at = l
-        .state
-        .items
-        .values()
-        .find(|i| matches!(&i.state, ItemState::Merged { commit: c, .. } if c.0 == commit));
-    merged_at.map(|i| i.id).or_else(|| {
-        named.filter(|i| {
-            l.state
-                .items
-                .get(i)
-                .is_some_and(|item| matches!(item.state, ItemState::Merged { .. }))
-        })
-    })
 }
 
 /// `ris claim`: take an item; what it prints is the seat's brief.

@@ -3816,6 +3816,32 @@
       ],
       "type": "object"
     },
+    "LeapShown": {
+      "description": "What the Leap view writes for one place of a leap, in the words\n`ris leap --list` prints for it.",
+      "properties": {
+        "answer": {
+          "description": "The command that records what is wrong at the place.",
+          "type": "string"
+        },
+        "heading": {
+          "description": "Where the place is: its file, lines and function, and whether\nthe phase changed it.",
+          "type": "string"
+        },
+        "orientation": {
+          "description": "What ris holds about the place, a line each: what last changed\nit, its file's risk and dependents, and whether a spot check\ndrew it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "heading",
+        "orientation",
+        "answer"
+      ],
+      "type": "object"
+    },
     "LeapTotals": {
       "description": "The person's leaps in a phase.",
       "properties": {
@@ -3840,6 +3866,69 @@
         "draws",
         "places",
         "items"
+      ],
+      "type": "object"
+    },
+    "LeapView": {
+      "description": "The person's latest leap in the open phase, for the window's Leap\nview to draw: the leap as `ris leap --json` gives it, and for each\nof its places the lines `ris leap --list` prints about it. Built\nfrom the log and, for the code and what git blames, the repository.",
+      "properties": {
+        "built_at": {
+          "description": "When the document was built, in milliseconds since the Unix\nepoch, as the log's times are.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "colours": {
+          "additionalProperties": {
+            "$ref": "#/$defs/LineColours"
+          },
+          "description": "The colours of the places' code, by path, as the map document\ncarries a file's (`colours`): the lines of each place under\n`new`, by line number, and nothing under `old`. A file with\nnothing coloured is left out.",
+          "type": "object"
+        },
+        "leap": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LeapDrawn"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The leap shown; null with no phase open, or none drawn in the\nopen phase."
+        },
+        "line": {
+          "description": "What the view says at its top: the leap shown, or that there is\nnone, with the command that draws one.",
+          "type": "string"
+        },
+        "look_error": {
+          "description": "Why the window's latest look at the work failed, while no look\nsince has succeeded: the rest of the document is the last one\nbuilt. Null while looks succeed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "shown": {
+          "description": "What the view writes for each place of `leap`, in its order;\nempty where `leap` is null.",
+          "items": {
+            "$ref": "#/$defs/LeapShown"
+          },
+          "type": "array"
+        },
+        "stale_after_seconds": {
+          "description": "How old the document may be, by the reader's clock, before the\npage marks it stale, as the progress document's. In seconds; 60.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "line",
+        "leap",
+        "shown",
+        "colours",
+        "built_at",
+        "stale_after_seconds",
+        "look_error"
       ],
       "type": "object"
     },
@@ -12240,6 +12329,9 @@
     },
     "page.decisions": {
       "$ref": "#/$defs/Decisions"
+    },
+    "page.leap": {
+      "$ref": "#/$defs/LeapView"
     },
     "page.map": {
       "$ref": "#/$defs/MapLive"

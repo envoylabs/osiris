@@ -93,13 +93,18 @@ impl Survey {
 
 /// [`Survey`] of `phase`, read from the project's checkout.
 pub fn survey(p: &Project, l: &Loaded, phase: PhaseId) -> Result<Survey, CliError> {
-    let range = crate::map::range(p, l, Some(phase))?;
+    survey_of(p, l, crate::map::range(p, l, Some(phase))?)
+}
+
+/// [`Survey`] of `range`, a phase's or one that ends at an earlier
+/// commit of its work, read from the project's checkout.
+pub fn survey_of(p: &Project, l: &Loaded, range: crate::map::Range) -> Result<Survey, CliError> {
     // Tests are tracked source too; the map ordinarily hides them.
     let config = crate::config::MapConfig {
         tests: Vec::new(),
         ..p.config.map.clone()
     };
-    let judged = crate::map::judgements(l, Some(phase));
+    let judged = crate::map::judgements(l, range.phase);
     let (map, tree) = crate::map::read(&p.work, &config, &judged, &range)?;
     Ok(Survey {
         tip: range.tip,

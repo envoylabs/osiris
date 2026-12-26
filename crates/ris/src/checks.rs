@@ -246,6 +246,33 @@ pub fn named_item(message: &str) -> Option<ItemId> {
     }
 }
 
+/// The item whose work `commit` is: the item the log records as merged
+/// at it, or else the item its message names (`named`, by
+/// [`named_item`]), where that item is merged. A message naming an item
+/// not merged (a done commit in a seat's worktree) names no item: its
+/// work is not merged work, which is what an item that reworks it must
+/// name.
+pub fn item_of_commit(
+    l: &crate::project::Loaded,
+    commit: &str,
+    named: Option<ItemId>,
+) -> Option<ItemId> {
+    use ris_core::primitives::ItemState;
+    let merged_at = l
+        .state
+        .items
+        .values()
+        .find(|i| matches!(&i.state, ItemState::Merged { commit: c, .. } if c.0 == commit));
+    merged_at.map(|i| i.id).or_else(|| {
+        named.filter(|i| {
+            l.state
+                .items
+                .get(i)
+                .is_some_and(|item| matches!(item.state, ItemState::Merged { .. }))
+        })
+    })
+}
+
 /// Check that `message` names exactly `item`, and nothing else.
 pub fn require_trailer(message: &str, item: ItemId, commit: &str) -> Result<(), CliError> {
     let short = short(commit);

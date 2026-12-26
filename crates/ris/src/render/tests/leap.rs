@@ -153,3 +153,98 @@ fn spot_reading(pick: u64, finished: bool, found: bool) -> SpotReading {
             .collect(),
     }
 }
+
+/// A leap of one place, no commit blamed for it, in a file the phase
+/// did not change.
+fn one_place() -> LeapDrawn {
+    LeapDrawn {
+        phase: PhaseId(2),
+        draw: 40,
+        commit: "c1".to_owned(),
+        places: vec![LeapPlace {
+            place: 1,
+            at: at("old", 9, 9, false),
+            code: "fn old() {}\n".to_owned(),
+            last_changed: None,
+            risk: None,
+            dependents: 0,
+            spot_picks: Vec::new(),
+        }],
+    }
+}
+
+/// A leap shown in the window prints its head, the command that answers
+/// it and how showing it went, and none of its places.
+#[test]
+fn a_leap_shown_in_the_window_prints_its_head_and_how_the_window_went() {
+    assert_eq!(
+        in_window(&one_place(), "the window on the work is already open"),
+        "leap 40 of P-2 at c1: 1 place(s)\n\
+         \x20 say what is wrong at one: ris leap --answer \"what is wrong\" --draw 40 --place N [--about I-n]\n\
+         the window on the work is already open"
+    );
+}
+
+/// The Leap view's document carries the leap as it is, and for each
+/// place the lines a printed leap has for it, each of them in what
+/// `drawn` prints: the view writes no words of its own about a place.
+/// The command that answers a place carries its number.
+#[test]
+fn the_view_s_document_carries_the_words_a_printed_leap_has() {
+    let leap = one_place();
+    let printed = drawn(&leap);
+    let colours: BTreeMap<String, LineColours> = [(
+        "src/lib.rs".to_owned(),
+        LineColours {
+            old: BTreeMap::new(),
+            new: [(9, vec![(0, 2, crate::colour::TokenKind::Keyword)])]
+                .into_iter()
+                .collect(),
+        },
+    )]
+    .into_iter()
+    .collect();
+    let doc = view(Some(PhaseId(2)), Some((leap, colours.clone())), 7);
+    assert_eq!(doc.line, "leap 40 of P-2 at c1: 1 place(s)");
+    assert_eq!(doc.leap.as_ref().map(|l| l.draw), Some(40));
+    assert_eq!(doc.colours, colours);
+    assert_eq!((doc.built_at, doc.look_error), (7, None));
+    let [shown] = &doc.shown[..] else {
+        panic!("one place is shown: {:?}", doc.shown);
+    };
+    assert_eq!(
+        shown.heading,
+        "1. src/lib.rs:9-9 old (not changed in the phase)"
+    );
+    assert_eq!(
+        shown.orientation,
+        [
+            "last changed: git names no commit",
+            "risk: none rated, the phase did not change the file; 0 file(s) depend on it",
+            "no spot check has drawn it",
+        ]
+    );
+    for line in std::iter::once(&shown.heading).chain(&shown.orientation) {
+        assert!(printed.contains(line.as_str()), "{line} is printed");
+    }
+    assert_eq!(
+        shown.answer,
+        "ris leap --answer \"what is wrong\" --draw 40 --place 1 [--about I-n]"
+    );
+}
+
+/// With no leap to show, the document says so, and what draws one: in
+/// the open phase, or that none is open.
+#[test]
+fn with_no_leap_the_view_s_document_says_so() {
+    let none = view(Some(PhaseId(2)), None, 7);
+    assert_eq!(
+        none.line,
+        "no leap has been drawn in P-2: `ris leap` draws one and shows it here"
+    );
+    assert!(none.leap.is_none() && none.shown.is_empty() && none.colours.is_empty());
+    assert_eq!(
+        view(None, None, 7).line,
+        "no phase is open, and a leap is drawn in the open phase"
+    );
+}

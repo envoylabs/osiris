@@ -1,11 +1,13 @@
 //! `ris ui`: one window on the work, left open. The window shows one
-//! page with five views, the progress of the work, the map of the open
-//! phase, the items outside it, the decisions and what the work
+//! page with six views, the progress of the work, the map of the open
+//! phase, the person's latest leap in it, the items outside it, the
+//! decisions and what the work
 //! cost and how it went (`ris::render::work_page`); each view asks the
 //! window for its own document on a timer (`ris::follow`), and the
 //! window answers with the latest, which a follower keeps current
 //! (`ris::progress`, `ris::map_live`, and `ris::log_follower` for
-//! `ris::backlog`, `ris::decisions` and `ris::metrics_view`). A view
+//! `ris::leap_view`, `ris::backlog`, `ris::decisions` and
+//! `ris::metrics_view`). A view
 //! may also ask the window to do one of a fixed set of acts
 //! (`ris::act`), which the window's process does as the actor who
 //! opened it ([`act`]).
@@ -144,11 +146,15 @@ fn hold_window(p: &Project, actor: &Actor, view: View) -> Result<Output, CliErro
         follow_log(ris::decisions::follower(Project::open(&p.root)?));
     let (first_metrics, latest_metrics) =
         follow_log(ris::metrics_view::follower(Project::open(&p.root)?));
+    // The person's latest leap, which the log says when to read back
+    // from the repository.
+    let (first_leap, latest_leap) = follow_log(ris::leap_view::follower(Project::open(&p.root)?));
     let nonce = nonce()?;
     let page = ris::render::work_page(
         &ris::render::Firsts {
             progress: &first,
             map: &first_map,
+            leap: &first_leap,
             backlog: &first_backlog,
             decisions: &first_decisions,
             metrics: &first_metrics,
@@ -167,6 +173,9 @@ fn hold_window(p: &Project, actor: &Actor, view: View) -> Result<Output, CliErro
             ris_window::Live::new(&format!("/{}", ris::progress::ASKS), move || latest.get()),
             ris_window::Live::new(&format!("/{}", ris::map_live::ASKS), move || {
                 latest_map.get()
+            }),
+            ris_window::Live::new(&format!("/{}", ris::leap_view::ASKS), move || {
+                latest_leap.get()
             }),
             ris_window::Live::new(&format!("/{}", ris::backlog::ASKS), move || {
                 latest_backlog.get()
@@ -192,9 +201,10 @@ fn hold_window(p: &Project, actor: &Actor, view: View) -> Result<Output, CliErro
 /// why not, and what the window hands the page from then on. A first
 /// look that fails is not this command's failure: the view says why.
 #[cfg(feature = "window")]
-fn follow_log<D>(follower: ris::log_follower::Follower<D>) -> (D, ris::progress::Latest<D>)
+fn follow_log<D, B>(follower: ris::log_follower::Follower<D, B>) -> (D, ris::progress::Latest<D>)
 where
     D: ris::progress::Followed + Clone + Send + 'static,
+    B: ris::log_follower::Build<D> + Send + 'static,
 {
     let (follower, _) = follower.looked(ris::progress::Moment::now());
     let latest = follower.latest();

@@ -1,56 +1,134 @@
 //! What `ris leap` prints: the places a leap drew, each with what ris
-//! holds about it, and the person's answer at one of them.
+//! holds about it, and the person's answer at one of them; and the
+//! document the window's Leap view draws, which carries the same words.
 
+use std::collections::BTreeMap;
+
+use crate::colour::LineColours;
 use crate::map::level_word;
-use crate::schema::{LastChange, LeapAnswered, LeapDrawn, LeapPlace, SpotReading};
+use crate::progress::STALE_AFTER;
+use crate::schema::{
+    LastChange, LeapAnswered, LeapDrawn, LeapPlace, LeapShown, LeapView, SpotReading,
+};
 use itertools::Itertools;
+use ris_core::ids::PhaseId;
 
-/// A leap drawn: a head line, the command that answers it, and each
-/// place with its orientation and its code.
-pub fn drawn(leap: &LeapDrawn) -> String {
-    let head = format!(
+/// A leap's head line: its number, its phase, the commit it was drawn
+/// at and how many places it drew.
+fn head(leap: &LeapDrawn) -> String {
+    format!(
         "leap {} of {} at {}: {} place(s)",
         leap.draw,
         leap.phase,
         leap.commit,
         leap.places.len()
-    );
-    let answer = format!(
-        "  say what is wrong at one: ris leap --answer \"what is wrong\" --draw {} --place N [--about I-n]",
-        leap.draw
-    );
-    std::iter::once(head)
-        .chain(std::iter::once(answer))
+    )
+}
+
+/// The command that records what is wrong at `place` of the leap
+/// `draw`: `place` is the place's number, or what stands for one.
+fn answer_command(draw: u64, place: &str) -> String {
+    format!("ris leap --answer \"what is wrong\" --draw {draw} --place {place} [--about I-n]")
+}
+
+/// The line under a leap's head that says how one of its places is
+/// answered.
+fn answer_line(leap: &LeapDrawn) -> String {
+    format!(
+        "  say what is wrong at one: {}",
+        answer_command(leap.draw, "N")
+    )
+}
+
+/// A leap drawn: a head line, the command that answers it, and each
+/// place with its orientation and its code.
+pub fn drawn(leap: &LeapDrawn) -> String {
+    [head(leap), answer_line(leap)]
+        .into_iter()
         .chain(leap.places.iter().map(place))
         .join("\n")
 }
 
-/// One place: where it is, what ris holds about it, and its lines.
-fn place(p: &LeapPlace) -> String {
+/// A leap drawn and shown in the window: its head line, the command
+/// that answers it, and `window`, the line that says how showing it
+/// went.
+pub fn in_window(leap: &LeapDrawn, window: &str) -> String {
+    [head(leap), answer_line(leap), window.to_owned()].join("\n")
+}
+
+/// Where a place is: its number in the leap, its file, lines and
+/// function, and whether the phase changed it.
+fn heading(p: &LeapPlace) -> String {
     let at = &p.at;
     let changed = if at.changed {
         "changed in the phase"
     } else {
         "not changed in the phase"
     };
+    format!(
+        "{}. {}:{}-{} {} ({changed})",
+        p.place, at.path, at.start, at.end, at.function
+    )
+}
+
+/// What ris holds about a place, a line each: what last changed it, its
+/// file's risk and dependents, and whether a spot check drew it.
+fn orientation(p: &LeapPlace) -> Vec<String> {
+    vec![
+        last_changed(p.last_changed.as_ref()),
+        risk(p),
+        spot(&p.spot_picks),
+    ]
+}
+
+/// One place: where it is, what ris holds about it, and its lines.
+fn place(p: &LeapPlace) -> String {
     let lines = p
         .code
         .lines()
-        .zip(at.start..)
+        .zip(p.at.start..)
         .map(|(line, n)| format!("    {n:>5} | {line}"));
-    [
-        String::new(),
-        format!(
-            "{}. {}:{}-{} {} ({changed})",
-            p.place, at.path, at.start, at.end, at.function
-        ),
-        format!("   {}", last_changed(p.last_changed.as_ref())),
-        format!("   {}", risk(p)),
-        format!("   {}", spot(&p.spot_picks)),
-    ]
-    .into_iter()
-    .chain(lines)
-    .join("\n")
+    [String::new(), heading(p)]
+        .into_iter()
+        .chain(orientation(p).iter().map(|line| format!("   {line}")))
+        .chain(lines)
+        .join("\n")
+}
+
+/// The Leap view's document, built at `built_at`: `read` is the latest
+/// leap of the open phase `open` with the colours of its code, or none
+/// where no leap was drawn in it. Each place carries the words
+/// [`drawn`] prints for it, so the view writes none of its own.
+pub fn view(
+    open: Option<PhaseId>,
+    read: Option<(LeapDrawn, BTreeMap<String, LineColours>)>,
+    built_at: u64,
+) -> LeapView {
+    let line = match (&read, open) {
+        (Some((leap, _)), _) => head(leap),
+        (None, Some(phase)) => {
+            format!("no leap has been drawn in {phase}: `ris leap` draws one and shows it here")
+        }
+        (None, None) => "no phase is open, and a leap is drawn in the open phase".to_owned(),
+    };
+    let shown = read.iter().flat_map(|(leap, _)| {
+        leap.places.iter().map(|p| LeapShown {
+            heading: heading(p),
+            orientation: orientation(p),
+            answer: answer_command(leap.draw, &p.place.to_string()),
+        })
+    });
+    LeapView {
+        line,
+        shown: shown.collect(),
+        colours: read
+            .as_ref()
+            .map_or_else(BTreeMap::new, |(_, colours)| colours.clone()),
+        leap: read.map(|(leap, _)| leap),
+        built_at,
+        stale_after_seconds: STALE_AFTER.as_secs(),
+        look_error: None,
+    }
 }
 
 fn last_changed(change: Option<&LastChange>) -> String {

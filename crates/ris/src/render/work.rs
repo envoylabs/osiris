@@ -1,12 +1,13 @@
 //! The page `ris ui` opens: the progress of the work, the map of the
-//! open phase, the items outside it, the decisions and what the
-//! work cost and how it went, as five views of one page, each drawn from
+//! open phase, the person's latest leap in it, the items outside it,
+//! the decisions and what the
+//! work cost and how it went, as six views of one page, each drawn from
 //! its own document.
 //!
 //! The drawing is not written twice. The page is put together from the
 //! parts of the pages that each draw one document (the progress page's,
-//! the map page's, the backlog page's, the decisions page's and the
-//! metrics page's: style, markup and script)
+//! the map page's, the leap page's, the backlog page's, the decisions
+//! page's and the metrics page's: style, markup and script)
 //! inside a shell that holds a bar to move between the views. So the
 //! view of the map here and the page `ris map` writes are drawn by the
 //! same script, and a change to one is a change to both. The colour of
@@ -95,10 +96,21 @@ const DECISIONS_PAGE: &str = include_str!("../../assets/decisions.html");
 /// view.
 const METRICS_PAGE: &str = include_str!("../../assets/metrics.html");
 
+/// The leap page's template, whose parts are the page's Leap view. It
+/// draws its code with the map page's rows (`crate::map::CODE_ROW`) and
+/// in the map page's style, which the shell holds beside it.
+const LEAP_PAGE: &str = include_str!("../../assets/leap.html");
+
+/// What the views' scripts share (`view.js`): the line that says when a
+/// document was built, the parts of the page's address a view keeps,
+/// and the keys a view takes and steps through its list by.
+const SHARED: &str = include_str!("../../assets/view.js");
+
 /// The first document of each view of the page.
 pub struct Firsts<'a> {
     pub progress: &'a schema::Progress,
     pub map: &'a schema::MapLive,
+    pub leap: &'a schema::LeapView,
     pub backlog: &'a schema::Backlog,
     pub decisions: &'a schema::Decisions,
     pub metrics: &'a schema::MetricsView,
@@ -129,6 +141,7 @@ pub fn work_page(firsts: &Firsts, view: View, showing: &Showing) -> String {
         &Docs {
             progress: document(firsts.progress),
             map: document(firsts.map),
+            leap: document(firsts.leap),
             backlog: document(firsts.backlog),
             decisions: document(firsts.decisions),
             metrics: document(firsts.metrics),
@@ -142,6 +155,7 @@ pub fn work_page(firsts: &Firsts, view: View, showing: &Showing) -> String {
 pub(super) struct Docs {
     pub progress: Value,
     pub map: Value,
+    pub leap: Value,
     pub backlog: Value,
     pub decisions: Value,
     pub metrics: Value,
@@ -155,6 +169,7 @@ pub(super) struct Docs {
 pub(super) fn compose(docs: &Docs, view: View, showing: &Showing) -> String {
     let progress_page = parts(super::progress::PAGE);
     let map_page = parts(crate::map::PAGE);
+    let leap_page = parts(LEAP_PAGE);
     let backlog_page = parts(BACKLOG_PAGE);
     let decisions_page = parts(DECISIONS_PAGE);
     let metrics_page = parts(METRICS_PAGE);
@@ -163,6 +178,7 @@ pub(super) fn compose(docs: &Docs, view: View, showing: &Showing) -> String {
         &[
             ("/*PROGRESS_STYLE*/", progress_page.style),
             ("/*MAP_STYLE*/", map_page.style),
+            ("/*LEAP_STYLE*/", leap_page.style),
             ("/*BACKLOG_STYLE*/", backlog_page.style),
             ("/*DECISIONS_STYLE*/", decisions_page.style),
             ("/*METRICS_STYLE*/", metrics_page.style),
@@ -173,18 +189,23 @@ pub(super) fn compose(docs: &Docs, view: View, showing: &Showing) -> String {
             ("/*ACT*/", crate::act::SCRIPT),
             ("<!--PROGRESS_BODY-->", progress_page.body),
             ("<!--MAP_BODY-->", map_page.body),
+            ("<!--LEAP_BODY-->", leap_page.body),
             ("<!--BACKLOG_BODY-->", backlog_page.body),
             ("<!--DECISIONS_BODY-->", decisions_page.body),
             ("<!--METRICS_BODY-->", metrics_page.body),
             ("/*PROGRESS_DATA*/", &in_script(&docs.progress)),
             ("/*MAP_DATA*/", &in_script(&docs.map)),
+            ("/*LEAP_DATA*/", &in_script(&docs.leap)),
             ("/*BACKLOG_DATA*/", &in_script(&docs.backlog)),
             ("/*DECISIONS_DATA*/", &in_script(&docs.decisions)),
             ("/*METRICS_DATA*/", &in_script(&docs.metrics)),
             ("/*D3*/", crate::map::D3),
             ("/*FOLLOW*/", crate::follow::SCRIPT),
+            ("/*SHARED*/", SHARED),
+            ("/*CODE*/", crate::map::CODE_ROW),
             ("/*PROGRESS_SCRIPT*/", progress_page.script),
             ("/*MAP_SCRIPT*/", map_page.script),
+            ("/*LEAP_SCRIPT*/", leap_page.script),
             ("/*BACKLOG_SCRIPT*/", backlog_page.script),
             ("/*DECISIONS_SCRIPT*/", decisions_page.script),
             ("/*METRICS_SCRIPT*/", metrics_page.script),

@@ -10,8 +10,36 @@ use ris_core::ids::{Actor, ItemId, PhaseId};
 use ris_core::refusal::Refusal;
 use serde_json::{Value, json};
 
-use super::{answer, draw};
+use super::{Form, answer, form, leap};
 use crate::cmd::own::{self, add, merged, open, seat};
+
+/// `ris leap --list`: a leap drawn and printed.
+fn draw(
+    p: &ris::project::Project,
+    actor: &Actor,
+    count: Option<usize>,
+) -> Result<ris::render::Output, ris::project::CliError> {
+    leap(p, actor, count, Form::Printed)
+}
+
+/// A leap is shown in the window only where the person runs it at a
+/// terminal, in a ris built with a window, and asks for neither the
+/// list nor JSON.
+#[test]
+fn a_leap_is_shown_in_the_window_only_to_the_person_at_a_terminal() {
+    let person = Actor::Person;
+    assert_eq!(form(&person, false, false, true, true), Form::Window);
+    // No window in this ris, the list or JSON asked for, or output that
+    // a program reads: printed.
+    assert_eq!(form(&person, false, false, true, false), Form::Printed);
+    assert_eq!(form(&person, false, true, true, true), Form::Printed);
+    assert_eq!(form(&person, true, false, true, true), Form::Printed);
+    assert_eq!(form(&person, false, false, false, true), Form::Printed);
+    assert_eq!(
+        form(&seat("heron"), false, false, true, true),
+        Form::Printed
+    );
+}
 
 /// The refusal a command failed with; panics on any other failure.
 fn refusal(result: Result<ris::render::Output, ris::project::CliError>) -> Refusal {
@@ -21,10 +49,12 @@ fn refusal(result: Result<ris::render::Output, ris::project::CliError>) -> Refus
     }
 }
 
-#[test]
-fn a_leap_orients_the_person_and_takes_what_is_wrong_as_an_item() {
+/// A project of the test's own, named `name`, in a git repository,
+/// with a lead and an auditor, its phase P-1 open and I-1 merged: two
+/// functions in `tracked.rs`. The project, and I-1's commit.
+fn delivered(name: &str) -> (ris::project::Project, String) {
     let p = own::seated(
-        &own::project("leap"),
+        &own::project(name),
         "[agents.heron]\nrole = \"lead\"\n[agents.wren]\nrole = \"auditor\"\n",
     );
     own::git_repo(&p);
@@ -41,6 +71,88 @@ fn a_leap_orients_the_person_and_takes_what_is_wrong_as_an_item() {
         "feat: delivered\n\nItem: I-1\nAgent: heron",
     );
     merged(&p, 1, &commit);
+    (p, commit)
+}
+
+/// The window's Leap document is the latest leap of the open phase,
+/// read back from the log and the repository: what `ris leap` gave when
+/// it drew it, with the colours of its code, and read at the commit it
+/// was drawn at whatever is committed since.
+#[test]
+fn the_window_s_document_is_the_latest_leap_read_back() {
+    let (p, _) = delivered("leap-read-back");
+    let syntaxes = ris::colour::Syntaxes::load();
+    let document = |p: &ris::project::Project| {
+        ris::leap_view::document(p, &p.load().unwrap(), 5, &syntaxes).unwrap()
+    };
+    let none = document(&p);
+    assert!(none.leap.is_none() && none.shown.is_empty());
+    assert_eq!(
+        none.line,
+        "no leap has been drawn in P-1: `ris leap` draws one and shows it here"
+    );
+
+    draw(&p, &Actor::Person, Some(1)).unwrap();
+    let latest = draw(&p, &Actor::Person, Some(2)).unwrap();
+    let doc = document(&p);
+    assert_eq!(serde_json::to_value(&doc.leap).unwrap(), latest.json);
+    assert_eq!(doc.shown.len(), 2);
+    // Each place's first line opens with `fn`, coloured as a keyword.
+    let colours = serde_json::to_value(&doc.colours).unwrap();
+    for place in latest.json["places"].as_array().unwrap() {
+        let first = place["start"].to_string();
+        assert_eq!(
+            colours["tracked.rs"]["new"][&first][0],
+            json!([0, 2, "keyword"]),
+            "{colours}"
+        );
+        assert_eq!(colours["tracked.rs"]["old"], json!({}));
+    }
+
+    // The functions move down a line in a later commit: the leap is
+    // still read at the commit it was drawn at.
+    std::fs::write(
+        p.root.join("tracked.rs"),
+        "// moved\nfn one() {\n    1\n}\nfn two() {}\n",
+    )
+    .unwrap();
+    own::commit(&p, &["tracked.rs"], "chore: move them");
+    assert_eq!(
+        serde_json::to_value(&document(&p).leap).unwrap(),
+        latest.json
+    );
+}
+
+/// The window's reader reads a leap back from the repository once: a
+/// later event that changes nothing the document shows gives the
+/// document it read, at the new time, with no repository to read.
+#[test]
+fn the_window_s_reader_reads_a_leap_back_only_when_what_it_shows_changes() {
+    use ris::log_follower::Build;
+    let (p, _) = delivered("leap-read-once");
+    draw(&p, &Actor::Person, Some(2)).unwrap();
+    let (reader, first) = ris::leap_view::Reader::new().build(&p, &p.load().unwrap(), 5);
+    let first = first.unwrap();
+    assert_eq!(first.built_at, 5);
+
+    add(&p, "something else");
+    std::fs::rename(p.root.join(".git"), p.root.join("git-gone")).unwrap();
+    let l = p.load().unwrap();
+    let (_, second) = reader.build(&p, &l, 9);
+    let second = second.unwrap();
+    assert_eq!(second.built_at, 9);
+    assert_eq!(
+        serde_json::to_value(&second.leap).unwrap(),
+        serde_json::to_value(&first.leap).unwrap()
+    );
+    // A reader that has read nothing has the repository to read, and
+    // says why it cannot.
+    assert!(ris::leap_view::Reader::new().build(&p, &l, 9).1.is_err());
+}
+
+#[test]
+fn a_leap_orients_the_person_and_takes_what_is_wrong_as_an_item() {
+    let (p, commit) = delivered("leap");
     let person = Actor::Person;
 
     assert_eq!(

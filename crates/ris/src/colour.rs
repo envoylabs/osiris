@@ -223,7 +223,7 @@ impl Syntaxes {
     /// `wanted`, leaving out lines with nothing coloured; empty when no
     /// line is wanted, there is no text, or no syntax definition is
     /// found.
-    fn kept(
+    pub fn kept(
         &self,
         path: &str,
         text: Option<&String>,

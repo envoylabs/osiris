@@ -824,6 +824,53 @@ pub struct LeapPlace {
     pub spot_picks: Vec<u64>,
 }
 
+/// The person's latest leap in the open phase, for the window's Leap
+/// view to draw: the leap as `ris leap --json` gives it, and for each
+/// of its places the lines `ris leap --list` prints about it. Built
+/// from the log and, for the code and what git blames, the repository.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct LeapView {
+    /// What the view says at its top: the leap shown, or that there is
+    /// none, with the command that draws one.
+    pub line: String,
+    /// The leap shown; null with no phase open, or none drawn in the
+    /// open phase.
+    pub leap: Option<LeapDrawn>,
+    /// What the view writes for each place of `leap`, in its order;
+    /// empty where `leap` is null.
+    pub shown: Vec<LeapShown>,
+    /// The colours of the places' code, by path, as the map document
+    /// carries a file's (`colours`): the lines of each place under
+    /// `new`, by line number, and nothing under `old`. A file with
+    /// nothing coloured is left out.
+    pub colours: std::collections::BTreeMap<String, crate::colour::LineColours>,
+    /// When the document was built, in milliseconds since the Unix
+    /// epoch, as the log's times are.
+    pub built_at: u64,
+    /// How old the document may be, by the reader's clock, before the
+    /// page marks it stale, as the progress document's. In seconds; 60.
+    pub stale_after_seconds: u64,
+    /// Why the window's latest look at the work failed, while no look
+    /// since has succeeded: the rest of the document is the last one
+    /// built. Null while looks succeed.
+    pub look_error: Option<String>,
+}
+
+/// What the Leap view writes for one place of a leap, in the words
+/// `ris leap --list` prints for it.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct LeapShown {
+    /// Where the place is: its file, lines and function, and whether
+    /// the phase changed it.
+    pub heading: String,
+    /// What ris holds about the place, a line each: what last changed
+    /// it, its file's risk and dependents, and whether a spot check
+    /// drew it.
+    pub orientation: Vec<String>,
+    /// The command that records what is wrong at the place.
+    pub answer: String,
+}
+
 /// The commit that last changed a place, and the item whose work it is.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct LastChange {
@@ -2329,6 +2376,7 @@ pub fn pages(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
     vec![
         (View::Progress.as_str(), g.subschema_for::<Progress>()),
         (View::Map.as_str(), g.subschema_for::<MapLive>()),
+        (View::Leap.as_str(), g.subschema_for::<LeapView>()),
         (View::Backlog.as_str(), g.subschema_for::<Backlog>()),
         (View::Decisions.as_str(), g.subschema_for::<Decisions>()),
         (View::Metrics.as_str(), g.subschema_for::<MetricsView>()),
