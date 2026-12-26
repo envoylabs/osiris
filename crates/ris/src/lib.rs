@@ -24,6 +24,7 @@ pub mod follow;
 pub mod git;
 pub mod graph;
 pub mod hand;
+pub mod held;
 pub mod hold_back;
 pub mod home;
 pub mod hook;

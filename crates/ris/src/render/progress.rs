@@ -13,8 +13,8 @@ use ris_core::ids::{Actor, AgentName, DecisionId, ItemId};
 use ris_core::primitives::{Item, ItemState, MessageKind};
 
 use super::{
-    Scope, about_words, blocker_id, class_name, decision_json, next_phase, next_phase_json,
-    phase_head, phase_state, shown_state,
+    Scope, about_words, blocker_id, class_name, decision_json, decisions_about, message_json,
+    messages_about, next_phase, next_phase_json, phase_head, phase_state, shown_state,
 };
 use crate::project::Loaded;
 use crate::schema;
@@ -124,6 +124,14 @@ fn progress_item(l: &Loaded, i: &Item) -> schema::ProgressItem {
         seat,
         waits_on: waits_on(l, i),
         audited_by: i.audited_by.clone(),
+        decisions: decisions_about(l, i.id)
+            .into_iter()
+            .map(|d| decision_json(l, d))
+            .collect(),
+        messages: messages_about(l, i.id, &Actor::Person)
+            .into_iter()
+            .map(|m| message_json(l, m))
+            .collect(),
     }
 }
 

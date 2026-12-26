@@ -6120,12 +6120,26 @@
           },
           "type": "array"
         },
+        "decisions": {
+          "description": "The decisions about it, as `ris show` lists them, each with its\nanswer and rationale once taken.",
+          "items": {
+            "$ref": "#/$defs/Decision"
+          },
+          "type": "array"
+        },
         "goal_start": {
           "description": "The start of its goal: its first sentence, cut at 120\ncharacters and ending in `…` when cut.",
           "type": "string"
         },
         "id": {
           "$ref": "#/$defs/ItemId"
+        },
+        "messages": {
+          "description": "The messages about it, newest first, each in full, as `ris show`\nlists them for the person: those the person did not send.",
+          "items": {
+            "$ref": "#/$defs/Message"
+          },
+          "type": "array"
         },
         "seat": {
           "anyOf": [
@@ -6156,7 +6170,9 @@
         "state",
         "seat",
         "waits_on",
-        "audited_by"
+        "audited_by",
+        "decisions",
+        "messages"
       ],
       "type": "object"
     },
@@ -8043,6 +8059,39 @@
       ],
       "type": "object"
     },
+    "SeatRun": {
+      "description": "A seat's latest run, as the log and its run file record it.",
+      "properties": {
+        "closing": {
+          "description": "The seat's closing message: the whole of the last thing it said\nin the run, in its own words (`crate::runner::last_said`). Null\nwhile it runs, where it said nothing, and where its run file\ncannot be read.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ended_at": {
+          "description": "When it ended, as its `run_stopped` records it\n(`crate::status::stopped_at`); null while it runs, and where its\nstop is not recorded yet.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "started_at": {
+          "description": "When it began, in milliseconds since the Unix epoch, as its\n`run_started` records it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "started_at",
+        "ended_at",
+        "closing"
+      ],
+      "type": "object"
+    },
     "SeatStatus": {
       "properties": {
         "activity": {
@@ -8237,6 +8286,13 @@
             "null"
           ]
         },
+        "waits": {
+          "description": "What its items in hand and set aside wait on (`crate::held`);\nempty where nothing waits.",
+          "items": {
+            "$ref": "#/$defs/SeatWait"
+          },
+          "type": "array"
+        },
         "work": {
           "description": "The work of `ris done` or `ris merge` that the seat's commands\nleft running apart from them; empty where none runs.",
           "items": {
@@ -8268,6 +8324,7 @@
         "running",
         "activity",
         "faults",
+        "waits",
         "stopped",
         "last_run",
         "usage",
@@ -8307,6 +8364,34 @@
         "seat",
         "status",
         "log"
+      ],
+      "type": "object"
+    },
+    "SeatWait": {
+      "description": "What an item of a seat's waits on (`crate::held`).",
+      "properties": {
+        "item": {
+          "$ref": "#/$defs/ItemId",
+          "description": "The seat's item, in hand or set aside."
+        },
+        "on": {
+          "description": "What it waits on, by id: an item, a decision or a person action.",
+          "type": "string"
+        },
+        "said": {
+          "description": "The wait in words, as `ris status`, `ris summary` and the\nProgress view say it.",
+          "type": "string"
+        },
+        "state": {
+          "description": "The state of what it waits on, in words: for an item `done, not\nmerged`, `claimed by` its seat, or its state as `ris summary`\nshows it; for a decision `not taken`, `taken`, `sent back to be\nwritten again` or `replaced by` the one that replaced it; for an\naction `not done` or `done`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "item",
+        "on",
+        "state",
+        "said"
       ],
       "type": "object"
     },
@@ -11112,6 +11197,20 @@
             "null"
           ]
         },
+        "faults": {
+          "description": "The setup faults it reported (`ris seat fault`) since its latest\nrun started, oldest first, as `ris status` gives them.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "in_hand": {
+          "description": "Every item it has in hand, in id order: those it claimed, and\nthose it finished that have not merged. `claim` is the first.",
+          "items": {
+            "$ref": "#/$defs/ItemId"
+          },
+          "type": "array"
+        },
         "merge_line": {
           "anyOf": [
             {
@@ -11140,6 +11239,17 @@
         "role": {
           "$ref": "#/$defs/Role"
         },
+        "run": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SeatRun"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its latest run; null before its first."
+        },
         "running": {
           "description": "Its agent is running now. A run whose process is gone is not\nrunning, whatever the log says.",
           "type": "boolean"
@@ -11165,6 +11275,13 @@
           ],
           "description": "For a seat not running that has run: why it stopped, as\n`ris status` gives it. Null while it runs and before its first\nrun."
         },
+        "waits": {
+          "description": "What its items in hand and set aside wait on (`crate::held`), as\n`ris status` gives it; empty where nothing waits.",
+          "items": {
+            "$ref": "#/$defs/SeatWait"
+          },
+          "type": "array"
+        },
         "work": {
           "description": "The work of `ris done` or `ris merge` its commands left running\napart from them, as `ris status` gives it; empty where none runs.",
           "items": {
@@ -11186,7 +11303,11 @@
         "next",
         "next_said",
         "merge_line",
-        "work"
+        "work",
+        "in_hand",
+        "waits",
+        "faults",
+        "run"
       ],
       "type": "object"
     },

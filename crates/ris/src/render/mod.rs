@@ -307,7 +307,7 @@ fn next_phase_json(l: &Loaded, phase: PhaseId, items: &[&Item]) -> schema::NextP
 }
 
 /// What an item is set aside on, by its id.
-fn blocker_id(b: &Blocker) -> String {
+pub(crate) fn blocker_id(b: &Blocker) -> String {
     match b {
         Blocker::Decision(d) => d.to_string(),
         Blocker::Item(i) => i.to_string(),
@@ -954,6 +954,15 @@ fn message_line(l: &Loaded, m: &Message) -> String {
         m.from,
         crate::graph::cut(&text.join(" "), MESSAGE_START)
     )
+}
+
+/// The decisions about `item`, in id order.
+fn decisions_about(l: &Loaded, item: ItemId) -> Vec<&Decision> {
+    l.state
+        .decisions
+        .values()
+        .filter(|d| d.about == Some(item))
+        .collect()
 }
 
 /// The messages about `item` that `reader` did not send, newest first.

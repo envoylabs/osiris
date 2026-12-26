@@ -323,6 +323,10 @@ pub(crate) fn never_run(l: &Loaded, seats: &[(&str, Role)]) -> Reads {
                     ),
                     merge_line: None,
                     work: Vec::new(),
+                    in_hand: l.state.in_hand(&seat(name)).map(|i| i.id).collect(),
+                    waits: crate::held::waits(l, &seat(name)),
+                    faults: Vec::new(),
+                    run: None,
                 }
             })
             .collect(),

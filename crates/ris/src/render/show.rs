@@ -3,7 +3,7 @@
 use itertools::Itertools;
 use ris_core::event::Structure;
 use ris_core::ids::{Actor, AgentName, ItemId, PhaseId};
-use ris_core::primitives::{Decision, Item, ItemState, ModelTokens, PhaseState, ShareTo};
+use ris_core::primitives::{Item, ItemState, ModelTokens, PhaseState, ShareTo};
 
 use super::{
     Output, action_block, action_json, blocker_id, comma_list, decision_block, decision_json,
@@ -151,12 +151,7 @@ fn show_item(l: &Loaded, i: &Item, reader: &Actor, styling: Styling) -> Output {
         let earlier = super::earlier_to_take(l, i.id, reader);
         super::passed_on_lines(p, earlier, i, super::Note::Whole)
     });
-    let decisions: Vec<&Decision> = l
-        .state
-        .decisions
-        .values()
-        .filter(|d| d.about == Some(i.id))
-        .collect();
+    let decisions = super::decisions_about(l, i.id);
     let decisions_part = listed(
         "  decisions:\n",
         decisions

@@ -558,6 +558,52 @@ pub struct SummarySeat {
     /// The work of `ris done` or `ris merge` its commands left running
     /// apart from them, as `ris status` gives it; empty where none runs.
     pub work: Vec<SeatWork>,
+    /// Every item it has in hand, in id order: those it claimed, and
+    /// those it finished that have not merged. `claim` is the first.
+    pub in_hand: Vec<ItemId>,
+    /// What its items in hand and set aside wait on (`crate::held`), as
+    /// `ris status` gives it; empty where nothing waits.
+    pub waits: Vec<SeatWait>,
+    /// The setup faults it reported (`ris seat fault`) since its latest
+    /// run started, oldest first, as `ris status` gives them.
+    pub faults: Vec<String>,
+    /// Its latest run; null before its first.
+    pub run: Option<SeatRun>,
+}
+
+/// What an item of a seat's waits on (`crate::held`).
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct SeatWait {
+    /// The seat's item, in hand or set aside.
+    pub item: ItemId,
+    /// What it waits on, by id: an item, a decision or a person action.
+    pub on: String,
+    /// The state of what it waits on, in words: for an item `done, not
+    /// merged`, `claimed by` its seat, or its state as `ris summary`
+    /// shows it; for a decision `not taken`, `taken`, `sent back to be
+    /// written again` or `replaced by` the one that replaced it; for an
+    /// action `not done` or `done`.
+    pub state: String,
+    /// The wait in words, as `ris status`, `ris summary` and the
+    /// Progress view say it.
+    pub said: String,
+}
+
+/// A seat's latest run, as the log and its run file record it.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct SeatRun {
+    /// When it began, in milliseconds since the Unix epoch, as its
+    /// `run_started` records it.
+    pub started_at: u64,
+    /// When it ended, as its `run_stopped` records it
+    /// (`crate::status::stopped_at`); null while it runs, and where its
+    /// stop is not recorded yet.
+    pub ended_at: Option<u64>,
+    /// The seat's closing message: the whole of the last thing it said
+    /// in the run, in its own words (`crate::runner::last_said`). Null
+    /// while it runs, where it said nothing, and where its run file
+    /// cannot be read.
+    pub closing: Option<String>,
 }
 
 /// Where the open phase stands. Its items that are not superseded are
@@ -2088,6 +2134,12 @@ pub struct ProgressItem {
     /// The seats that have reviewed it, in order; empty while no
     /// auditor has.
     pub audited_by: Vec<AgentName>,
+    /// The decisions about it, as `ris show` lists them, each with its
+    /// answer and rationale once taken.
+    pub decisions: Vec<Decision>,
+    /// The messages about it, newest first, each in full, as `ris show`
+    /// lists them for the person: those the person did not send.
+    pub messages: Vec<Message>,
 }
 
 /// The items outside the open phase, for the window's Backlog view to

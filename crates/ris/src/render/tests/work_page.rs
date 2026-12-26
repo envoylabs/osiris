@@ -58,7 +58,7 @@ fn progress(goal: &str) -> Value {
         },
         "next_phase": null,
         "items": [{"id": "I-1", "goal_start": "The work.", "state": "ready", "seat": null,
-                   "waits_on": [], "audited_by": []}],
+                   "waits_on": [], "audited_by": [], "decisions": [], "messages": []}],
         "graph": {"nodes": [{"id": "I-1", "kind": "item", "state": "ready", "phase": null}],
                   "edges": [], "unlinked": 1},
         "seats": [], "decisions": [], "failed_checks": [], "events": [],

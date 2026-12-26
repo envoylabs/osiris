@@ -34,7 +34,7 @@
 
 use ris_core::event::{Event, Structure};
 use ris_core::ids::{AgentName, DecisionId, ItemId};
-use ris_core::primitives::{Blocker, ItemState};
+use ris_core::primitives::{Blocker, Item, ItemState};
 use ris_core::state::State;
 use ris_core::text::Policy;
 
@@ -74,16 +74,9 @@ impl AsideOn {
 }
 
 impl Hand {
-    /// `seat`'s hand in `state`, the state as the log stood at its stop.
-    /// An item set aside is the seat's where the seat is its author, and
-    /// only in the open phase, as a done item in hand is. Its author is
-    /// the seat whose claim it was when it was set aside: only the seat
-    /// holding an item's claim may set it aside on a decision, and a
-    /// blocked item cannot be claimed (`ris_core::transitions::ITEM`).
-    /// A ready item is set aside only by a person action, which wakes
-    /// no seat.
+    /// `seat`'s hand in `state`, the state as the log stood at its stop:
+    /// its items in hand and those it set aside ([`set_aside_by`]).
     pub fn at(state: &State, seat: &AgentName) -> Self {
-        let open = state.open_phase().map(|p| p.id);
         let in_hand: Vec<_> = state.in_hand(seat).collect();
         let of = |done: bool| {
             in_hand
@@ -99,18 +92,8 @@ impl Hand {
                 .collect(),
             done: of(true),
             claimed: of(false),
-            aside: state
-                .items
-                .values()
-                .filter(|i| i.author.as_ref() == Some(seat) && open.is_some() && i.phase == open)
-                .flat_map(|i| match &i.state {
-                    ItemState::Blocked { on } => on
-                        .iter()
-                        .filter_map(AsideOn::of)
-                        .map(|b| (i.id, b))
-                        .collect(),
-                    _ => Vec::new(),
-                })
+            aside: set_aside_by(state, seat)
+                .flat_map(|(i, on)| on.iter().filter_map(AsideOn::of).map(move |b| (i.id, b)))
                 .collect(),
         }
     }
@@ -136,6 +119,28 @@ impl Hand {
     fn is_handed(&self, item: ItemId) -> bool {
         self.handed_before(item, u64::MAX)
     }
+}
+
+/// The items `seat` set aside, in id order, each with what it is set
+/// aside on. An item set aside is the seat's where the seat is its
+/// author, and only in the open phase, as a done item in hand is. Its
+/// author is the seat whose claim it was when it was set aside: only the
+/// seat holding an item's claim may set it aside on a decision, and a
+/// blocked item cannot be claimed (`ris_core::transitions::ITEM`). A
+/// ready item is set aside only by a person action.
+pub fn set_aside_by<'a>(
+    state: &'a State,
+    seat: &'a AgentName,
+) -> impl Iterator<Item = (&'a Item, &'a [Blocker])> {
+    let open = state.open_phase().map(|p| p.id);
+    state
+        .items
+        .values()
+        .filter(move |i| i.author.as_ref() == Some(seat) && open.is_some() && i.phase == open)
+        .filter_map(|i| match &i.state {
+            ItemState::Blocked { on } => Some((i, on.as_slice())),
+            _ => None,
+        })
 }
 
 /// What, of what a hand waits for, came.

@@ -239,6 +239,57 @@ fn the_document_carries_the_phase_its_items_seats_decisions_checks_and_events() 
     assert_eq!(events[4]["by"], json!({"kind": "agent", "seat": "heron"}));
 }
 
+/// An item carries the decisions about it, with the answer and the
+/// rationale of one taken, and the messages about it in full, newest
+/// first, as `ris show` gives them to the person; and a seat that holds
+/// an item carries it, with what its items wait on.
+#[test]
+fn an_item_carries_its_decisions_and_messages_and_a_seat_its_items_and_waits() {
+    let l = loaded([
+        open("show why"),
+        add("the work", Tag::Open),
+        add("set aside", Tag::Open),
+        claim(1, "rook"),
+        raise(
+            agent("rook"),
+            Some(1),
+            DecisionClass::Mechanical,
+            "which file?",
+            &["a", "b"],
+        ),
+        crate::written::send(agent("heron"), "rook", Some(1), "first\nin full"),
+        crate::written::send(agent("heron"), "rook", Some(1), "second"),
+        crate::written::send(Actor::Person, "rook", Some(1), "the person's own"),
+        claim(2, "heron"),
+        raise(
+            agent("heron"),
+            Some(2),
+            DecisionClass::Substantive,
+            "which store?",
+            &["a", "b"],
+        ),
+    ]);
+    let doc = document(&l);
+    let first = &doc["items"][0];
+    assert_eq!(ids(&first["decisions"], "id"), ["D-1"]);
+    assert_eq!(first["decisions"][0]["state"], "taken");
+    assert_eq!(first["decisions"][0]["rationale"], "the first is enough");
+    // Newest first, and none the person sent.
+    assert_eq!(ids(&first["messages"], "id"), ["M-2", "M-1"]);
+    assert_eq!(first["messages"][1]["body"], "first\nin full");
+    let seats = doc["seats"].as_array().unwrap();
+    let rook = seats.iter().find(|s| s["seat"] == "rook").unwrap();
+    assert_eq!(rook["in_hand"], json!(["I-1"]));
+    assert_eq!(rook["waits"], json!([]));
+    let heron = seats.iter().find(|s| s["seat"] == "heron").unwrap();
+    assert_eq!(heron["in_hand"], json!([]));
+    assert_eq!(
+        heron["waits"],
+        json!([{"item": "I-2", "on": "D-2", "state": "not taken",
+                "said": "I-2 waits on D-2 (not taken)"}])
+    );
+}
+
 #[test]
 fn with_no_phase_open_the_document_says_so_and_what_is_tagged_for_the_next() {
     let l = loaded([

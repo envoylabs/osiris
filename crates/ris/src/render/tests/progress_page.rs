@@ -49,6 +49,20 @@ fn seat(name: &str) -> Value {
     json!({"kind": "agent", "seat": name})
 }
 
+/// rook's decision D-1 about I-2, open.
+fn d1() -> Value {
+    json!({"id": "D-1", "class": "substantive", "by": seat("rook"), "about": "I-2",
+           "question": "which store?", "options": ["a", "b"], "recommended": 0,
+           "state": "open", "sent_back": null, "explained": false, "taken_by": null,
+           "chosen": null, "rationale": null, "other": null})
+}
+
+/// heron's handoff M-4 to rook about I-2, over two lines.
+fn m4() -> Value {
+    json!({"id": "M-4", "from": seat("heron"), "to": "rook", "kind": "handoff", "about": "I-2",
+           "body": "Resume once I-3 merges.\nIts store is the one D-1 picks."})
+}
+
 /// A phase with four items: one merged, one set aside on a decision,
 /// one claimed whose check fails, and one waiting on it; two seats, one
 /// running and one stopped; the latest three events.
@@ -68,13 +82,14 @@ fn first() -> Value {
         "next_phase": null,
         "items": [
             {"id": "I-1", "goal_start": "The work.", "state": "merged", "seat": "heron",
-             "waits_on": [], "audited_by": ["wren"]},
+             "waits_on": [], "audited_by": ["wren"], "decisions": [], "messages": []},
             {"id": "I-2", "goal_start": "Set aside on a decision.", "state": "blocked",
-             "seat": null, "waits_on": ["D-1"], "audited_by": []},
+             "seat": null, "waits_on": ["D-1"], "audited_by": [],
+             "decisions": [d1()], "messages": [m4()]},
             {"id": "I-3", "goal_start": "Cannot pass.", "state": "claimed", "seat": "heron",
-             "waits_on": [], "audited_by": []},
+             "waits_on": [], "audited_by": [], "decisions": [], "messages": []},
             {"id": "I-4", "goal_start": "After I-1 and I-3.", "state": "waiting", "seat": null,
-             "waits_on": ["I-3"], "audited_by": []}
+             "waits_on": ["I-3"], "audited_by": [], "decisions": [], "messages": []}
         ],
         "graph": {
             "nodes": [
@@ -99,19 +114,17 @@ fn first() -> Value {
              "next_said": null,
              "merge_line": {"ahead": 1, "merging": "I-9", "merging_seat": "kite",
                             "merging_seconds": 240},
-             "work": []},
+             "work": [], "in_hand": ["I-3"], "waits": [], "faults": [],
+             "run": {"started_at": AT - 600_000, "ended_at": null, "closing": null}},
             {"seat": "wren", "role": "auditor", "running": false, "claim": null,
              "claim_state": null, "activity": null, "stopped": {"reason": "nothing_left", "words": "nothing left to claim", "resets": null, "said_at": null, "restarts_at": null, "ready": [], "waits_on": [], "held_back": null, "last": null},
              "stop_said": "stopped: nothing left to claim",
              "attended": false, "next": "ris up wren",
              "next_said": "nothing starts it again by itself: `ris up wren` once there is more for it",
-             "merge_line": null, "work": []}
+             "merge_line": null, "work": [], "in_hand": [], "waits": [], "faults": [],
+             "run": null}
         ],
-        "decisions": [
-            {"id": "D-1", "class": "substantive", "by": seat("rook"), "about": "I-2",
-             "question": "which store?", "options": ["a", "b"], "recommended": 0,
-             "state": "open", "explained": false}
-        ],
+        "decisions": [d1()],
         "failed_checks": [
             {"item": "I-3", "check": "bad", "evidence": evidence(1), "at": AT,
              "passed_since": false},
@@ -147,7 +160,8 @@ fn later() -> Value {
             (
                 "/items/3",
                 json!({"id": "I-4", "goal_start": "After I-1 and I-3.", "state": "claimed",
-                       "seat": "rook", "waits_on": [], "audited_by": []}),
+                       "seat": "rook", "waits_on": [], "audited_by": [],
+                       "decisions": [], "messages": []}),
             ),
             ("/graph/nodes/3/state", json!("merged")),
             ("/graph/nodes/4/state", json!("claimed")),
@@ -204,7 +218,8 @@ fn work_ready() -> Value {
             "attended": false, "next": "ris up rook",
             "next_said": "nothing starts it again by itself: `ris logs rook` shows why it stopped, \
                           `ris up rook` starts it again",
-            "merge_line": null, "work": []
+            "merge_line": null, "work": [], "in_hand": [], "waits": [], "faults": [],
+            "run": null
         })])
         .collect();
     with(&doc, "seats", Value::Array(seats))
@@ -624,7 +639,8 @@ fn a_redraw_keeps_the_keyboard_focus_on_the_row_it_was_on() {
             (
                 "/items/2",
                 json!({"id": "I-5", "goal_start": "Other work.", "state": "ready",
-                       "seat": null, "waits_on": [], "audited_by": []}),
+                       "seat": null, "waits_on": [], "audited_by": [],
+                       "decisions": [], "messages": []}),
             ),
             (
                 "/graph/nodes/3",
@@ -864,4 +880,153 @@ fn the_page_hands_its_one_function_to_the_following_script() {
     );
     // Without it, the first document is drawn all the same.
     assert_eq!(run(&first()).state()["title"], "P-2: show the progress");
+}
+
+/// rook's closing message, over two lines.
+const CLOSING: &str = "I-4 waits on I-3, which has not merged.\nIts changes are put aside.";
+
+/// The first document with wren's place taken by rook, a builder that
+/// stopped holding I-4, which waits on heron's I-3, with a setup fault
+/// and a closing message.
+fn stopped_holding() -> Value {
+    let rook = json!({
+        "seat": "rook", "role": "builder", "running": false, "claim": "I-4",
+        "claim_state": "claimed", "activity": null,
+        "stopped": {"reason": "holding", "words": "finished with an item in hand", "resets": null, "said_at": null, "restarts_at": null, "ready": [], "waits_on": [], "held_back": null, "last": {"text": "I-4 waits on I-3, which has not merged.", "own_words": true}},
+        "stop_said": "stopped: finished with an item in hand",
+        "attended": false, "next": "ris up rook",
+        "next_said": "nothing starts it again by itself: `ris up rook` starts it again to finish what it holds",
+        "merge_line": null, "work": [], "in_hand": ["I-4"],
+        "waits": [{"item": "I-4", "on": "I-3", "state": "claimed by heron",
+                   "said": "I-4 waits on I-3 (claimed by heron)"}],
+        "faults": ["cannot write the build cache"],
+        "run": {"started_at": AT - 120_000, "ended_at": AT - 60_000, "closing": CLOSING}
+    });
+    set(&first(), "/seats/1", rook)
+}
+
+/// The texts of the details drawn in the seats' section.
+fn seat_details(page: &Page) -> Vec<String> {
+    serde_json::from_str(&page.eval("__seatDetails()").unwrap()).unwrap()
+}
+
+/// With nothing opened, a seat's line names what its item in hand waits
+/// on and that thing's state, in the words `ris status` gives.
+#[test]
+fn a_seat_s_line_names_what_its_item_waits_on() {
+    let s = run(&stopped_holding()).state();
+    assert!(
+        s["seats"][1]
+            .as_str()
+            .unwrap()
+            .contains("; I-4 waits on I-3 (claimed by heron)"),
+        "{}",
+        s["seats"][1]
+    );
+}
+
+/// A seat's row opens by a click and closes by another, and opens from
+/// the keyboard as well, on why it stopped and what starts it again, its
+/// latest run, its whole closing message marked as its own words, and
+/// its setup faults.
+#[test]
+fn a_seat_s_row_opens_on_its_stop_its_run_its_closing_message_and_its_faults() {
+    let page = run(&stopped_holding());
+    assert!(seat_details(&page).is_empty());
+    page.act("__clickOpens('seat:rook')");
+    let details = seat_details(&page);
+    assert_eq!(details.len(), 1, "{details:?}");
+    let d = &details[0];
+    for said in [
+        "stopped: finished with an item in hand",
+        "nothing starts it again by itself: `ris up rook` starts it again to finish what it holds",
+        "its latest run began ",
+        " and ended ",
+        "its closing message, in its own words:",
+        CLOSING,
+        "setup fault: cannot write the build cache",
+    ] {
+        assert!(d.contains(said), "{said:?} in {d}");
+    }
+    page.act("__clickOpens('seat:rook')");
+    assert!(seat_details(&page).is_empty());
+    page.act("__pressOpens('seat:rook', 'Enter')");
+    assert_eq!(seat_details(&page).len(), 1);
+    page.act("__pressOpens('seat:rook', ' ')");
+    assert!(seat_details(&page).is_empty());
+    // A seat that has not run says so.
+    let never = run(&set(&first(), "/seats/0/run", Value::Null));
+    never.act("__clickOpens('seat:heron')");
+    assert!(seat_details(&never)[0].contains("it has not run"));
+}
+
+/// In a seat's detail, its item in hand and the item that waits on are
+/// rows that open on their own detail, each by itself.
+#[test]
+fn a_seat_s_items_open_in_its_detail() {
+    let page = run(&stopped_holding());
+    page.act("__clickOpens('seat:rook')");
+    assert!(seat_details(&page)[0].contains("I-4  waiting"));
+    page.act("__clickOpens('seat:rook/I-4')");
+    let details = seat_details(&page);
+    // The seat's detail and, inside it, I-4's.
+    assert_eq!(details.len(), 2, "{details:?}");
+    assert!(details[1].contains("After I-1 and I-3."), "{}", details[1]);
+    page.act("__clickOpens('seat:rook/I-4/I-3')");
+    let details = seat_details(&page);
+    assert_eq!(details.len(), 3, "{details:?}");
+    assert!(details[2].contains("bad failed"), "{}", details[2]);
+    // Closing the seat's row closes what is inside it from view.
+    page.act("__clickOpens('seat:rook')");
+    assert!(seat_details(&page).is_empty());
+}
+
+/// An item's detail lists the decisions and the messages about it, each
+/// a row that opens: a decision on its options, and once taken on its
+/// answer and rationale; a message on its text in full.
+#[test]
+fn an_item_s_detail_holds_the_decisions_and_messages_about_it() {
+    let taken = set_each(
+        &first(),
+        [
+            ("/items/1/decisions/0/state", json!("taken")),
+            ("/items/1/decisions/0/taken_by", json!({"kind": "person"})),
+            ("/items/1/decisions/0/chosen", json!(1)),
+            (
+                "/items/1/decisions/0/rationale",
+                json!("b keeps the log whole"),
+            ),
+        ],
+    );
+    let page = run(&taken);
+    page.act("__open('I-2')");
+    let s = page.state();
+    let detail = s["details"][0].as_str().unwrap();
+    assert!(detail.contains("D-1 taken which store?"), "{detail}");
+    assert!(
+        detail.contains("M-4 handoff from heron: Resume once I-3 merges."),
+        "{detail}"
+    );
+    page.act("__clickOpens('I-2/D-1')");
+    let opened = page.state()["details"][1].as_str().unwrap().to_owned();
+    for said in [
+        "raised by rook (substantive)",
+        "0: a (recommended)",
+        "1: b",
+        "taken by the person, option 1: b",
+        "rationale: b keeps the log whole",
+    ] {
+        assert!(opened.contains(said), "{said:?} in {opened}");
+    }
+    page.act("__clickOpens('I-2/M-4')");
+    let s = page.state();
+    let message = s["details"].as_array().unwrap().last().unwrap();
+    assert_eq!(
+        message.as_str().unwrap(),
+        "Resume once I-3 merges.\nIts store is the one D-1 picks."
+    );
+    // Each closes by itself.
+    page.act("__clickOpens('I-2/D-1')");
+    page.act("__clickOpens('I-2/M-4')");
+    assert_eq!(page.state()["details"].as_array().unwrap().len(), 1);
 }

@@ -170,7 +170,16 @@ is `plugins and MCP servers: not named in this tool's output`.
   back, in the words the text gives after its state: for a seat that
   waits, that it starts again by itself and that `next` starts it
   now; for one stopped otherwise, whether anything starts it again and
-  what comes before `next`; `null` where `next` is). `all` says whether `--all` was
+  what comes before `next`; `null` where `next` is), `in_hand` (every
+  item it has in hand, in id order: those it claimed and those it
+  finished that have not merged), `waits` (what its items in hand and
+  set aside wait on, as in `ris status`), `faults` (its setup faults,
+  as in `ris status`) and `run` (its latest run: `started_at` and
+  `ended_at`, in milliseconds since the Unix epoch, `ended_at` null
+  while it runs and where its stop is not recorded yet, and `closing`,
+  the whole of the last thing the seat said in that run, in its own
+  words, null while it runs or where it said nothing; `run` is null
+  before its first run). `all` says whether `--all` was
   given, in which case nothing is left out and the `graph` is the work
   in motion in every phase: decisions open or sent back to be written
   again, open actions and unmerged items, where only nodes with an edge are listed.
@@ -393,7 +402,16 @@ is `plugins and MCP servers: not named in this tool's output`.
   since its output last changed, and `stuck` (quiet for longer than
   `[runner] quiet_after_seconds`); null otherwise; and `faults`, the
   setup faults the seat reported with `ris seat fault` since its latest
-  run started, oldest first; and `stopped`, for a seat not running that
+  run started, oldest first; `waits`, what its items wait on: for each
+  item in hand, each dependency not yet merged, and for each item it
+  set aside, each thing it is set aside on, each as `item`, `on` (the
+  id of what it waits on), `state` (that thing's state in words: for an
+  item `done, not merged`, `claimed by` its seat or its state as `ris
+  summary` shows it; for a decision `not taken`, `taken`, `sent back to
+  be written again` or `replaced by` the one that replaced it; for an
+  action `not done` or `done`) and `said` (the wait in the words the
+  text gives it, `I-7 waits on I-3 (done, not merged)`), empty where
+  nothing waits; and `stopped`, for a seat not running that
   has run, why it stopped (null otherwise): `reason`, the first of
   `usage_limit` (the agent tool's last result says it hit its usage
   limit), `setup_fault` (it reported one in that run), `paused` (by the
@@ -1482,16 +1500,23 @@ disagree.
   cut at 120 characters), `state` as `ris summary` shows it (`ready`,
   `waiting`, `claimed`, `blocked`, `done` or `merged`), `seat` (who
   holds it, or who did it), `waits_on` (the ids it is set aside on or
-  whose merge it waits for) and `audited_by`.
+  whose merge it waits for), `audited_by`, `decisions` (the decisions
+  about it, as `ris show --json` gives them, each with its answer and
+  rationale once taken) and `messages` (the messages about it, newest
+  first, each in full, as `ris show --json` gives them to the person:
+  those the person did not send).
 - `graph` is what waits on what in the open phase, the tree `ris
   summary` draws, with the open decisions and person actions attached.
 - `seats` is every seat as `ris summary` gives it: running or stopped
   and why, its last activity and what it holds, and `merge_line`, what
   its merge waits for in the line of merges, as a seat's `work` has it
   in `ris status`, or null where it has no merge waiting. The page
-  draws a seat's line from `stop_said` and `next_said`, and each piece
-  of its `work` from `said`, so it says what `ris summary` and `ris
-  status` say.
+  draws a seat's line from `stop_said` and `next_said`, each of its
+  `waits` and each piece of its `work` from `said`, so it says what
+  `ris summary` and `ris status` say. A seat's row opens on its `run`,
+  its closing message marked as its own words, its `faults` and each
+  item of `in_hand`, and an item's row on its `decisions` and
+  `messages`, each a row that opens in its turn.
 - `decisions` are the open substantive decisions of every phase, which
   wait on the person.
 - `failed_checks` are the failed runs of checks on the open phase's
