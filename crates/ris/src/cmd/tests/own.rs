@@ -168,6 +168,20 @@ fn a_repository_of_a_test_names_its_own_excludes_file() {
 #[path = "../../tests/git_identity.rs"]
 mod identity;
 
+/// Give the repository of `p` the tests' fixed identity, and have its
+/// commits unsigned, for a test whose commits ris makes itself, by the
+/// identity git has in the repository, as it makes a checkpoint's.
+pub(crate) fn identified(p: &Project) {
+    for (key, value) in [
+        ("user.name", identity::NAME),
+        ("user.email", identity::EMAIL),
+        ("commit.gpgsign", "false"),
+    ] {
+        ris::git::git(&p.root, &["config", key, value])
+            .unwrap_or_else(|e| panic!("git config {key}: {e}"));
+    }
+}
+
 /// Commit `files` in `p`'s worktree, which is its main checkout unless
 /// the test opened it in another, with `message`, by the tests' fixed
 /// identity, which the command names, and unsigned: the commit's full

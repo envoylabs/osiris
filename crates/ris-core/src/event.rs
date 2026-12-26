@@ -401,6 +401,16 @@ pub enum Structure {
         item: ItemId,
         seat: AgentName,
     },
+    /// `seat`, holding `item`, put the work of the item's checkpoint
+    /// `commit` in its worktree, uncommitted, with that of the checkpoint
+    /// `commit` keeps where it keeps one. A checkpoint made of that
+    /// worktree afterwards holds that work in its own tree, and keeps
+    /// nothing of `commit`.
+    CheckpointTaken {
+        item: ItemId,
+        seat: AgentName,
+        commit: CommitHash,
+    },
     /// ris took `item` from `seat`, which had it claimed, for another
     /// seat to take: the seat's run ended on its agent tool's usage
     /// limit, which resets further off than the project waits for, or at

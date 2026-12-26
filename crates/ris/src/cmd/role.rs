@@ -140,6 +140,7 @@ fn item_work(command: &Cmd) -> Option<&'static str> {
         Cmd::Claim { .. } => Some("claim items"),
         Cmd::Done { .. } => Some("finish items"),
         Cmd::Merge { .. } => Some("merge items"),
+        Cmd::Checkpoint { .. } => Some("take a checkpoint in: it has no worktree"),
         _ => None,
     }
 }

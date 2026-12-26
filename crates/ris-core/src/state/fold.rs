@@ -263,7 +263,9 @@ impl State {
             Structure::WorkBegun { .. } => self,
             // A checkpoint is read from the log by what names it; nothing
             // in the state depends on it.
-            Structure::CheckpointMade { .. } | Structure::CheckpointRefused { .. } => self,
+            Structure::CheckpointMade { .. }
+            | Structure::CheckpointRefused { .. }
+            | Structure::CheckpointTaken { .. } => self,
             // The item's return to ready is the `ItemReady` that follows;
             // what it was passed on with is read from the log by what
             // names it.

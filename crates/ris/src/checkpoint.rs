@@ -8,9 +8,15 @@
 //! its index stay as they are. It is no item's commit, since its message
 //! carries no `Item:` trailer, so `ris merge` does not take it. The
 //! latest checkpoint of an item stands, and its branch is removed when
-//! the item merges. A later checkpoint keeps the one it replaces among
-//! its parents, so an earlier seat's work stays reachable from the
-//! branch after another seat's checkpoint is made.
+//! the item merges.
+//!
+//! A seat takes a checkpoint's work into its worktree with `ris
+//! checkpoint take` ([`take_in`]), and the log records that it did. A
+//! later checkpoint of a worktree the log says holds the one it replaces
+//! ([`held`]) has that work in its own tree. Any other keeps the one it
+//! replaces among its parents, so an earlier seat's work stays reachable
+//! from the branch after another seat's checkpoint is made, and the seat
+//! that takes it in takes the kept one in after it.
 
 use std::path::{Path, PathBuf};
 
@@ -128,16 +134,127 @@ pub fn message(item: ItemId, seat: &str, left_unmerged: bool, earlier: Option<&s
 
 /// The checkpoint of `item` that a new one made on `base` keeps as its
 /// second parent: the tip of the item's branch ([`branch`]), where the
-/// branch is there and `base` is not that tip or a commit descended from
-/// it. A seat that merged the earlier checkpoint in has it in its
-/// history already. A seat that squashed it in, or never took it, has
-/// not, and without the parent the earlier work, which a passed-on
+/// branch is there, `base` is not that tip or a commit descended from
+/// it, and the tip is not `holds`, the checkpoint whose work the log
+/// says the worktree holds ([`held`]). A seat that merged the earlier
+/// checkpoint in has it in its history already, and the tree of a seat
+/// whose worktree holds its work has that work. Any other seat has
+/// neither, and without the parent the earlier work, which a passed-on
 /// item's first seat no longer holds in its worktree (`crate::pass_on`),
 /// would be reachable only from the branch's reflog.
-fn earlier(dir: &Path, item: ItemId, base: &str) -> Option<String> {
+fn earlier(dir: &Path, item: ItemId, base: &str, holds: Option<&str>) -> Option<String> {
     crate::git::branch_tip(dir, &branch(item))
         .ok()
-        .filter(|tip| !crate::git::is_ancestor(dir, tip, base))
+        .filter(|tip| holds != Some(tip.as_str()) && !crate::git::is_ancestor(dir, tip, base))
+}
+
+/// The commits of `item`'s checkpoints whose work the worktree of `seat`
+/// holds, as the log `l` records it: those ris made of that worktree
+/// (`CheckpointMade`) and those the seat took into it
+/// (`CheckpointTaken`), since ris last passed the item on from the seat,
+/// which puts its worktree back (`crate::pass_on::put_back`). A squash
+/// leaves no trace in git, and two trees cannot tell work taken in and
+/// then changed from work written apart, so the log is what says it.
+pub fn in_worktree(l: &Loaded, item: ItemId, seat: &AgentName) -> Vec<String> {
+    let passed_on = |s: &Structure| matches!(s, Structure::ItemPassedOn { item: i, seat: by, .. } if *i == item && by == seat);
+    l.log
+        .iter()
+        .rev()
+        .take_while(|e| !passed_on(&e.structure))
+        .filter_map(|e| match &e.structure {
+            Structure::CheckpointMade {
+                item: i,
+                seat: by,
+                commit,
+                ..
+            }
+            | Structure::CheckpointTaken {
+                item: i,
+                seat: by,
+                commit,
+            } if *i == item && by == seat => Some(commit.0.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The checkpoints of `item` whose work the worktree of `seat` has yet
+/// to take in to hold all the work of the one that stands ([`standing`]),
+/// as commits, in the order to take them: the standing one, then the one
+/// it keeps, where it keeps one, without those the log `l` says the
+/// worktree holds ([`in_worktree`]). `None` where no checkpoint stands.
+pub fn to_take(l: &Loaded, item: ItemId, seat: &AgentName) -> Option<Vec<String>> {
+    let stands = standing(l, item)?;
+    let has = in_worktree(l, item, seat);
+    Some(
+        std::iter::once(stands.commit)
+            .chain(stands.keeps)
+            .map(|commit| commit.0)
+            .filter(|commit| !has.contains(commit))
+            .collect(),
+    )
+}
+
+/// The checkpoint that stands for `item` ([`standing`]), where the log
+/// `l` says the worktree of `seat` holds all its work, with nothing of
+/// it left to take in ([`to_take`]). A checkpoint made of that worktree
+/// then holds that work in its tree, and keeps nothing ([`earlier`]).
+pub fn held(l: &Loaded, item: ItemId, seat: &AgentName) -> Option<String> {
+    to_take(l, item, seat)
+        .filter(Vec::is_empty)
+        .and_then(|_| standing(l, item))
+        .map(|stands| stands.commit.0)
+}
+
+/// What taking a checkpoint in left in a worktree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Took {
+    /// Its work, whole.
+    Whole,
+    /// Its work, with these files holding git's conflict markers, for
+    /// the seat to put right. The index holds them as it holds the
+    /// rest, so `git status` does not say they are unmerged.
+    Conflicts(Vec<String>),
+}
+
+/// Put the work of the checkpoint `commit` in the worktree at `dir`,
+/// uncommitted, as a squash of it would, so that the item it belongs to
+/// still lands as one commit of its seat's: what the worktree holds
+/// ([`worktree_tree`]) is merged with the checkpoint as trees
+/// (`crate::git::merge_trees`), from where the worktree's branch and the
+/// checkpoint part, and the worktree and its index are then made the
+/// tree that gives. The worktree's head is not moved.
+///
+/// It is not `git merge --squash`: git refuses that while the index
+/// holds changes, as it does once a first checkpoint is taken in, and
+/// with `--autostash` it leaves what it stashed in the stash, which the
+/// worktrees share, where the merge or the putting back meets a
+/// conflict. Merged as trees, what the worktree held is in the result,
+/// conflicts and all, and nothing is put aside.
+///
+/// The worktree's side of the merge is a commit ris makes of that tree,
+/// which no branch names. For a worktree with no unmerged path
+/// ([`unmerged`]), of which git writes no tree. An error is git's words,
+/// or that git could not merge trees, as one older than 2.38 cannot.
+pub fn take_in(dir: &Path, commit: &str) -> Result<Took, String> {
+    let head = crate::git::head(dir)?;
+    let holds = worktree_tree(dir)?;
+    let said = "ris: what a worktree held as it took a checkpoint in";
+    let ours = git(dir, &["commit-tree", &holds, "-p", &head, "-m", said])?;
+    let merged = crate::git::merge_trees(dir, &ours, commit)
+        .ok_or("git could not merge the trees: `git merge-tree --write-tree` needs git 2.38")?;
+    let source = format!("--source={}", merged.tree);
+    git(
+        dir,
+        &["restore", &source, "--staged", "--worktree", "--", ":/"],
+    )?;
+    Ok(merged.conflicts.map_or(Took::Whole, Took::Conflicts))
+}
+
+/// Whether the index of the worktree at `dir` holds a path git could
+/// not merge.
+pub fn unmerged(dir: &Path) -> Result<bool, String> {
+    git(dir, &["ls-files", "--unmerged"]).map(|paths| !paths.is_empty())
 }
 
 /// What a checkpoint is made on in the worktree at `dir`: the commit it
@@ -150,8 +267,7 @@ fn stands_on(dir: &Path) -> Result<(String, bool), String> {
     if let Some(rebase) = crate::git::unfinished_rebase(dir) {
         return Ok((rebase.orig_head, true));
     }
-    let unmerged = git(dir, &["ls-files", "--unmerged"])?;
-    Ok((crate::git::head(dir)?, !unmerged.is_empty()))
+    Ok((crate::git::head(dir)?, unmerged(dir)?))
 }
 
 /// A directory made new for one checkpoint's index, under the system's
@@ -237,10 +353,17 @@ fn worktree_tree(dir: &Path) -> Result<String, String> {
 /// ([`stands_on`], [`worktree_tree`]), scanned under `policy` as a merge
 /// scans a commit (`crate::exits::scan_commit`), and then the tip of the
 /// item's branch ([`branch`]), in place of any checkpoint made before,
-/// which it keeps as its second parent ([`earlier`]). A commit that
-/// fails the scan is at the tip of no branch. The seat's branch,
-/// worktree and index are not written.
-pub fn make(dir: &Path, item: ItemId, seat: &str, policy: &Policy) -> Result<Made, NotMade> {
+/// which it keeps as its second parent ([`earlier`]) unless that one is
+/// `holds`, the checkpoint whose work the log says the worktree holds
+/// ([`held`]). A commit that fails the scan is at the tip of no branch.
+/// The seat's branch, worktree and index are not written.
+pub fn make(
+    dir: &Path,
+    item: ItemId,
+    seat: &str,
+    holds: Option<&str>,
+    policy: &Policy,
+) -> Result<Made, NotMade> {
     let (base, left_unmerged) = stands_on(dir).map_err(NotMade::Git)?;
     let tree = if left_unmerged {
         git(dir, &["rev-parse", &format!("{base}^{{tree}}")])
@@ -248,7 +371,7 @@ pub fn make(dir: &Path, item: ItemId, seat: &str, policy: &Policy) -> Result<Mad
         worktree_tree(dir)
     }
     .map_err(NotMade::Git)?;
-    let earlier = earlier(dir, item, &base);
+    let earlier = earlier(dir, item, &base, holds);
     let message = message(item, seat, left_unmerged, earlier.as_deref());
     let parents = std::iter::once(base.as_str())
         .chain(earlier.as_deref())

@@ -383,7 +383,7 @@ fn passed_on_lines(
     i: &Item,
     note: Note,
 ) -> String {
-    let keeps = checkpoint.and_then(|c| c.keeps.as_ref());
+    let keeps = checkpoint.is_some_and(|c| c.keeps.is_some());
     let in_full = format!(" (in full: ris show {})", i.id);
     let files = match &passed.files {
         None => "not recorded".to_owned(),
@@ -415,10 +415,7 @@ fn passed_on_lines(
         crate::status::clock(passed.at),
         crate::pass_on::reset_said(passed),
         crate::pass_on::checks_said(passed, &i.check_runs),
-        crate::pass_on::build_on(
-            &crate::checkpoint::branch(i.id),
-            keeps.map(|k| k.0.as_str())
-        ),
+        crate::pass_on::build_on(i.id, keeps),
     )
 }
 

@@ -74,6 +74,7 @@ const COMMAND_AREAS: &[(&str, &[&str])] = &[
             "ready",
             "claim",
             "release",
+            "checkpoint",
             "check",
             "done",
             "merge",
@@ -265,6 +266,12 @@ enum Cmd {
     Claim { item: ItemId },
     /// Return a claimed item to ready: its holder, or the person.
     Release { item: ItemId },
+    /// Take the work a run left unfinished on an item you hold, kept on
+    /// its checkpoint, into your worktree.
+    Checkpoint {
+        #[command(subcommand)]
+        action: CheckpointCmd,
+    },
     /// The review queue, the open phase's items; with an item, record
     /// that you reviewed it; with --file, record how closely that
     /// file's change should be read, for the map.
@@ -631,6 +638,17 @@ impl std::str::FromStr for PhaseTag {
             .map(|p| Self(Some(p)))
             .map_err(|_| format!("`{s}` is not a phase: use P-n, or `none` for no phase"))
     }
+}
+
+#[derive(Subcommand)]
+enum CheckpointCmd {
+    /// Put the work of the item's checkpoint in the worktree you run
+    /// this in, uncommitted, with that of the earlier checkpoint it
+    /// keeps, and record that the worktree holds it, so that a later
+    /// checkpoint of your work does not bring it in a second time. Run
+    /// it again after putting right the conflicts it reports. The
+    /// holder's only.
+    Take { item: ItemId },
 }
 
 #[derive(Subcommand)]
@@ -1472,6 +1490,9 @@ fn run_as(cli: &Cli, p: Project, actor: &Actor, styling: Styling) -> Result<Outp
         Cmd::Ready => Ok(render::ready(&p.load()?, actor, styling)),
         Cmd::Claim { item } => cmd::item::claim(p, actor, *item),
         Cmd::Release { item } => cmd::item::release(p, actor, *item),
+        Cmd::Checkpoint {
+            action: CheckpointCmd::Take { item },
+        } => cmd::checkpoint::take(p, actor, *item),
         Cmd::Eli5 { decision } => cmd::decision::eli5(p, *decision, styling),
         Cmd::Decision { action } => match action {
             DecisionCmd::Explain(e) => cmd::decision::explain(p, actor, e),

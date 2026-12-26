@@ -717,7 +717,9 @@ new files to a branch named for the item, `checkpoint/I-n`, and leaves
 the builder's own branch and worktree as they were. `ris status` names
 the branch under the seat, and so do `ris show I-n` and the brief of a
 seat that claims the item after a release (`ris release I-n`), which
-can take the work from it (`git checkout checkpoint/I-n -- .`). The
+takes the work from it with `ris checkpoint take I-n`, run in its
+worktree: the work is put there uncommitted, and the log records that
+the worktree holds it. The
 commit is ris's and no item's, so it is never merged; the next
 checkpoint of the item replaces it, and the branch is removed when the
 item merges, is retired or is superseded. An item handed over with no merge refused since has no
@@ -746,8 +748,13 @@ another tool. Its brief names the checkpoint and gives a note of where
 the work stood, made by ris and by no agent: the check runs recorded
 for the item, the files the checkpoint changes, and the last of the
 builder's own words in its run. It says to start from the checkpoint
-with `git merge --squash checkpoint/I-n`, so the item still lands as
-one commit. The builder the item was taken from has its worktree put
+with `ris checkpoint take I-n`, which squashes the checkpoint's work
+into the seat's worktree, so the item still lands as one commit, and
+records that the seat took it in. A checkpoint ris later makes of that
+worktree then holds the earlier work in its own tree; one made of a
+worktree that never took the earlier checkpoint in keeps it as a
+second parent instead, and the command takes that one in as well. The
+builder the item was taken from has its worktree put
 back on the phase branch, its unfinished work being in the checkpoint,
 and finds a handoff in its inbox at its next start saying so. ris
 passes an item on only where it can do all of that without loss: where

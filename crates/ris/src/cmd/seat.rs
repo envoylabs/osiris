@@ -1010,7 +1010,7 @@ fn resets(end: Option<&RunEnd>) -> Option<u64> {
 /// it had before. It never fails: a checkpoint is extra to the run's
 /// stop, which is recorded whatever happens to it, so one that cannot
 /// be made or recorded leaves the log and the worktree as they were.
-fn checkpointed(
+pub(crate) fn checkpointed(
     p: &Project,
     actor: &Actor,
     appended: &Appended,
@@ -1018,12 +1018,16 @@ fn checkpointed(
     dir: &Path,
     end: Option<&RunEnd>,
 ) -> Appended {
+    let l = p.load_after(appended).ok();
     let due = end
-        .zip(p.load_after(appended).ok())
-        .map(|(end, l)| ris::checkpoint::due(end, &l, seat))
+        .zip(l.as_ref())
+        .map(|(end, l)| ris::checkpoint::due(end, l, seat))
         .unwrap_or_default();
     let (_, appended) = ris::project::each_after(appended, due, |appended, item| {
-        let made = ris::checkpoint::make(dir, item, &seat.0, &p.policy);
+        let holds = l
+            .as_ref()
+            .and_then(|l| ris::checkpoint::held(l, item, seat));
+        let made = ris::checkpoint::make(dir, item, &seat.0, holds.as_deref(), &p.policy);
         let after = checkpoint_outcome(p, made)
             .and_then(|outcome| {
                 let record = Command::Checkpoint {

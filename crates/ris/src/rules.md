@@ -79,11 +79,16 @@ ris decision follow-ups         # taken decisions waiting for their work; read b
   have left edits or already committed the item.
 - A brief's `checkpoint:` line gives a branch, `checkpoint/I-7`, on
   which ris kept the work a run left unfinished when it ended on a
-  usage limit. The commit is ris's and is never merged. Where the brief
-  also has `passed on:`, ris took the item from the seat that held it,
-  and its `to build on it` line gives the command that puts that work
-  in your worktree uncommitted (`git merge --squash checkpoint/I-7`);
-  the item still lands as one commit of yours. A handoff saying that an
+  usage limit. The commit is ris's and is never merged. Where your
+  worktree does not hold that work (another seat's run left it, or ris
+  took the item from the seat that held it, which the brief's `passed
+  on:` line says), `ris checkpoint take I-7`, run in your worktree,
+  puts it there uncommitted and records that it did; the item still
+  lands as one commit of yours. Take a checkpoint in with that command
+  and not with git: git keeps no trace of it, and a later checkpoint of
+  your work would then bring the earlier one in a second time. Where
+  the command reports paths git could not merge, put them right, `git
+  add` them, and run it again. A handoff saying that an
   item of yours was returned to ready while your run was stopped on a
   usage limit means you no longer hold it: its work is on its
   checkpoint, and the handoff says what became of your worktree.

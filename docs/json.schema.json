@@ -1369,6 +1369,47 @@
       ],
       "type": "object"
     },
+    "CheckpointTaken": {
+      "description": "`ris checkpoint take`: what the run put in the seat's worktree of the\ncheckpoint that stands for `item`.",
+      "properties": {
+        "conflicts": {
+          "description": "The files the last of `taken` left holding git's conflict\nmarkers, for the seat to put right: its work and the worktree's\nchanged the same lines. The index holds them as it holds the\nrest, so `git status` does not show them as unmerged.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "item": {
+          "$ref": "#/$defs/ItemId"
+        },
+        "left": {
+          "description": "The checkpoints still to take in, as commits, which the command\ntakes when it is run again: those after one that left conflicts.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "stands": {
+          "description": "Whether a checkpoint stands for the item. With none, nothing was\ntaken in.",
+          "type": "boolean"
+        },
+        "taken": {
+          "description": "The checkpoints whose work this run put in the worktree, as\ncommits, in order: each is recorded as taken in\n(`checkpoint_taken`). Empty where the log says the worktree held\nthe standing checkpoint's work already.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "item",
+        "stands",
+        "taken",
+        "conflicts",
+        "left"
+      ],
+      "type": "object"
+    },
     "Checks": {
       "description": "`ris check`.",
       "properties": {
@@ -1558,6 +1599,11 @@
         {
           "const": "Checkpoint",
           "description": "Recording what became of the work a seat left unfinished when its\nrun ended on a usage limit: a checkpoint, or why none was made.",
+          "type": "string"
+        },
+        {
+          "const": "CheckpointTake",
+          "description": "The holder of an item recording that it put the work of the\nitem's checkpoint in its worktree.",
           "type": "string"
         },
         {
@@ -9528,6 +9574,32 @@
         },
         {
           "additionalProperties": false,
+          "description": "`seat`, holding `item`, put the work of the item's checkpoint\n`commit` in its worktree, uncommitted, with that of the checkpoint\n`commit` keeps where it keeps one. A checkpoint made of that\nworktree afterwards holds that work in its own tree, and keeps\nnothing of `commit`.",
+          "properties": {
+            "commit": {
+              "$ref": "#/$defs/CommitHash"
+            },
+            "event": {
+              "const": "checkpoint_taken",
+              "type": "string"
+            },
+            "item": {
+              "$ref": "#/$defs/ItemId"
+            },
+            "seat": {
+              "$ref": "#/$defs/AgentName"
+            }
+          },
+          "required": [
+            "event",
+            "item",
+            "seat",
+            "commit"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "ris took `item` from `seat`, which had it claimed, for another\nseat to take: the seat's run ended on its agent tool's usage\nlimit, which resets further off than the project waits for, or at\na time not known (`resets_at`, milliseconds since the Unix epoch,\nleft out where not known). The text part carries `files`, the\nfiles the item's checkpoint changes, a line each, and `words`, the\nlast of the seat's own words in that run, each where recorded. An\n`item_ready` follows it, which returns the item to ready.",
           "properties": {
             "event": {
@@ -11243,6 +11315,9 @@
     "data.check": {
       "$ref": "#/$defs/Checks"
     },
+    "data.checkpoint_take": {
+      "$ref": "#/$defs/CheckpointTaken"
+    },
     "data.claim": {
       "$ref": "#/$defs/Brief"
     },
@@ -11547,6 +11622,9 @@
             },
             {
               "$ref": "#/$defs/data.release"
+            },
+            {
+              "$ref": "#/$defs/data.checkpoint_take"
             },
             {
               "$ref": "#/$defs/data.audit"

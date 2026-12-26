@@ -767,12 +767,19 @@ Functional core, imperative shell; hexagonal between components.
   checkpoint changes and the last of the seat's own words, and the
   item returns to ready for any seat of its role to claim, its brief
   naming the checkpoint and giving that note with the item's check
-  runs. A checkpoint made while an earlier one stands that its seat's
-  branch does not descend from keeps that one as its second parent and
-  records it (`checkpoint_made`'s `keeps`); a squash of the branch
-  takes the tree at its tip, which holds the kept one's work only where
-  the seat had taken it in, so the brief gives beside the squash the
-  command that takes the kept one in as well. The seat's worktree is put back on the phase branch, and a
+  runs. The seat that claims it takes the checkpoint's work into its
+  worktree with `ris checkpoint take I-n`, a squash, and the log
+  records it (`checkpoint_taken`): git keeps no trace of a squash, and
+  two trees cannot tell work taken in and then changed from work
+  written apart, so the log is what says a worktree holds a
+  checkpoint's work (`checkpoint::held`: ris made the checkpoint of
+  that worktree, or the seat took it in, and the item was not passed
+  on from the seat since). A checkpoint made of a worktree that holds
+  the standing one has that work in its tree and one parent. One made
+  of a worktree that does not, while the standing one is not in its
+  branch's history, keeps that one as its second parent and records it
+  (`checkpoint_made`'s `keeps`), and the command takes the kept one in
+  after the standing one. The seat's worktree is put back on the phase branch, and a
   handoff tells it so at its next start. Only where nothing is lost:
   every item the seat holds is claimed and its checkpoint at this stop
   holds the whole worktree, and phase branches are on.

@@ -456,6 +456,15 @@ pub enum Command {
         actor: Actor,
         outcome: Checkpointed,
     },
+    /// Recording that `seat`, which has `item` claimed, put the work of
+    /// the item's checkpoint `commit` in its worktree. A squash leaves no
+    /// trace in git, so this is how a checkpoint made of that worktree
+    /// afterwards is known to hold that work. The holder's only.
+    CheckpointTake {
+        item: ItemId,
+        seat: AgentName,
+        commit: CommitHash,
+    },
     /// Returning `item`, which `seat` has claimed, to ready, so that
     /// another seat can take it: the seat's run ended on its agent
     /// tool's usage limit, and the limit resets further off than the
@@ -652,6 +661,7 @@ impl Command {
             Self::RunStop { .. } => CommandKind::RunStop,
             Self::SetupFault { .. } => CommandKind::SetupFault,
             Self::Checkpoint { .. } => CommandKind::Checkpoint,
+            Self::CheckpointTake { .. } => CommandKind::CheckpointTake,
             Self::PassOn { .. } => CommandKind::PassOn,
             Self::ConfigChange { .. } => CommandKind::ConfigChange,
             Self::JudgeRisk { .. } => CommandKind::JudgeRisk,
@@ -1188,6 +1198,16 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
                 return Err(Refusal::UnknownItem(*item));
             }
             Ok(vec![checkpoint_effect(*item, seat, outcome)])
+        }
+
+        Command::CheckpointTake { item, seat, commit } => {
+            item_move(state, *item, kind)?;
+            require_claimant(state, *item, &Actor::Agent(seat.clone()))?;
+            Ok(vec![Effect::new(Structure::CheckpointTaken {
+                item: *item,
+                seat: seat.clone(),
+                commit: commit.clone(),
+            })])
         }
 
         Command::PassOn {

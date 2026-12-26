@@ -816,7 +816,10 @@ is `plugins and MCP servers: not named in this tool's output`.
   where the worktree held an unfinished rebase or unmerged paths,
   which the commit leaves there, and `keeps`, the commit of the
   checkpoint of the item made before it, where `commit` has that one as
-  its second parent, left out where it keeps none) or `checkpoint_refused` (`item`,
+  its second parent, left out where it keeps none, as it does where
+  the log says the seat's worktree held that one's work: ris made it
+  of that worktree, or the seat took it in, `checkpoint_taken`, and
+  the item was not passed on from the seat since) or `checkpoint_refused` (`item`,
   `seat`, and in its text `why` none was made); after those, where
   `[runner] pass_on_after` gives a length that the limit's reset is
   further off than, or the reset is not known, and every item the seat
@@ -874,7 +877,11 @@ is `plugins and MCP servers: not named in this tool's output`.
   are part of `input` and `reasoning_output` part of `output` is not
   established, and the adapter (`crates/ris/src/adapter/codex/events.rs`)
   says so; `setup_fault` (with `seat`) when a seat reports a fault in its
-  setup; `seat_up` (with `seat`) for each seat `ris up` brings up, which
+  setup; `checkpoint_taken` (with `item`, `seat` and `commit`) each time
+  the seat that holds an item puts the work of one of its checkpoints,
+  `commit`, in its worktree with `ris checkpoint take`, which is how a
+  checkpoint made of that worktree afterwards is known to hold that
+  work, a squash leaving no trace in git; `seat_up` (with `seat`) for each seat `ris up` brings up, which
   the supervisor starts until its next run starts or a setup fault is
   recorded for it, with `finish: true` (left out when false) for `ris up
   --finish`, where the seat takes nothing new and its run's stop pauses

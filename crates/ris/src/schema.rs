@@ -855,6 +855,29 @@ pub struct ItemRef {
     pub item: ItemId,
 }
 
+/// `ris checkpoint take`: what the run put in the seat's worktree of the
+/// checkpoint that stands for `item`.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct CheckpointTaken {
+    pub item: ItemId,
+    /// Whether a checkpoint stands for the item. With none, nothing was
+    /// taken in.
+    pub stands: bool,
+    /// The checkpoints whose work this run put in the worktree, as
+    /// commits, in order: each is recorded as taken in
+    /// (`checkpoint_taken`). Empty where the log says the worktree held
+    /// the standing checkpoint's work already.
+    pub taken: Vec<String>,
+    /// The files the last of `taken` left holding git's conflict
+    /// markers, for the seat to put right: its work and the worktree's
+    /// changed the same lines. The index holds them as it holds the
+    /// rest, so `git status` does not show them as unmerged.
+    pub conflicts: Vec<String>,
+    /// The checkpoints still to take in, as commits, which the command
+    /// takes when it is run again: those after one that left conflicts.
+    pub left: Vec<String>,
+}
+
 /// `ris item add`.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct ItemAdded {
@@ -2120,6 +2143,7 @@ pub fn commands(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
         ("ready", g.subschema_for::<Ready>()),
         ("claim", g.subschema_for::<Brief>()),
         ("release", g.subschema_for::<ItemRef>()),
+        ("checkpoint take", g.subschema_for::<CheckpointTaken>()),
         ("audit", g.subschema_for::<Audit>()),
         ("action raise", g.subschema_for::<ActionRaised>()),
         ("action check", g.subschema_for::<ActionChecked>()),

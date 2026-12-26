@@ -1546,7 +1546,8 @@ fn a_run_that_ends_on_a_limit_holding_an_item_leaves_a_checkpoint_until_the_item
         "{brief}"
     );
     let tree = rig.repo.with_file_name("repo-heron");
-    git(&tree, &["checkout", "checkpoint/I-1", "--", "."]);
+    let took = common::ok(&tree, "heron", &["checkpoint", "take", "I-1"]);
+    assert!(took.starts_with("I-1: took in checkpoint "), "{took}");
     common::built::commit_item(&tree, "feat: the work", "I-1", "heron");
     let landed = common::lands(&tree, "heron", &["done", "I-1"]);
     assert!(landed.contains("I-1 merged at"), "{landed}");
@@ -1610,11 +1611,12 @@ fn a_limit_too_far_off_passes_the_item_on_to_a_seat_that_builds_on_its_checkpoin
     assert!(
         brief.contains("\n  passed on: from rook at ")
             && brief.contains("    files changed: README, new.txt\n")
-            && brief.contains("`git merge --squash checkpoint/I-1`"),
+            && brief.contains("`ris checkpoint take I-1`"),
         "{brief}"
     );
     let tree = rig.repo.with_file_name("repo-heron");
-    git(&tree, &["merge", "--squash", "checkpoint/I-1"]);
+    common::ok(&tree, "heron", &["checkpoint", "take", "I-1"]);
+    assert_eq!(rig.events("checkpoint_taken").len(), 1);
     assert_eq!(fs::read_to_string(tree.join("new.txt")).unwrap(), "new\n");
     common::built::commit_item(&tree, "feat: the work", "I-1", "heron");
     let landed = common::lands(&tree, "heron", &["done", "I-1"]);

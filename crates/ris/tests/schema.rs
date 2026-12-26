@@ -209,6 +209,9 @@ fn every_command_s_real_output_fits_the_committed_schema() {
     r.ok(heron, &["release", "I-1"]);
     let brief = r.ok(heron, &["claim", "I-1"]);
     assert_eq!(brief["item"], "I-1", "{brief}");
+    // No run has left a checkpoint of it, so there is nothing to take in.
+    let taken = r.ok(heron, &["checkpoint", "take", "I-1"]);
+    assert_eq!(taken["stands"], false, "{taken}");
     r.fails(&r.repo, heron, &["claim", "I-99"], "refused");
     r.fails(&r.repo, wren, &["claim", "I-3"], "role_forbids");
     r.fails(

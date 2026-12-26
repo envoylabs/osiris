@@ -409,37 +409,17 @@ pub(crate) enum RebaseOutlook {
 /// touched. The two are merged as trees, which for a branch of one
 /// commit is the merge its rebase performs.
 pub(crate) fn rebase_outlook(dir: &Path, onto: &str) -> RebaseOutlook {
-    // Git is run here and not through `crate::git::git_bytes`: an exit of
-    // one is an answer (the trees conflict), with the conflicting files on
-    // stdout, where `git_bytes` gives back only stderr for any failure.
-    let Ok(out) = std::process::Command::new("git")
-        .args(["merge-tree", "--write-tree", "--name-only", "--no-messages"])
-        .args([onto, "HEAD"])
-        .current_dir(dir)
-        .output()
-    else {
+    let Some(merged) = ris::git::merge_trees(dir, onto, "HEAD") else {
         return RebaseOutlook::Unknown;
     };
-    let text = String::from_utf8_lossy(&out.stdout);
-    let lines: Vec<&str> = text.lines().collect();
-    let Some((tree, conflicts)) = lines.split_first() else {
-        return RebaseOutlook::Unknown;
-    };
-    match out.status.code() {
-        Some(0) => match rules_changed(dir, "HEAD", tree) {
+    match merged.conflicts {
+        None => match rules_changed(dir, "HEAD", &merged.tree) {
             Ok(names) => RebaseOutlook::Clean {
                 rules: names.lines().map(str::to_owned).collect(),
             },
             Err(_) => RebaseOutlook::Unknown,
         },
-        Some(1) => RebaseOutlook::Conflict(
-            conflicts
-                .iter()
-                .take_while(|l| !l.is_empty())
-                .map(|l| (*l).to_owned())
-                .collect(),
-        ),
-        _ => RebaseOutlook::Unknown,
+        Some(files) => RebaseOutlook::Conflict(files),
     }
 }
 

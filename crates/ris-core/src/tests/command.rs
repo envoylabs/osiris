@@ -223,6 +223,11 @@ fn item_command(kind: CommandKind) -> Option<Command> {
             files: None,
             words: None,
         },
+        CommandKind::CheckpointTake => Command::CheckpointTake {
+            item,
+            seat: agent("heron"),
+            commit: CommitHash("abc".into()),
+        },
         CommandKind::Supersede => supersede(item, ItemId(2), Actor::Person),
         CommandKind::Retire => retire(&[1], Actor::Person),
         // Run by the table test after a new phase opens, so I-1 is
@@ -1930,6 +1935,50 @@ fn a_checkpoint_is_recorded_by_the_person_about_an_item_the_log_holds() {
     );
     assert_eq!(refused.state.items, h.state.items);
     assert_eq!(State::fold(&refused.log).unwrap(), refused.state);
+}
+
+/// That a seat took an item's checkpoint into its worktree is recorded
+/// for the seat that holds the item claimed, with the commit taken in:
+/// not for an item no seat has claimed, and not for another seat. It
+/// changes no item.
+#[test]
+fn taking_a_checkpoint_in_is_recorded_for_the_seat_that_holds_the_item() {
+    let ready = with_phase_and_item();
+    let take = |seat: &str| Command::CheckpointTake {
+        item: ItemId(1),
+        seat: agent(seat),
+        commit: CommitHash("abc".into()),
+    };
+    assert_eq!(
+        ready.answer(&take("rook")),
+        Err(Refusal::IllegalItemTransition {
+            item: ItemId(1),
+            state: "ready",
+            command: CommandKind::CheckpointTake,
+        })
+    );
+    let h = ready.must(Command::Claim {
+        item: ItemId(1),
+        agent: agent("rook"),
+    });
+    assert_eq!(
+        h.answer(&take("heron")),
+        Err(Refusal::NotTheClaimant {
+            item: ItemId(1),
+            holder: agent("rook"),
+        })
+    );
+    let taken = h.must(take("rook"));
+    assert_eq!(
+        taken.log.last().unwrap().structure,
+        Structure::CheckpointTaken {
+            item: ItemId(1),
+            seat: agent("rook"),
+            commit: CommitHash("abc".into()),
+        }
+    );
+    assert_eq!(taken.state.items, h.state.items);
+    assert_eq!(State::fold(&taken.log).unwrap(), taken.state);
 }
 
 /// An item claimed by a seat whose run stopped on a usage limit is

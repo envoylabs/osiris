@@ -10,8 +10,8 @@ use ris_core::primitives::MergeReason;
 use ris_core::text::Policy;
 
 use super::{
-    NotMade, branch, due, fresh_dir, make, message, refused, refused_for, remove, said, standing,
-    standing_for, start_index,
+    NotMade, Took, branch, due, fresh_dir, in_worktree, make, message, refused, refused_for,
+    remove, said, standing, standing_for, start_index, take_in, to_take, unmerged,
 };
 use crate::git::{branch_exists, branch_tip, git, head, unfinished_rebase};
 use crate::runner::RunEnd;
@@ -418,7 +418,7 @@ fn a_checkpoint_holds_the_changed_and_the_new_files_and_leaves_the_worktree_as_i
     let status = ok(&dir, &["status", "--porcelain"]);
     let staged = ok(&dir, &["diff", "--cached"]);
 
-    let made = make(&dir, item, "rook", &Policy::default()).expect("a checkpoint is made");
+    let made = make(&dir, item, "rook", None, &Policy::default()).expect("a checkpoint is made");
     assert!(!made.left_unmerged);
     let tip = branch_tip(&dir, &branch(item)).expect("the item's branch is there");
     assert_eq!(tip, made.commit);
@@ -440,7 +440,7 @@ fn a_checkpoint_holds_the_changed_and_the_new_files_and_leaves_the_worktree_as_i
     // A later checkpoint replaces it, and follows the head as the first
     // did, not the first, which it keeps as its second parent.
     write(&dir, "a.txt", "four\n");
-    let later = make(&dir, item, "rook", &Policy::default()).expect("a second is made");
+    let later = make(&dir, item, "rook", None, &Policy::default()).expect("a second is made");
     assert_ne!(later.commit, made.commit);
     assert_eq!(branch_tip(&dir, &branch(item)), Ok(later.commit.clone()));
     assert_eq!(
@@ -498,7 +498,8 @@ fn a_checkpoint_holds_an_edit_made_in_the_second_its_index_was_written() {
     ));
     modified_at(&index, then);
 
-    let made = make(&dir, ItemId(1), "rook", &Policy::default()).expect("a checkpoint is made");
+    let made =
+        make(&dir, ItemId(1), "rook", None, &Policy::default()).expect("a checkpoint is made");
     assert_eq!(
         ok(&dir, &["show", &format!("{}:a.txt", made.commit)]),
         "two"
@@ -531,7 +532,8 @@ fn a_checkpoint_writes_through_no_link_left_in_the_git_directory() {
     ));
     std::os::unix::fs::symlink(&target, &link).expect("the link is made");
 
-    let made = make(&dir, ItemId(1), "rook", &Policy::default()).expect("a checkpoint is made");
+    let made =
+        make(&dir, ItemId(1), "rook", None, &Policy::default()).expect("a checkpoint is made");
     assert_eq!(
         std::fs::read_to_string(&target).expect("the file is read"),
         "the person's own\n"
@@ -620,7 +622,7 @@ fn a_checkpoint_that_fails_the_scan_is_not_made() {
     write(&dir, "notes.md", "fine\nfor the example client\n");
     let policy = Policy::new(["example client"]);
 
-    let not = make(&dir, item, "rook", &policy).expect_err("the scan refuses it");
+    let not = make(&dir, item, "rook", None, &policy).expect_err("the scan refuses it");
     let NotMade::Scan(hits) = &not else {
         panic!("expected the scan to refuse it, got {not:?}");
     };
@@ -662,7 +664,7 @@ fn a_checkpoint_commits_no_unmerged_path_and_leaves_an_unfinished_rebase_where_i
     // The rebase stops at the conflict, the head detached.
     assert!(git(&dir, &["rebase", "main"]).is_err());
     assert!(unfinished_rebase(&dir).is_some());
-    let made = make(&dir, item, "rook", &Policy::default()).expect("a checkpoint is made");
+    let made = make(&dir, item, "rook", None, &Policy::default()).expect("a checkpoint is made");
     assert!(made.left_unmerged);
     assert_eq!(ok(&dir, &["rev-parse", &format!("{}^", made.commit)]), tip);
     assert_eq!(tree_of(&made.commit), tree_of(&tip));
@@ -675,7 +677,7 @@ fn a_checkpoint_commits_no_unmerged_path_and_leaves_an_unfinished_rebase_where_i
     // rebase.
     assert!(git(&dir, &["merge", "main"]).is_err());
     assert!(unfinished_rebase(&dir).is_none());
-    let made = make(&dir, item, "rook", &Policy::default()).expect("a checkpoint is made");
+    let made = make(&dir, item, "rook", None, &Policy::default()).expect("a checkpoint is made");
     assert!(made.left_unmerged);
     assert_eq!(ok(&dir, &["rev-parse", &format!("{}^", made.commit)]), tip);
     assert_eq!(tree_of(&made.commit), tree_of(&tip));
@@ -700,13 +702,13 @@ fn a_later_checkpoint_from_another_seat_keeps_the_earlier_one_reachable() {
     let second = worktree(&first, "passed-second", &base);
 
     write(&first, "a.txt", "the first seat's work\n");
-    let earlier = make(&first, item, "rook", &Policy::default()).expect("the first is made");
+    let earlier = make(&first, item, "rook", None, &Policy::default()).expect("the first is made");
     ok(&first, &["reset", "-q", "--hard"]);
 
     assert_eq!(earlier.keeps, None);
 
     write(&second, "b.txt", "the second seat's work\n");
-    let later = make(&second, item, "wren", &Policy::default()).expect("the second is made");
+    let later = make(&second, item, "wren", None, &Policy::default()).expect("the second is made");
     let tip = branch_tip(&first, &branch(item)).expect("the item's branch is there");
     assert_eq!(tip, later.commit);
     assert_eq!(later.keeps.as_ref(), Some(&earlier.commit));
@@ -737,7 +739,7 @@ fn a_later_checkpoint_from_another_seat_keeps_the_earlier_one_reachable() {
         &["merge", "-q", "--no-edit", "--no-ff", &branch(item)],
     );
     write(&second, "b.txt", "more of the second seat's work\n");
-    let third = make(&second, item, "wren", &Policy::default()).expect("the third is made");
+    let third = make(&second, item, "wren", None, &Policy::default()).expect("the third is made");
     assert_eq!(third.keeps, None);
     assert!(crate::git::is_ancestor(
         &first,
@@ -798,31 +800,30 @@ fn held(dir: &Path, file: &str) -> Option<String> {
     std::fs::read_to_string(dir.join(file)).ok()
 }
 
-/// The commands a passed-on item's brief gives leave the work of both
-/// seats in the worktree of the seat that follows them, where the
-/// standing checkpoint keeps an earlier one it does not hold. The first
-/// seat's work is a commit and a file of its worktree, and its worktree
-/// is put back after its checkpoint, as a passing-on does; the second
-/// seat makes its checkpoint without taking the first's in. A third
-/// seat's squash of the branch then brings in the second's work alone,
-/// which is why the brief gives a second command, and that command
-/// brings in the first's. A fourth checkpoint, made by that third seat,
-/// holds all of it and keeps the second: the same two commands, followed
-/// by a fourth seat, still leave all of it in the worktree, so the
-/// second command does no harm where the tip holds the kept work. No
-/// command leaves anything in git's stash, which the worktrees share.
+/// Taking in a checkpoint and the one it keeps leaves the work of both
+/// seats in the worktree, and a checkpoint made of a worktree said to
+/// hold the standing one keeps nothing, so the seat after it takes in
+/// one checkpoint and has the work as that worktree left it. The first
+/// seat's work is a commit and two files of its worktree, and its
+/// worktree is put back after its checkpoint, as a passing-on does; the
+/// second seat makes its checkpoint without taking the first's in, so it
+/// keeps it. A third seat's taking of the standing one brings in the
+/// second's work alone, and its taking of the kept one brings in the
+/// first's. That third seat then changes the second seat's file and
+/// removes one of the first's, and its checkpoint, made with the
+/// standing one given as held, has one parent: a fourth seat that takes
+/// it in holds the changed file and not the removed one, which taking
+/// the earlier checkpoints in again would set against the third seat's
+/// or put back. Nothing is left in git's stash, which the worktrees
+/// share.
 #[test]
-fn the_briefs_commands_put_the_work_of_a_kept_checkpoint_in_the_worktree_too() {
+fn a_checkpoint_of_a_worktree_that_holds_the_standing_one_keeps_nothing() {
     let first = repository("kept-first");
     let item = ItemId(1);
     write(&first, "base.txt", "base\n");
     let base = commit_all(&first, "base");
     let [second, third, fourth] =
         ["kept-second", "kept-third", "kept-fourth"].map(|name| worktree(&first, name, &base));
-    let follow = |dir: &Path, command: &[String]| {
-        let args: Vec<&str> = command.iter().map(String::as_str).collect();
-        ok(dir, &args);
-    };
     let (a, b, c) = (
         "the first seat's work\n",
         "the second seat's work\n",
@@ -832,24 +833,22 @@ fn the_briefs_commands_put_the_work_of_a_kept_checkpoint_in_the_worktree_too() {
     write(&first, "committed.txt", "the first seat's commit\n");
     commit_all(&first, "work");
     write(&first, "a.txt", a);
-    let earlier = make(&first, item, "rook", &Policy::default()).expect("the first is made");
+    write(&first, "dropped.txt", "work the third seat removes\n");
+    let earlier = make(&first, item, "rook", None, &Policy::default()).expect("the first is made");
     crate::pass_on::put_back(&first, &base).expect("the first seat's worktree is put back");
 
     write(&second, "b.txt", b);
-    let later = make(&second, item, "wren", &Policy::default()).expect("the second is made");
+    let later = make(&second, item, "wren", None, &Policy::default()).expect("the second is made");
     assert_eq!(later.keeps.as_ref(), Some(&earlier.commit));
     crate::pass_on::put_back(&second, &base).expect("the second seat's worktree is put back");
 
-    let commands = crate::pass_on::takes_in(&branch(item), later.keeps.as_deref());
-    let [squash, kept] = commands.as_slice() else {
-        panic!("two commands take in a checkpoint that keeps another: {commands:?}");
-    };
-    follow(&third, squash);
+    assert_eq!(take_in(&third, &later.commit), Ok(Took::Whole));
     assert_eq!(held(&third, "b.txt").as_deref(), Some(b));
     assert_eq!(held(&third, "a.txt"), None);
     assert_eq!(held(&third, "committed.txt"), None);
-    follow(&third, kept);
+    assert_eq!(take_in(&third, &earlier.commit), Ok(Took::Whole));
     assert_eq!(held(&third, "b.txt").as_deref(), Some(b));
+    assert!(held(&third, "dropped.txt").is_some());
     assert_eq!(held(&third, "a.txt").as_deref(), Some(a));
     assert_eq!(
         held(&third, "committed.txt").as_deref(),
@@ -857,16 +856,161 @@ fn the_briefs_commands_put_the_work_of_a_kept_checkpoint_in_the_worktree_too() {
     );
     assert_eq!(head(&third).expect("the worktree has a head"), base);
 
+    let edited = "the second seat's work, as the third seat changed it\n";
     write(&third, "c.txt", c);
-    let whole = make(&third, item, "kite", &Policy::default()).expect("the third is made");
-    assert_eq!(whole.keeps.as_ref(), Some(&later.commit));
-    for command in crate::pass_on::takes_in(&branch(item), whole.keeps.as_deref()) {
-        follow(&fourth, &command);
-    }
-    for (file, text) in [("a.txt", a), ("b.txt", b), ("c.txt", c)] {
+    write(&third, "b.txt", edited);
+    std::fs::remove_file(third.join("dropped.txt")).expect("the third seat removes the file");
+    let whole = make(
+        &third,
+        item,
+        "kite",
+        Some(&later.commit),
+        &Policy::default(),
+    )
+    .expect("the third is made");
+    assert_eq!(whole.keeps, None);
+    let second_parent = format!("{}^2", whole.commit);
+    assert!(git(&first, &["rev-parse", "--verify", "-q", &second_parent]).is_err());
+
+    assert_eq!(take_in(&fourth, &whole.commit), Ok(Took::Whole));
+    for (file, text) in [("a.txt", a), ("b.txt", edited), ("c.txt", c)] {
         assert_eq!(held(&fourth, file).as_deref(), Some(text), "{file}");
     }
+    assert_eq!(held(&fourth, "dropped.txt"), None);
+    assert_eq!(head(&fourth).expect("the worktree has a head"), base);
     assert_eq!(ok(&first, &["stash", "list"]), "");
 
+    // Made with no checkpoint given as held, the same worktree's
+    // checkpoint keeps the one that stands.
+    let apart = make(&third, item, "kite", None, &Policy::default()).expect("one more is made");
+    assert_eq!(apart.keeps.as_ref(), Some(&whole.commit));
+
     removed(&first, &[&second, &third, &fourth]);
+}
+
+/// Where two seats wrote one file apart, taking in the checkpoint of
+/// each leaves the file with git's conflict markers and names it
+/// ([`Took::Conflicts`]), and so does taking in a checkpoint whose work
+/// changes a file the worktree's own branch changed since. The seat's
+/// own change to another file is still in its worktree afterwards, and
+/// nothing is in git's stash, which the worktrees share.
+#[test]
+fn taking_in_work_that_conflicts_leaves_it_marked_and_says_so() {
+    let first = repository("conflict-first");
+    let item = ItemId(1);
+    write(&first, "base.txt", "base\n");
+    let base = commit_all(&first, "base");
+    let [second, third, moved] = ["conflict-second", "conflict-third", "conflict-moved"]
+        .map(|name| worktree(&first, name, &base));
+
+    write(&first, "a.txt", "as the first seat wrote it\n");
+    let earlier = make(&first, item, "rook", None, &Policy::default()).expect("the first is made");
+    crate::pass_on::put_back(&first, &base).expect("the first seat's worktree is put back");
+    write(&second, "a.txt", "as the second seat wrote it\n");
+    let later = make(&second, item, "wren", None, &Policy::default()).expect("the second is made");
+
+    let conflicts = || Ok(Took::Conflicts(vec!["a.txt".to_owned()]));
+    assert_eq!(take_in(&third, &later.commit), Ok(Took::Whole));
+    assert_eq!(take_in(&third, &earlier.commit), conflicts());
+    // The index holds the marked file as it holds the rest.
+    assert_eq!(unmerged(&third), Ok(false));
+    let marked = held(&third, "a.txt").expect("the file is there");
+    assert!(marked.contains("<<<<<<<"), "{marked}");
+    assert!(marked.contains("as the first seat wrote it"), "{marked}");
+    assert!(marked.contains("as the second seat wrote it"), "{marked}");
+
+    // The branch of the worktree changed the file since the checkpoint's
+    // base, and the worktree holds a change of the seat's own.
+    write(&moved, "a.txt", "as the branch has it since\n");
+    commit_all(&moved, "the branch moves");
+    write(&moved, "base.txt", "the seat's own change\n");
+    assert_eq!(take_in(&moved, &later.commit), conflicts());
+    let marked = held(&moved, "a.txt").expect("the file is there");
+    assert!(marked.contains("<<<<<<<"), "{marked}");
+    assert_eq!(
+        held(&moved, "base.txt").as_deref(),
+        Some("the seat's own change\n")
+    );
+    assert_eq!(ok(&first, &["stash", "list"]), "");
+
+    // A commit git does not have is no conflict: git's words come back.
+    assert!(take_in(&second, "0000000000000000000000000000000000000000").is_err());
+
+    removed(&first, &[&second, &third, &moved]);
+}
+
+/// The record that `seat` took the checkpoint `commit` of I-1 in.
+fn took_in(seat: &str, commit: &str) -> Command {
+    Command::CheckpointTake {
+        item: ItemId(1),
+        seat: written::seat(seat),
+        commit: CommitHash(commit.to_owned()),
+    }
+}
+
+/// I-1 passed on from `seat`, as whoever starts the seats records it.
+fn passed_on_from(seat: &str) -> Command {
+    Command::PassOn {
+        item: ItemId(1),
+        seat: written::seat(seat),
+        actor: Actor::Person,
+        resets_at: None,
+        files: None,
+        words: None,
+    }
+}
+
+/// What a seat's worktree holds of an item's checkpoints is what the log
+/// says: a checkpoint ris made of it, and one the seat took in, until
+/// ris passes the item on from the seat, which puts its worktree back.
+/// The seat has the standing checkpoint and the one it keeps to take in,
+/// less those, and holds the standing one once none is left. No
+/// checkpoint, nothing to take.
+#[test]
+fn the_log_says_which_checkpoints_a_worktree_holds_and_which_it_has_to_take_in() {
+    let (item, rook, kite, wren) = (
+        ItemId(1),
+        written::seat("rook"),
+        written::seat("kite"),
+        written::seat("wren"),
+    );
+    let none = written::loaded(claimed());
+    assert_eq!(to_take(&none, item, &rook), None);
+    assert_eq!(super::held(&none, item, &rook), None);
+
+    // rook's worktree is what the first checkpoint was made of.
+    let first = written::after(none, [made(1, "rook", "aaa", false)]);
+    assert_eq!(to_take(&first, item, &rook), Some(vec![]));
+    assert_eq!(super::held(&first, item, &rook), Some("aaa".to_owned()));
+    assert_eq!(to_take(&first, item, &kite), Some(vec!["aaa".to_owned()]));
+    assert_eq!(super::held(&first, item, &kite), None);
+
+    // Passed on, rook's worktree is put back; kite claims and stops
+    // without taking the checkpoint in, so its own keeps the first.
+    let second = written::after(
+        first,
+        [
+            passed_on_from("rook"),
+            written::claim(1, "kite"),
+            made_keeping(1, "kite", "bbb", false, Some("aaa")),
+        ],
+    );
+    assert_eq!(in_worktree(&second, item, &rook), Vec::<String>::new());
+    assert_eq!(in_worktree(&second, item, &kite), ["bbb"]);
+    assert_eq!(to_take(&second, item, &kite), Some(vec!["aaa".to_owned()]));
+    assert_eq!(super::held(&second, item, &kite), None);
+
+    // wren takes the standing one in, then the one it keeps.
+    let third = written::after(second, [passed_on_from("kite"), written::claim(1, "wren")]);
+    assert_eq!(
+        to_take(&third, item, &wren),
+        Some(vec!["bbb".to_owned(), "aaa".to_owned()])
+    );
+    let one = written::after(third, [took_in("wren", "bbb")]);
+    assert_eq!(to_take(&one, item, &wren), Some(vec!["aaa".to_owned()]));
+    assert_eq!(super::held(&one, item, &wren), None);
+    let both = written::after(one, [took_in("wren", "aaa")]);
+    assert_eq!(to_take(&both, item, &wren), Some(vec![]));
+    assert_eq!(super::held(&both, item, &wren), Some("bbb".to_owned()));
+    assert_eq!(super::held(&both, item, &kite), None);
 }

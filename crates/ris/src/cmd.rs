@@ -5,6 +5,7 @@
 pub(crate) mod action;
 pub(crate) mod audit;
 pub(crate) mod check;
+pub(crate) mod checkpoint;
 pub(crate) mod decision;
 pub(crate) mod git;
 pub(crate) mod hook;

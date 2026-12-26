@@ -100,6 +100,9 @@ pub enum CommandKind {
     /// Recording what became of the work a seat left unfinished when its
     /// run ended on a usage limit: a checkpoint, or why none was made.
     Checkpoint,
+    /// The holder of an item recording that it put the work of the
+    /// item's checkpoint in its worktree.
+    CheckpointTake,
     /// Returning to ready, for another seat, an item claimed by a seat
     /// whose run ended on a usage limit too far off to wait for.
     PassOn,
@@ -178,6 +181,7 @@ impl CommandKind {
         Self::RunStop,
         Self::SetupFault,
         Self::Checkpoint,
+        Self::CheckpointTake,
         Self::PassOn,
         Self::ConfigChange,
         Self::JudgeRisk,
@@ -271,6 +275,9 @@ pub const ITEM: &[(ItemStateKind, CommandKind, Move<ItemStateKind>)] = {
         // A claim whose seat stopped on a usage limit too far off to
         // wait for is passed on by ris, for another seat to take.
         (S::Claimed, C::PassOn, Move::To(S::Ready)),
+        // The seat that holds an item takes the work of its checkpoint
+        // into its worktree, and the log records that it did.
+        (S::Claimed, C::CheckpointTake, Move::Stay),
         // The last blocker clearing returns the item to Ready; while
         // blockers remain, the decision is logged and the item stays.
         (S::Blocked, C::Decide, Move::To(S::Ready)),

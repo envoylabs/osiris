@@ -177,47 +177,20 @@ pub fn reset_said(passed: &schema::PassedOn) -> String {
     }
 }
 
-/// The git commands, each as its arguments, by which a seat that takes
-/// the passed-on item puts the work of its checkpoint in its worktree,
-/// uncommitted: a squash of the checkpoint's `branch`, and then, where
-/// the checkpoint keeps the one made before it (`keeps`, a commit), a
-/// squash of that one too. Git merges the tree at the branch's tip, so
-/// the first brings in nothing of a second parent whose work that tree
-/// does not hold. The second is asked with `--autostash`, since git
-/// refuses a merge while the index holds what the first put there.
-pub fn takes_in(branch: &str, keeps: Option<&str>) -> Vec<Vec<String>> {
-    let squash = |more: &[&str]| {
-        ["merge", "--squash"]
-            .iter()
-            .chain(more)
-            .map(|&word| word.to_owned())
-            .collect::<Vec<String>>()
+/// How a seat that takes the passed-on item `item` builds on its
+/// checkpoint, in words: the command that puts the checkpoint's work in
+/// its worktree (`crate::checkpoint::take_in`), which also takes in the
+/// checkpoint made before it where the standing one keeps one (`keeps`),
+/// and records that the worktree holds it.
+pub fn build_on(item: ItemId, keeps: bool) -> String {
+    let kept = if keeps {
+        ", with the work of the earlier checkpoint it keeps"
+    } else {
+        ""
     };
-    std::iter::once(squash(&[branch]))
-        .chain(keeps.map(|k| squash(&["--autostash", crate::git::short(k)])))
-        .collect()
-}
-
-/// How a seat that takes the passed-on item builds on its checkpoint
-/// `branch`, in words, with the commands of [`takes_in`]: the squash of
-/// the branch, and, where the checkpoint keeps the one made before it
-/// (`keeps`), that the squash leaves that one's work out and the command
-/// that takes it in as well.
-pub fn build_on(branch: &str, keeps: Option<&str>) -> String {
-    let commands: Vec<String> = takes_in(branch, keeps)
-        .iter()
-        .map(|args| format!("`git {}`", args.join(" ")))
-        .collect();
-    let kept = commands.get(1).map_or_else(String::new, |also| {
-        format!(
-            "; that squash leaves out the work of the earlier checkpoint it keeps where the \
-             branch's tip does not hold it, and {also}, run after it, puts that work there too"
-        )
-    });
     format!(
-        "{} puts its work in your worktree uncommitted; the item still lands as one commit of \
-         yours{kept}",
-        commands[0]
+        "`ris checkpoint take {item}`, run in your worktree, puts its work there \
+         uncommitted{kept}; the item still lands as one commit of yours"
     )
 }
 

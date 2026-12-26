@@ -66,6 +66,53 @@ fn git_given(dir: &Path, args: &[&str], given: &[(&str, &Path)]) -> Result<Strin
     git_bytes_given(dir, args, given).map(|out| String::from_utf8_lossy(&out).trim().to_owned())
 }
 
+/// What merging two commits as trees gave ([`merge_trees`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TreesMerged {
+    /// The tree of the merge. Where files conflict, it holds them with
+    /// git's conflict markers.
+    pub tree: String,
+    /// The files that conflict, or `None` where the merge is clean.
+    pub conflicts: Option<Vec<String>>,
+}
+
+/// The merge of the commits `ours` and `theirs` as trees, from where
+/// their histories part, worked out in the object store alone, so
+/// neither the worktree nor the index of `dir` is touched. `None` where
+/// git could not say: one older than 2.38 has no `merge-tree
+/// --write-tree`.
+pub fn merge_trees(dir: &Path, ours: &str, theirs: &str) -> Option<TreesMerged> {
+    // Git is run here and not through `git_bytes`: an exit of one is an
+    // answer (the trees conflict), with the tree and the conflicting
+    // files on stdout, where `git_bytes` gives back only stderr for any
+    // failure.
+    let out = Command::new("git")
+        .args(["merge-tree", "--write-tree", "--name-only", "--no-messages"])
+        .args([ours, theirs])
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let lines: Vec<&str> = text.lines().collect();
+    let (tree, files) = lines.split_first()?;
+    let conflicts = match out.status.code() {
+        Some(0) => None,
+        Some(1) => Some(
+            files
+                .iter()
+                .take_while(|l| !l.is_empty())
+                .map(|l| (*l).to_owned())
+                .collect(),
+        ),
+        _ => return None,
+    };
+    Some(TreesMerged {
+        tree: (*tree).to_owned(),
+        conflicts,
+    })
+}
+
 /// [`git`], with `index` as the index git reads and writes in place of
 /// the worktree's own, which it leaves as it is. git(1) of Git 2.50.1,
 /// under `GIT_INDEX_FILE`, read 2026-12-24: "This environment variable
