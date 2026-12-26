@@ -22,6 +22,7 @@ fn unread(built_at: u64) -> schema::Decisions {
     schema::Decisions {
         line: "the decisions could not be read".to_owned(),
         waiting: Vec::new(),
+        follow_ups: 0,
         decisions: Vec::new(),
         sent_back: Vec::new(),
         phases: Vec::new(),

@@ -87,8 +87,10 @@ fn the_document_holds_every_decision_taken_with_its_case() {
     assert_eq!(
         doc["line"],
         "1 decision(s) waiting to be taken, the oldest first; \
-         4 decision(s) taken, the newest first: 2 substantive, 2 mechanical"
+         4 decision(s) taken, the newest first: 2 substantive, 2 mechanical; \
+         1 taken decision(s) wait for a follow-up (`ris decision follow-ups`)"
     );
+    assert_eq!(doc["follow_ups"], l.state.follow_ups().len());
     assert_eq!(doc["built_at"], 7);
     assert_eq!(doc["look_error"], Value::Null);
     let taken = doc["decisions"].as_array().unwrap();
@@ -284,10 +286,34 @@ fn a_decision_moves_from_the_waiting_list_to_the_taken_one_when_it_is_taken() {
     let doc = document(&after(before, [decide(1, 1, "Blue is calmer.")]));
     assert_eq!(ids(&doc, "waiting"), ["D-2"]);
     assert_eq!(ids(&doc, "decisions"), ["D-1"]);
+    assert_eq!(doc["decisions"][0]["decision"]["chosen"], 1);
+}
+
+/// The document counts the taken decisions that wait for a follow-up,
+/// as `ris decision follow-ups` lists them, and its line says how many
+/// where any do; with none, it says nothing of them.
+#[test]
+fn the_document_counts_the_decisions_waiting_for_a_follow_up() {
+    let before = loaded([
+        substantive(Actor::Person, None, "Which colour?", &["red", "blue"]),
+        substantive(Actor::Person, None, "Which size?", &["small", "large"]),
+    ]);
+    let doc = document(&before);
+    assert_eq!(doc["follow_ups"], 0);
+    assert!(
+        !doc["line"].as_str().unwrap().contains("follow-up"),
+        "{}",
+        doc["line"]
+    );
+
+    let l = after(before, [decide(1, 1, "Blue is calmer.")]);
+    assert_eq!(l.state.follow_ups().len(), 1);
+    let doc = document(&l);
+    assert_eq!(doc["follow_ups"], 1);
     assert_eq!(
         doc["line"],
         "1 decision(s) waiting to be taken, the oldest first; \
-         1 decision(s) taken, the newest first: 1 substantive, 0 mechanical"
+         1 decision(s) taken, the newest first: 1 substantive, 0 mechanical; \
+         1 taken decision(s) wait for a follow-up (`ris decision follow-ups`)"
     );
-    assert_eq!(doc["decisions"][0]["decision"]["chosen"], 1);
 }

@@ -102,6 +102,81 @@ fn the_window_takes_a_decision_as_the_command_does() {
     }
 }
 
+/// The ids of the decisions the next document of the Decisions view
+/// lists as waiting and as taken, in `p`.
+fn listed(p: &Project) -> (Vec<String>, Vec<String>) {
+    let doc = serde_json::to_value(ris::render::decisions(&p.load().unwrap(), 0)).unwrap();
+    let ids = |list: &str| {
+        doc[list]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["decision"]["id"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    (ids("waiting"), ids("decisions"))
+}
+
+/// A decision taken in the window by an option with a reason, or by an
+/// answer of the person's own with one, is taken as `ris decide --choose
+/// --reason` or `--other --reason` takes it, as the person, with the
+/// words the command says; and the next document of the Decisions view
+/// lists it as taken and not as waiting.
+#[test]
+fn the_window_takes_an_answer_with_a_reason_as_the_command_does() {
+    for (name, asked, choose, other) in [
+        (
+            "act-reason",
+            r#"{"act":"decide","decision":"D-1","option":1,"reason":"it lasts"}"#,
+            Some(1),
+            None,
+        ),
+        (
+            "act-other",
+            r#"{"act":"decide_other","decision":"D-1","other":"neither","reason":"it lasts"}"#,
+            None,
+            Some("neither"),
+        ),
+    ] {
+        let by_command = with_a_decision(&format!("{name}-by-command"));
+        let said = decide(
+            &by_command,
+            &Actor::Person,
+            DecisionId(1),
+            choose,
+            other,
+            "it lasts",
+        )
+        .unwrap()
+        .text;
+        let p = with_a_decision(name);
+        assert_eq!(listed(&p), (vec!["D-1".to_owned()], vec![]));
+        assert_eq!(
+            answered(&p, &Actor::Person, asked),
+            json!({"ok": true, "said": said})
+        );
+        let l = p.load().unwrap();
+        let d = &l.state.decisions[&DecisionId(1)];
+        assert!(
+            matches!(
+                d.state,
+                DecisionState::Taken {
+                    by: Actor::Person,
+                    ..
+                }
+            ),
+            "{name}: {:?}",
+            d.state
+        );
+        let taken_by_command = &by_command.load().unwrap().state.decisions[&DecisionId(1)];
+        assert_eq!(d.state, taken_by_command.state, "{name}");
+        assert_eq!(listed(&p), (vec![], vec!["D-1".to_owned()]), "{name}");
+        for p in [by_command, p] {
+            std::fs::remove_dir_all(&p.root).unwrap();
+        }
+    }
+}
+
 /// The window refuses what the command refuses, in the command's words,
 /// and changes nothing: an actor who is not the person, whatever opened
 /// the window; an option the decision does not have; a decision already
@@ -134,6 +209,23 @@ fn the_window_refuses_what_the_command_refuses_in_its_words() {
             r#"{"act":"decide","decision":"D-1","option":0}"#
         ),
         json!({"ok": false, "said": again})
+    );
+    let mine = own::error(decide(
+        &p,
+        &Actor::Person,
+        DecisionId(1),
+        None,
+        Some("neither"),
+        "why",
+    ))
+    .to_string();
+    assert_eq!(
+        answered(
+            &p,
+            &Actor::Person,
+            r#"{"act":"decide_other","decision":"D-1","other":"neither","reason":"why"}"#
+        ),
+        json!({"ok": false, "said": mine})
     );
     assert_eq!(state_of_the_decision(&p), taken);
     std::fs::remove_dir_all(&p.root).unwrap();

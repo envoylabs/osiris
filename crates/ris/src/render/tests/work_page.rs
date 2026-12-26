@@ -251,6 +251,7 @@ fn decisions() -> Value {
     json!({
         "line": "3 decision(s) taken, the newest first: 2 substantive, 1 mechanical",
         "waiting": [],
+        "follow_ups": 0,
         "decisions": [d3, d2, d1],
         "sent_back": [sent_back()],
         "phases": [
@@ -1935,8 +1936,10 @@ fn the_decisions_view_opens_on_the_waiting_list_where_a_decision_waits() {
             "- long",
             "why 1: It lasts.",
             "to take it here, as the person:",
+            "the keys 0 to 1 pick an option, and o an answer of your own",
             "option 0",
             "option 1",
+            "your own answer",
             "to answer it, in a terminal:",
             "ris decide D-5 --choose <option number> --reason \"...\"",
             "ris decide D-5 --other \"your own answer\" --reason \"...\""
@@ -2212,17 +2215,22 @@ fn press(page: &Page, name: &str) {
 fn a_decision_is_taken_by_an_option_picked_and_then_confirmed() {
     let page = on_waiting(&at("decisions"));
     let s = acting(&page);
-    assert_eq!(s["controls"], json!(["option-0", "option-1"]));
+    assert_eq!(s["controls"], json!(UNPICKED));
     assert_eq!(s["disabled"], json!([]));
     assert_eq!(s["acted"], "");
+    let lines = shown(&decisions_state(&page));
+    assert!(
+        lines.contains(&"the keys 0 to 1 pick an option, and o an answer of your own".to_owned()),
+        "{lines:?}"
+    );
 
     // Picking an option asks nothing: it shows the option, with the
-    // focus on the control that takes it.
+    // focus on the field for the reason.
     press(&page, "option-1");
     assert_eq!(asked(&page), [""; 0]);
     let s = acting(&page);
-    assert_eq!(s["controls"], json!(["confirm", "cancel"]));
-    assert_eq!(s["focused"], "confirm");
+    assert_eq!(s["controls"], json!(PICKED));
+    assert_eq!(s["focused"], "reason");
     let lines = shown(&decisions_state(&page));
     assert!(
         lines.contains(&"take D-5 as option 1: that way".to_owned()),
@@ -2231,28 +2239,177 @@ fn a_decision_is_taken_by_an_option_picked_and_then_confirmed() {
 
     // Left, it is as it was, and nothing was asked.
     press(&page, "cancel");
-    assert_eq!(acting(&page)["controls"], json!(["option-0", "option-1"]));
+    assert_eq!(acting(&page)["controls"], json!(UNPICKED));
     assert_eq!(asked(&page), [""; 0]);
 
     // Picked and confirmed, the window is asked once, for that decision
-    // as that option.
+    // as that option, with no reason given.
     press(&page, "option-0");
     press(&page, "confirm");
     let sent = asked(&page);
-    assert_eq!(sent, [r#"{"act":"decide","decision":"D-5","option":0}"#]);
+    assert_eq!(
+        sent,
+        [r#"{"act":"decide","decision":"D-5","option":0,"reason":""}"#]
+    );
     assert_eq!(
         crate::act::asked(&sent[0]),
         Ok(crate::act::Asked::Decide {
             decision: ris_core::ids::DecisionId(5),
-            option: 0
+            option: 0,
+            reason: String::new()
         })
     );
 }
 
+/// The controls of a decision of two options with nothing picked.
+const UNPICKED: [&str; 3] = ["option-0", "option-1", "own"];
+/// The controls of a decision with an option picked.
+const PICKED: [&str; 3] = ["reason", "confirm", "cancel"];
+/// The controls of a decision with an answer of the reader's own picked.
+const OWN_PICKED: [&str; 4] = ["other", "reason", "confirm", "cancel"];
+
+/// The keys pick and take: a digit picks that option, the reason typed
+/// is given with it, and Enter in the reason takes the decision. Once the
+/// window says it was taken, the view moves to the next decision
+/// waiting, with the focus on its row, and what `ris decide` said stays
+/// shown. A digit the decision has no option for picks nothing.
+#[test]
+fn a_digit_picks_an_option_and_enter_in_the_reason_takes_it() {
+    let page = on_waiting(&at("decisions"));
+    page.act("__key('2');");
+    assert_eq!(acting(&page)["controls"], json!(UNPICKED));
+    page.act("__key('1');");
+    let s = acting(&page);
+    assert_eq!(s["controls"], json!(PICKED));
+    assert_eq!(s["focused"], "reason");
+    // A key typed in the reason is the reason's, not the view's.
+    page.act("__key('n');");
+    assert_eq!(decisions_state(&page)["picked"], "D-5");
+    page.act("__decisionsType('reason', 'it lasts');");
+    page.act("__key('Enter');");
+    let sent = asked(&page);
+    assert_eq!(
+        sent,
+        [r#"{"act":"decide","decision":"D-5","option":1,"reason":"it lasts"}"#]
+    );
+    assert_eq!(
+        crate::act::asked(&sent[0]),
+        Ok(crate::act::Asked::Decide {
+            decision: ris_core::ids::DecisionId(5),
+            option: 1,
+            reason: "it lasts".to_owned()
+        })
+    );
+    // No key picks while the window is asked.
+    page.act("__blur(); __key('0');");
+    assert_eq!(acting(&page)["disabled"], json!(PICKED));
+
+    let said = "D-5 taken: option 1\n  ready again: I-8";
+    answer(&page, 0, &json!({"ok": true, "said": said}));
+    let s = decisions_state(&page);
+    assert_eq!(
+        (&s["picked"], &s["focused"]),
+        (&json!("D-6"), &json!("D-6"))
+    );
+    assert_eq!(
+        work(&page)["address"],
+        format!("{}&decision=D-6", at("decisions"))
+    );
+    let a = acting(&page);
+    assert_eq!(
+        (&a["acted"], &a["controls"]),
+        (&json!(said), &json!(UNPICKED))
+    );
+    // The next decision is picked by its keys as the first was.
+    page.act("__key('0');");
+    assert_eq!(acting(&page)["controls"], json!(PICKED));
+}
+
+/// `o` picks an answer of the reader's own: Enter in it goes on to the
+/// reason, and Enter there takes the decision by it. What is typed is
+/// kept across a later document, and Escape leaves the pick with what
+/// was typed.
+#[test]
+fn o_gives_an_answer_of_the_reader_s_own_with_a_reason() {
+    let page = on_waiting(&at("decisions"));
+    page.act("__key('o');");
+    let s = acting(&page);
+    assert_eq!(s["controls"], json!(OWN_PICKED));
+    assert_eq!(s["focused"], "other");
+    page.act("__decisionsType('other', 'neither way');");
+    page.act("__key('Escape');");
+    assert_eq!(acting(&page)["controls"], json!(UNPICKED));
+    page.act("__key('o');");
+    let read_typed = |name: &str| {
+        read(
+            &page,
+            &format!("JSON.stringify(__decisionsControl('{name}').value)"),
+        )
+    };
+    assert_eq!(read_typed("other"), "");
+
+    page.act("__decisionsType('other', 'neither way');");
+    page.act("__key('Enter');");
+    assert_eq!(acting(&page)["focused"], "reason");
+    page.act("__decisionsType('reason', 'both cost');");
+    let first = decisions_with_waiting();
+    hand(&page, "decisions", &set(&first, "/built_at", json!(AT + 1)));
+    assert_eq!(acting(&page)["focused"], "reason");
+    assert_eq!(
+        (read_typed("other"), read_typed("reason")),
+        (json!("neither way"), json!("both cost"))
+    );
+    page.act("__key('Enter');");
+    let sent = asked(&page);
+    assert_eq!(
+        crate::act::asked(&sent[0]),
+        Ok(crate::act::Asked::DecideOther {
+            decision: ris_core::ids::DecisionId(5),
+            other: "neither way".to_owned(),
+            reason: "both cost".to_owned()
+        })
+    );
+}
+
+/// The last decision waiting, once taken, leaves the view on it until
+/// the document that follows takes it off the list, which then says
+/// none waits.
+#[test]
+fn the_last_decision_taken_leaves_the_list_saying_none_waits() {
+    let first = decisions_with_waiting();
+    let one = set(&first, "/waiting", json!([first["waiting"][1]]));
+    let docs = Docs {
+        decisions: one.clone(),
+        ..Docs::of(&progress("show the work"), &first_map())
+    };
+    let page = open_all(&docs, &at("decisions"), View::Progress);
+    page.act("__key('0');");
+    page.act("__key('Enter');");
+    answer(
+        &page,
+        0,
+        &json!({"ok": true, "said": "D-6 taken: option 0"}),
+    );
+    assert_eq!(decisions_state(&page)["picked"], "D-6");
+    hand(
+        &page,
+        "decisions",
+        &with_first(
+            &set(&one, "/waiting", json!([])),
+            "/decisions",
+            taken("D-6", "substantive", Value::Null, 0, 60),
+        ),
+    );
+    let s = decisions_state(&page);
+    assert_eq!(s["picked"], Value::Null);
+    assert_eq!(s["empty"], json!(["no decision is waiting to be taken"]));
+}
+
 /// While the window has not answered, no control can be pressed, so a
 /// decision is not asked for twice; its answer is shown as the command
-/// would say it, and the decision leaves the list when the document
-/// that follows says it was taken.
+/// would say it, the view moves to the next decision waiting, and the
+/// decision taken leaves the list when the document that follows says
+/// it was taken.
 #[test]
 fn the_window_s_answer_is_shown_and_nothing_is_asked_while_it_is_awaited() {
     let page = on_waiting(&at("decisions"));
@@ -2261,12 +2418,11 @@ fn the_window_s_answer_is_shown_and_nothing_is_asked_while_it_is_awaited() {
     let s = acting(&page);
     assert_eq!(s["acted"], "asked the window; waiting for its answer");
     assert_eq!(s["refused"], false);
-    assert_eq!(s["controls"], json!(["option-0", "option-1"]));
-    assert_eq!(s["disabled"], json!(["option-0", "option-1"]));
-    // A press of one that cannot be pressed picks nothing and asks
-    // nothing.
-    press(&page, "option-1");
-    assert_eq!(acting(&page)["controls"], json!(["option-0", "option-1"]));
+    assert_eq!(s["controls"], json!(PICKED));
+    assert_eq!(s["disabled"], json!(PICKED));
+    // A press of one that cannot be pressed asks nothing.
+    press(&page, "confirm");
+    assert_eq!(acting(&page)["controls"], json!(PICKED));
     assert_eq!(asked(&page).len(), 1);
 
     answer(
@@ -2278,8 +2434,11 @@ fn the_window_s_answer_is_shown_and_nothing_is_asked_while_it_is_awaited() {
     assert_eq!(s["acted"], "D-5 taken: option 0\n  ready again: I-8");
     assert_eq!(s["refused"], false);
     assert_eq!(s["disabled"], json!([]));
-    // The page takes the decision off no list itself.
-    assert_eq!(decisions_state(&page)["picked"], "D-5");
+    // The page takes the decision off no list itself: the view moves on,
+    // and D-5 is listed until the next document.
+    let s = decisions_state(&page);
+    assert_eq!(s["picked"], "D-6");
+    assert_eq!(s["tabs"], json!(["waiting (2)", "taken (3)"]));
     let first = decisions_with_waiting();
     hand(
         &page,
@@ -2295,25 +2454,29 @@ fn the_window_s_answer_is_shown_and_nothing_is_asked_while_it_is_awaited() {
     );
 }
 
-/// A refusal is shown as one, in the command's words, and the decision
-/// stays to be taken.
+/// A refusal is shown as one, in the command's words; the decision
+/// stays shown and to be taken, with the pick and what was typed kept to
+/// be changed and asked again.
 #[test]
 fn a_refusal_is_shown_as_the_command_words_it() {
     let page = on_waiting(&at("decisions"));
     press(&page, "option-1");
+    page.act("__decisionsType('reason', 'it lasts');");
     press(&page, "confirm");
     let refusal = "refused: D-5 is not open";
     answer(&page, 0, &json!({"ok": false, "said": refusal}));
     let s = acting(&page);
     assert_eq!(s["acted"], refusal);
     assert_eq!(s["refused"], true);
-    assert_eq!(s["controls"], json!(["option-0", "option-1"]));
+    assert_eq!(s["controls"], json!(PICKED));
     assert_eq!(s["disabled"], json!([]));
-    // Asking again clears what was said of the last.
-    press(&page, "option-1");
+    assert_eq!(decisions_state(&page)["picked"], "D-5");
+    // Asking again clears what was said of the last, and asks the same.
     press(&page, "confirm");
     assert_eq!(acting(&page)["refused"], false);
-    assert_eq!(asked(&page).len(), 2);
+    let sent = asked(&page);
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0], sent[1]);
 }
 
 /// An option picked is the pick of the decision it was picked for: on
@@ -2338,12 +2501,12 @@ fn a_pick_is_kept_across_a_later_document_and_not_across_decisions() {
         ),
     );
     let s = acting(&page);
-    assert_eq!(s["controls"], json!(["confirm", "cancel"]));
-    assert_eq!(s["focused"], "confirm");
+    assert_eq!(s["controls"], json!(PICKED));
+    assert_eq!(s["focused"], "reason");
     page.act("__fire(__decisionsRow('D-6'), 'click');");
-    assert_eq!(acting(&page)["controls"], json!(["option-0", "option-1"]));
+    assert_eq!(acting(&page)["controls"], json!(UNPICKED));
     page.act("__fire(__decisionsRow('D-5'), 'click');");
-    assert_eq!(acting(&page)["controls"], json!(["option-0", "option-1"]));
+    assert_eq!(acting(&page)["controls"], json!(UNPICKED));
     assert_eq!(asked(&page), [""; 0]);
 }
 

@@ -18,7 +18,36 @@ fn a_decision_taken_by_an_option_is_an_act() {
         asked(r#"{"act":"decide","decision":"D-4","option":2}"#),
         Ok(Asked::Decide {
             decision: DecisionId(4),
-            option: 2
+            option: 2,
+            reason: String::new()
+        })
+    );
+    assert_eq!(
+        asked(r#"{"act":"decide","decision":"D-4","option":2,"reason":"it lasts"}"#),
+        Ok(Asked::Decide {
+            decision: DecisionId(4),
+            option: 2,
+            reason: "it lasts".to_owned()
+        })
+    );
+}
+
+#[test]
+fn a_decision_taken_by_an_answer_of_the_person_s_own_is_an_act() {
+    assert_eq!(
+        asked(r#"{"act":"decide_other","decision":"D-4","other":"neither","reason":"both cost"}"#),
+        Ok(Asked::DecideOther {
+            decision: DecisionId(4),
+            other: "neither".to_owned(),
+            reason: "both cost".to_owned()
+        })
+    );
+    assert_eq!(
+        asked(r#"{"act":"decide_other","decision":"D-4","other":"neither"}"#),
+        Ok(Asked::DecideOther {
+            decision: DecisionId(4),
+            other: "neither".to_owned(),
+            reason: String::new()
         })
     );
 }
@@ -42,6 +71,11 @@ fn what_is_not_one_of_the_acts_is_refused() {
         r#"{"act":"decide","decision":"M-4","option":0}"#,
         r#"{"act":"decide","decision":"D-4","option":0,"other":"mine"}"#,
         r#"{"act":"decide","decision":"D-4","option":0,"by":"person"}"#,
+        r#"{"act":"decide","decision":"D-4","option":0,"reason":7}"#,
+        r#"{"act":"decide_other","decision":"D-4"}"#,
+        r#"{"act":"decide_other","decision":"D-4","other":2}"#,
+        r#"{"act":"decide_other","decision":"D-4","other":"mine","option":0}"#,
+        r#"{"act":"decide_other","decision":"D-4","other":"mine","by":"person"}"#,
     ] {
         let refused = asked(text).expect_err(text);
         assert!(
@@ -110,7 +144,8 @@ fn the_page_asks_by_post_with_what_is_asked_in_the_header() {
         asked(headers[ASKED_IN].as_str().unwrap()),
         Ok(Asked::Decide {
             decision: DecisionId(4),
-            option: 1
+            option: 1,
+            reason: String::new()
         })
     );
     assert_eq!(s["done"], json!([taken]));

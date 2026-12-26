@@ -627,6 +627,13 @@ pub fn follower_running(seats: &[schema::SummarySeat]) -> bool {
     seats.iter().any(|s| s.running && s.role.follows_up())
 }
 
+/// How many taken decisions, `waiting`, wait in the follow-up queue, in
+/// the words `ris summary`, `ris status` and the window's Decisions view
+/// say it with.
+pub fn follow_ups_waiting(waiting: usize) -> String {
+    format!("{waiting} taken decision(s) wait for a follow-up (`ris decision follow-ups`)")
+}
+
 /// Who takes up a follow-up waiting in the queue, `what` naming it ("it"
 /// or "them"): a seat already running, at its next item, or, with none
 /// running, the seats `ris up` starts.

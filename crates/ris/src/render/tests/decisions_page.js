@@ -42,6 +42,14 @@ function __decisionsControl(name) {
   })[0];
 }
 
+// The reader types `text` in the field `name` of the decision shown,
+// as a browser fires `input` on each change of its value.
+function __decisionsType(name, text) {
+  var field = __decisionsControl(name);
+  field.value = text;
+  __fire(field, "input");
+}
+
 // What the view says the window answered, and whether as a refusal; the
 // controls of the decision shown, by name, those that cannot be pressed
 // and the one with the focus.

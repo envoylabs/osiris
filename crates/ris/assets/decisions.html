@@ -124,6 +124,17 @@
   #decisions-detail .take button + button { margin-left: 0; }
   #decisions-detail .take button:focus-visible { outline: 1px solid var(--modified); }
   #decisions-detail .take button:disabled { color: var(--faint); cursor: default; }
+  #decisions-detail .take input {
+    display: block;
+    width: calc(100% - 6ch);
+    margin: 4px 0 4px 3ch;
+    background: var(--ground);
+    color: var(--text);
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    font: inherit;
+  }
+  #decisions-detail .take input:focus-visible { outline: 1px solid var(--modified); }
   #decisions-detail .answers { margin-top: 10px; color: var(--faint); }
   #decisions-detail .answer { color: var(--text); padding-left: 3ch; }
   #decisions-detail .case {
@@ -172,9 +183,11 @@
   // shown, the filters set, the decision shown, where the list and the
   // decision are scrolled to, and the row or the control with the
   // keyboard's focus. It changes nothing itself. Where the window it is
-  // served in acts, it asks the window to take a decision as one of its
-  // options, as `ris decide` does, once the reader has picked the
-  // option and then said to take it; anywhere else it shows the command.
+  // served in acts, it asks the window to take a decision by one of its
+  // options or an answer of the reader's own, with a reason or none, as
+  // `ris decide` does, once the reader has picked the answer and then
+  // said to take it, and then moves to the next decision waiting;
+  // anywhere else it shows the commands.
   var list = document.getElementById("decisions-list");
   var detail = document.getElementById("decisions-detail");
   var current = null;
@@ -186,10 +199,16 @@
   var actsAsData = document.getElementById("work-acts-as");
   var actsAs = actsAsData && typeof act === "function"
     ? JSON.parse(actsAsData.textContent) : null;
-  // The option the reader has picked to take a decision as and not yet
-  // said to take, as { id, option }; whether the window has been asked
-  // to act and has not answered; and its last answer, { ok, said }.
+  // The answer the reader has picked to take a decision by and not yet
+  // said to take, as { id, option }: an option's number, or OWN for an
+  // answer in the reader's own words; what the reader has typed for it,
+  // the answer of their own and the reason, kept here so a later
+  // document drawn while they type loses none of it; whether the window
+  // has been asked to act and has not answered; and its last answer,
+  // { ok, said }.
+  var OWN = "own";
   var picked = null;
+  var typed = { other: "", reason: "" };
   var asking = false;
   var answered = null;
   // The controls of the decision shown, by name, as last drawn.
@@ -444,48 +463,119 @@
     return b;
   };
 
-  // Ask the window to take the decision `id` as its option `option`,
-  // and show its answer. The decision leaves the waiting list when the
-  // document that follows says it was taken, not before.
-  var take = function (id, option) {
-    asking = true;
+  // Nothing picked, and nothing typed.
+  var unpicked = function () {
     picked = null;
+    typed = { other: "", reason: "" };
+  };
+
+  // Pick `option` (a number or OWN) to take the decision `id` by, and
+  // give the keyboard's focus to the first field to fill: the answer of
+  // the reader's own, or the reason.
+  var pick = function (id, option) {
+    picked = { id: id, option: option };
+    draw();
+    (controls.other || controls.reason).focus({ preventScroll: true });
+  };
+
+  // The decision waiting that the focus moves to once `id` is taken:
+  // the next in the waiting list, or where `id` is the last, the one
+  // before it; null where `id` is not there or is the only one.
+  var nextAfter = function (id) {
+    var ids = entries("waiting").map(function (x) { return x.decision.id; });
+    var at = ids.indexOf(id);
+    var rest = ids.slice(at + 1).concat(ids.slice(0, at).reverse());
+    return at < 0 || rest.length === 0 ? null : rest[0];
+  };
+
+  // Ask the window to take the decision `id` by the answer picked, with
+  // the reason typed, and show its answer: what `ris decide` says, or
+  // its refusal. Once taken, the view moves to the next decision
+  // waiting, where the reader is still on `id`; the decision itself
+  // leaves the waiting list when the document that follows says it was
+  // taken, not before. Refused, the pick and what was typed are kept, to
+  // be changed and asked again or left.
+  var take = function (id) {
+    var asked = picked.option === OWN
+      ? { act: "decide_other", decision: id, other: typed.other, reason: typed.reason }
+      : { act: "decide", decision: id, option: picked.option, reason: typed.reason };
+    asking = true;
     answered = null;
     draw();
-    act({ act: "decide", decision: id, option: option }, function (answer) {
+    act(asked, function (answer) {
       asking = false;
       answered = answer;
-      draw();
+      if (!answer.ok) { draw(); return; }
+      unpicked();
+      var next = which === "waiting" && chosen === id ? nextAfter(id) : null;
+      if (next === null) { draw(); return; }
+      select(next);
+      if (rows[next]) { rows[next].focus({ preventScroll: true }); }
     });
   };
 
+  // A field named `name` in `box` for the reader to type `typed[name]`
+  // in, labelled `hint`. Enter in the answer of their own goes on to the
+  // reason, and Enter in the reason takes the decision, so a reason left
+  // empty is given as none, as `ris decide` walking the queue takes
+  // Enter; Escape leaves the pick. None can be typed in while the
+  // window is being asked.
+  var field = function (box, name, hint) {
+    var f = add(box, el("input", ""));
+    f.type = "text";
+    f.tabIndex = 0;
+    f.placeholder = hint;
+    f.value = typed[name];
+    f.disabled = asking;
+    f.setAttribute("aria-label", hint);
+    f.setAttribute("data-control", name);
+    f.addEventListener("input", function () { typed[name] = f.value; });
+    f.addEventListener("keydown", function (ev) {
+      if (asking || (ev.key !== "Enter" && ev.key !== "Escape")) { return; }
+      ev.preventDefault();
+      typed[name] = f.value;
+      if (ev.key === "Escape") { unpicked(); draw(); return; }
+      if (name === "other") { controls.reason.focus({ preventScroll: true }); return; }
+      take(picked.id);
+    });
+    controls[name] = f;
+    return f;
+  };
+
   // How a decision waiting to be taken, `t`, is taken here, where the
-  // window acts: a control for each option; and once one is picked,
-  // that option in full with a control that takes the decision as it
-  // and one that leaves it. The window is asked nothing before the
-  // reader has pressed twice, since a decision taken is not taken back.
+  // window acts: a control for each option and one for an answer of the
+  // reader's own, or the key of each; and once one is picked, that
+  // answer in full, a field for the answer of their own where it is
+  // one, a field for the reason, a control that takes the decision by
+  // it and one that leaves it. The window is asked nothing before the
+  // reader has picked and then said to take it, since a decision taken
+  // is not taken back.
   var taking = function (box, t) {
     if (actsAs === null) { return; }
     var d = t.decision;
     var a = add(box, el("div", "take"));
     add(a, el("div", "", "to take it here, as " + who(actsAs) + ":"));
-    if (picked !== null && (picked.id !== d.id || picked.option >= d.options.length)) {
-      picked = null;
-    }
+    var gone = picked !== null && picked.option !== OWN && picked.option >= d.options.length;
+    if (picked !== null && (picked.id !== d.id || gone)) { unpicked(); }
     if (picked === null) {
+      var keys = d.options.length > 1 ? "0 to " + Math.min(d.options.length - 1, 9) : "0";
+      add(a, el("div", "quiet", "the keys " + keys + " pick an option, and o an answer of your own"));
       d.options.forEach(function (text, n) {
-        control(a, "option-" + n, "option " + n, function () {
-          picked = { id: d.id, option: n };
-          draw();
-          controls.confirm.focus({ preventScroll: true });
-        });
+        control(a, "option-" + n, "option " + n, function () { pick(d.id, n); });
       });
+      control(a, OWN, "your own answer", function () { pick(d.id, OWN); });
       return;
     }
-    var option = picked.option;
-    add(a, el("div", "answer", "take " + d.id + " as option " + option + ": " + d.options[option]));
-    control(a, "confirm", "take it", function () { take(d.id, option); });
-    control(a, "cancel", "leave it", function () { picked = null; draw(); });
+    if (picked.option === OWN) {
+      add(a, el("div", "answer", "take " + d.id + " by an answer of your own:"));
+      field(a, "other", "your answer");
+    } else {
+      add(a, el("div", "answer", "take " + d.id + " as option " + picked.option + ": " +
+        d.options[picked.option]));
+    }
+    field(a, "reason", "why; Enter with none gives no reason");
+    control(a, "confirm", "take it", function () { take(d.id); });
+    control(a, "cancel", "leave it", function () { unpicked(); draw(); });
   };
 
   // The decision shown, in full, in the same form in either list: one
@@ -658,14 +748,34 @@
     });
   });
 
+  // The key `key`, a digit or `o`, pressed in `event`: with a decision
+  // waiting shown where the window acts and is not being asked, it picks
+  // that option or an answer of the reader's own. A digit the decision
+  // has no option for picks nothing.
+  var pickByKey = function (event, key) {
+    if (which !== "waiting" || actsAs === null || asking || chosen === null) { return; }
+    var shownNow = entries("waiting").filter(function (x) { return x.decision.id === chosen; })[0];
+    if (!shownNow) { return; }
+    var option = key === "o" ? OWN : Number(key);
+    if (option !== OWN && option >= shownNow.decision.options.length) { return; }
+    event.preventDefault();
+    pick(chosen, option);
+  };
+
   // `n` shows the next decision in the list shown, as narrowed, and `p`
   // the previous one; `l` shows the other list; and `f`, with the
   // decisions taken shown, takes the focus to the first filter, from
-  // which Tab reaches the others; each while this view is the one shown
-  // (`viewKey`).
+  // which Tab reaches the others; with a decision waiting shown where
+  // the window acts, a digit picks its option of that number and `o` an
+  // answer of the reader's own (`taking`); each while this view is the
+  // one shown (`viewKey`).
   window.addEventListener("keydown", function (event) {
-    var key = current === null ? null : viewKey(event, "decisions", "nplf");
+    var key = current === null ? null : viewKey(event, "decisions", "nplfo0123456789");
     if (key === null) { return; }
+    if (/^[o0-9]$/.test(key)) {
+      pickByKey(event, key);
+      return;
+    }
     if (key === "l") {
       event.preventDefault();
       show(which === "waiting" ? "taken" : "waiting");

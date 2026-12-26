@@ -2155,12 +2155,16 @@ pub struct BacklogItem {
 pub struct Decisions {
     /// What the view says at its top: how many decisions wait to be
     /// taken, how many have been taken, and how many of those were
-    /// substantive and how many mechanical.
+    /// substantive and how many mechanical; and where any do, how many
+    /// taken decisions wait for a follow-up.
     pub line: String,
     /// The decisions waiting to be taken, which are the person's queue:
     /// the open substantive decisions of every phase, in the order
     /// raised.
     pub waiting: Vec<WaitingDecision>,
+    /// How many taken decisions, of any phase, wait for a follow-up:
+    /// what `ris decision follow-ups` lists, held by a seat or not.
+    pub follow_ups: usize,
     /// Every decision taken, the newest first.
     pub decisions: Vec<TakenDecision>,
     /// The decisions the person sent back to their raisers as unclear

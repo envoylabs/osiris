@@ -2066,7 +2066,8 @@ pub fn follow_ups_line(waiting: usize, follower: bool) -> String {
         return String::new();
     }
     format!(
-        "{waiting} taken decision(s) wait for a follow-up (`ris decision follow-ups`): {}\n",
+        "{}: {}\n",
+        crate::render::follow_ups_waiting(waiting),
         crate::render::follow_up_taker(follower, "them")
     )
 }

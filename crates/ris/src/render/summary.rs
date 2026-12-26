@@ -179,10 +179,7 @@ pub fn phase_state(
         } else {
             format!(": {}", super::follow_up_taker(follower, "them"))
         };
-        format!(
-            "{follow_ups} taken decision(s) wait for a follow-up \
-             (`ris decision follow-ups`){taker}"
-        )
+        format!("{}{taker}", super::follow_ups_waiting(follow_ups))
     });
     let parts: Vec<String> = progress
         .into_iter()

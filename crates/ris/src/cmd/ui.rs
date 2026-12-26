@@ -97,9 +97,16 @@ fn done(root: &std::path::Path, actor: &Actor, asked: &str) -> Result<Output, Cl
     let asked = ris::act::asked(asked).map_err(CliError::Other)?;
     let p = Project::open(root)?;
     match asked {
-        ris::act::Asked::Decide { decision, option } => {
-            super::decision::decide(&p, actor, decision, Some(option), None, "")
-        }
+        ris::act::Asked::Decide {
+            decision,
+            option,
+            reason,
+        } => super::decision::decide(&p, actor, decision, Some(option), None, &reason),
+        ris::act::Asked::DecideOther {
+            decision,
+            other,
+            reason,
+        } => super::decision::decide(&p, actor, decision, None, Some(&other), &reason),
     }
 }
 

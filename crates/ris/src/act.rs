@@ -38,8 +38,23 @@ pub const SCRIPT: &str = include_str!("../assets/act.js");
 #[serde(tag = "act", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Asked {
     /// Take the decision `decision` as its option `option`, as `ris
-    /// decide <decision> --choose <option>` does.
-    Decide { decision: DecisionId, option: usize },
+    /// decide <decision> --choose <option> --reason <reason>` does; with
+    /// no `reason`, as the command with none.
+    Decide {
+        decision: DecisionId,
+        option: usize,
+        #[serde(default)]
+        reason: String,
+    },
+    /// Take the decision `decision` by an answer outside its options,
+    /// `other`, as `ris decide <decision> --other <other> --reason
+    /// <reason>` does; with no `reason`, as the command with none.
+    DecideOther {
+        decision: DecisionId,
+        other: String,
+        #[serde(default)]
+        reason: String,
+    },
 }
 
 /// What `text`, sent by a page, asks for; or the refusal of a text that

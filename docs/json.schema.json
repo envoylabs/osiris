@@ -2031,8 +2031,14 @@
           },
           "type": "array"
         },
+        "follow_ups": {
+          "description": "How many taken decisions, of any phase, wait for a follow-up:\nwhat `ris decision follow-ups` lists, held by a seat or not.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
         "line": {
-          "description": "What the view says at its top: how many decisions wait to be\ntaken, how many have been taken, and how many of those were\nsubstantive and how many mechanical.",
+          "description": "What the view says at its top: how many decisions wait to be\ntaken, how many have been taken, and how many of those were\nsubstantive and how many mechanical; and where any do, how many\ntaken decisions wait for a follow-up.",
           "type": "string"
         },
         "look_error": {
@@ -2073,6 +2079,7 @@
       "required": [
         "line",
         "waiting",
+        "follow_ups",
         "decisions",
         "sent_back",
         "phases",

@@ -44,9 +44,15 @@ pub fn decisions(l: &Loaded, built_at: u64) -> schema::Decisions {
             }
         })
         .collect();
+    let follow_ups = l.state.follow_ups().len();
     schema::Decisions {
-        line: line(waiting.len(), taken.iter().map(|(_, d)| d.class)),
+        line: line(
+            waiting.len(),
+            taken.iter().map(|(_, d)| d.class),
+            follow_ups,
+        ),
         waiting,
+        follow_ups,
         decisions: taken
             .iter()
             .map(|(at, d)| {
@@ -81,8 +87,9 @@ pub fn decisions(l: &Loaded, built_at: u64) -> schema::Decisions {
 
 /// What the view says at its top, a count of each of its lists: how
 /// many decisions are `waiting` to be taken, then how many have been
-/// taken, of `classes`, and how many of each class.
-fn line(waiting: usize, classes: impl Iterator<Item = DecisionClass>) -> String {
+/// taken, of `classes`, and how many of each class; and where any do,
+/// how many taken decisions wait for a follow-up (`follow_ups`).
+fn line(waiting: usize, classes: impl Iterator<Item = DecisionClass>, follow_ups: usize) -> String {
     let (substantive, mechanical) = classes.fold((0, 0), |(s, m), c| match c {
         DecisionClass::Substantive => (s + 1, m),
         DecisionClass::Mechanical => (s, m + 1),
@@ -97,5 +104,9 @@ fn line(waiting: usize, classes: impl Iterator<Item = DecisionClass>) -> String 
             "{n} decision(s) taken, the newest first: {substantive} substantive, {mechanical} mechanical"
         ),
     };
-    format!("{waits}; {taken}")
+    let following = match follow_ups {
+        0 => String::new(),
+        n => format!("; {}", super::follow_ups_waiting(n)),
+    };
+    format!("{waits}; {taken}{following}")
 }

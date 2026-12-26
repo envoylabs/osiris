@@ -1629,7 +1629,11 @@ otherwise every 30 seconds.
 
 - `line` is what the view says at its top, a count of each list: how
   many decisions wait to be taken, how many have been taken, and how
-  many of those were substantive and how many mechanical.
+  many of those were substantive and how many mechanical; and where any
+  do, how many taken decisions wait for a follow-up.
+- `follow_ups` is how many taken decisions, of any phase, wait for a
+  follow-up: what `ris decision follow-ups` lists, held by a seat or
+  not, as `phase_state` in `ris summary --json` counts them.
 - `waiting` lists the decisions waiting to be taken, which are the
   person's queue: the open substantive decisions of every phase, in the
   order raised. Each has `raised_at`, when it was raised, in
