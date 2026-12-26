@@ -172,6 +172,16 @@ fn the_latest_checkpoint_stands_until_the_item_merges() {
 fn nothing_stands_for_a_retired_or_a_superseded_item() {
     let (item, rook) = (ItemId(1), written::seat("rook"));
     let why = "git could not make its commit";
+    let passed_on = Command::PassOn {
+        item,
+        seat: rook.clone(),
+        actor: Actor::Person,
+        resets_at: None,
+        files: None,
+        words: None,
+    };
+    // Passed on from rook, then claimed by rook again, so that the
+    // retirement and the release below are rook's to make.
     let kept = || {
         written::after(
             written::loaded(claimed()),
@@ -179,11 +189,14 @@ fn nothing_stands_for_a_retired_or_a_superseded_item() {
                 written::add("its replacement", Tag::Open),
                 made(1, "rook", "aaa", false),
                 not_made(1, "rook", why),
+                passed_on.clone(),
+                written::claim(1, "rook"),
             ],
         )
     };
     assert!(standing(&kept(), item).is_some());
     assert_eq!(refused(&kept(), item), Some(why.to_owned()));
+    assert!(crate::pass_on::standing(&kept(), item).is_some());
 
     let retired = written::after(
         kept(),
