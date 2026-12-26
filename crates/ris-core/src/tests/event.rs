@@ -86,6 +86,65 @@ fn sample_log() -> Vec<Event> {
         })
 }
 
+/// A stop of a run that reached its service is written as it was before
+/// `unreachable` existed, so such an event keeps its hash, and one
+/// written then is read as not unreachable; only a run that could not
+/// reach its service writes the key.
+#[test]
+fn a_run_s_stop_writes_unreachable_only_where_it_holds() {
+    let stop = |unreachable| Structure::RunStopped {
+        seat: AgentName("heron".into()),
+        status: Some(1),
+        resets_at: None,
+        ended_at: None,
+        held_back_until: None,
+        unreachable,
+    };
+    let before = serde_json::json!({"event": "run_stopped", "seat": "heron", "status": 1});
+    assert_eq!(serde_json::to_value(stop(false)).unwrap(), before);
+    assert_eq!(
+        serde_json::from_value::<Structure>(before).unwrap(),
+        stop(false)
+    );
+    let unreachable = serde_json::to_value(stop(true)).unwrap();
+    assert_eq!(unreachable["unreachable"], true);
+    assert_eq!(
+        serde_json::from_value::<Structure>(unreachable).unwrap(),
+        stop(true)
+    );
+}
+
+/// A run ends at its stop's `ended_at` where the stop records one, and
+/// otherwise at the stop's own time; an event that is no stop gives none.
+#[test]
+fn a_run_ends_at_its_stops_ended_at_or_else_at_the_stop() {
+    let heron = AgentName("heron".into());
+    let stop = |ended_at| {
+        Event::new(
+            1,
+            Hash::ZERO,
+            AT,
+            Structure::RunStopped {
+                seat: heron.clone(),
+                status: Some(0),
+                resets_at: None,
+                ended_at,
+                held_back_until: None,
+                unreachable: false,
+            },
+            text(&[]),
+            salt(1),
+        )
+    };
+    assert_eq!(stop(None).run_ended(), Some((&heron, AT)));
+    assert_eq!(stop(Some(AT - 5)).run_ended(), Some((&heron, AT - 5)));
+    let not_a_stop = sample_log()
+        .into_iter()
+        .find(|e| !matches!(e.structure, Structure::RunStopped { .. }))
+        .unwrap();
+    assert_eq!(not_a_stop.run_ended(), None);
+}
+
 #[test]
 fn every_kind_this_build_writes_is_known_and_no_other() {
     for e in sample_log() {
@@ -268,6 +327,7 @@ fn a_run_start_written_before_it_named_its_held_items_reads_as_holding_none() {
             by: Some(Actor::Person),
             holding: vec![],
             process: None,
+            at_reset: false,
         }
     );
     // Written back the same, so its hash is unchanged.
@@ -277,6 +337,7 @@ fn a_run_start_written_before_it_named_its_held_items_reads_as_holding_none() {
         by: Some(Actor::Person),
         holding: vec![ItemId(7), ItemId(9)],
         process: None,
+        at_reset: false,
     };
     assert_eq!(
         serde_json::to_string(&holding).unwrap(),
@@ -296,10 +357,35 @@ fn a_run_start_written_before_it_named_its_process_reads_as_naming_none() {
         by: Some(Actor::Person),
         holding: vec![],
         process: Some(Process { id: 41, group: 41 }),
+        at_reset: false,
     };
     assert_eq!(
         serde_json::to_string(&named).unwrap(),
         r#"{"event":"run_started","seat":"rook","by":{"kind":"person"},"process":{"id":41,"group":41}}"#
+    );
+}
+
+#[test]
+fn a_run_start_written_before_it_said_it_was_at_a_reset_reads_as_not_at_one() {
+    let old = r#"{"event":"run_started","seat":"rook","by":{"kind":"person"}}"#;
+    let read: Structure = serde_json::from_str(old).unwrap();
+    assert!(matches!(
+        read,
+        Structure::RunStarted {
+            at_reset: false,
+            ..
+        }
+    ));
+    let at_reset = Structure::RunStarted {
+        seat: AgentName("rook".into()),
+        by: Some(Actor::Person),
+        holding: vec![],
+        process: None,
+        at_reset: true,
+    };
+    assert_eq!(
+        serde_json::to_string(&at_reset).unwrap(),
+        r#"{"event":"run_started","seat":"rook","by":{"kind":"person"},"at_reset":true}"#
     );
 }
 

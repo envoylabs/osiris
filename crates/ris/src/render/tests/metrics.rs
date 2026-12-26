@@ -4,7 +4,7 @@ use ris_core::ids::{Actor, AgentName, CheckId, CommitHash, EvidenceId, Hash, Ite
 use ris_core::primitives::{MergeReason, RunUsage, Share};
 use ris_core::state::State;
 
-fn added(id: u32, phase: u32, reworks: Option<ItemId>) -> Structure {
+pub(in crate::render) fn added(id: u32, phase: u32, reworks: Option<ItemId>) -> Structure {
     Structure::ItemAdded {
         item: ItemId(id),
         phase: Some(PhaseId(phase)),
@@ -14,7 +14,8 @@ fn added(id: u32, phase: u32, reworks: Option<ItemId>) -> Structure {
     }
 }
 
-fn loaded(events: Vec<Structure>) -> Loaded {
+/// A log of `events`, each at its sequence number times 100 ms.
+pub(in crate::render) fn loaded(events: Vec<Structure>) -> Loaded {
     let log = events
         .into_iter()
         .fold(Vec::new(), |log: Vec<Event>, structure| {
@@ -361,6 +362,7 @@ fn partial_run_names_its_missing_output_in_both_formats() {
             by: None,
             holding: vec![],
             process: None,
+            at_reset: false,
         },
         Structure::ItemClaimed {
             item: i,
@@ -429,6 +431,7 @@ fn phase_counts_whole_runs_once_when_their_output_is_shared() {
                     by: None,
                     holding: vec![],
                     process: None,
+                    at_reset: false,
                 },
                 Structure::RunUsed {
                     seat: seat.clone(),
@@ -522,6 +525,82 @@ fn phase_reports_the_spot_check_done_or_skipped() {
     assert!(shown.text.contains("spot check review"), "{}", shown.text);
 }
 
+/// The start of `name`'s run, holding back until `held_back_until` where
+/// it is given, as `ris seat start` records it.
+fn start(name: &str, held_back_until: Option<u64>) -> ris_core::command::Command {
+    ris_core::command::Command::RunStart {
+        seat: crate::written::seat(name),
+        actor: Actor::Person,
+        runner: crate::written::text("claude"),
+        model: None,
+        reasoning: None,
+        process: None,
+        at_reset: false,
+        held_back_until,
+    }
+}
+
+/// The stop of `name`'s run, as [`start`] gives its start.
+fn stop(name: &str, held_back_until: Option<u64>) -> ris_core::command::Command {
+    ris_core::command::Command::RunStop {
+        seat: crate::written::seat(name),
+        actor: Actor::Person,
+        status: Some(0),
+        usage: None,
+        resets_at: None,
+        ended_at: None,
+        held_back_until,
+        unreachable: false,
+    }
+}
+
+/// A phase in which rook holds back once, through a run it is started
+/// for in the meantime, counts the hold once with its length, from the
+/// stop that began it to the start that ended it; kite, which never
+/// held back, is absent; a hold that has not ended has no length.
+#[test]
+fn a_hold_is_counted_once_by_seat_with_its_length() {
+    use crate::written::{loaded, open};
+    // Each command's events are sealed at one more than the number of
+    // events before them: the phase's opening is the first event.
+    let until = Some(1_000);
+    let l = loaded([
+        open("one"),
+        // At 2.
+        start("rook", None),
+        // At 3, a stop and the hold's beginning.
+        stop("rook", until),
+        // At 5 and 6: started to finish its item, and stopped, held.
+        start("rook", until),
+        stop("rook", until),
+        // At 7, a seat that never holds back.
+        start("kite", None),
+        // At 8: started again with nothing holding it; the hold ends.
+        start("rook", None),
+    ]);
+    let m = phase(&l, PhaseId(1));
+    let held_back = &m.json["usage_limits"]["held_back"];
+    assert_eq!(held_back["rook"]["times"], 1);
+    assert_eq!(held_back["rook"]["held_ms"], 8 - 3);
+    assert_eq!(held_back.as_object().unwrap().len(), 1);
+    assert!(
+        limits_text(&m.text)
+            .contains("\n  held back\n    rook\n      held ms: 5\n      times: 1\n"),
+        "{}",
+        m.text
+    );
+    // Stopped, held again, and not started since: the second hold is
+    // counted and has no length yet, so the total is not known.
+    let still = crate::written::after(l, [stop("rook", until)]);
+    let m = phase(&still, PhaseId(1));
+    let held_back = &m.json["usage_limits"]["held_back"];
+    assert_eq!(held_back["rook"]["times"], 2);
+    assert_eq!(
+        held_back["rook"]["held_ms"]["unknown"],
+        "a hold of the seat has not ended"
+    );
+}
+
 /// The Metrics view's document holds every phase, the newest first, each
 /// with what `ris metrics P-n --json` and `ris metrics I-n --json` give,
 /// and opens on the newest phase, the open one here.
@@ -577,5 +656,185 @@ fn the_view_opens_on_the_last_closed_phase_and_says_when_there_is_none() {
     assert_eq!(
         none.line,
         "no phase has opened, so there is nothing to measure yet"
+    );
+}
+
+fn run_started(seat: &str, holding: &[u32], at_reset: bool) -> Structure {
+    Structure::RunStarted {
+        seat: AgentName(seat.into()),
+        by: Some(Actor::Person),
+        holding: holding.iter().map(|n| ItemId(*n)).collect(),
+        process: None,
+        at_reset,
+    }
+}
+
+fn run_stopped(seat: &str, resets_at: Option<u64>, held_back_until: Option<u64>) -> Structure {
+    Structure::RunStopped {
+        seat: AgentName(seat.into()),
+        status: Some(1),
+        resets_at,
+        ended_at: None,
+        held_back_until,
+        unreachable: false,
+    }
+}
+
+pub(in crate::render) fn claimed(item: u32, seat: &str) -> Structure {
+    Structure::ItemClaimed {
+        item: ItemId(item),
+        agent: AgentName(seat.into()),
+    }
+}
+
+/// A phase in which rook and heron stop on their usage limits, each
+/// holding an item: rook's limit resets, and the supervisor starts it
+/// again holding I-1; heron's is too far off, and ris passes I-2 on to
+/// kite. Beside them, wren holds back near its limit and is started
+/// again once the hold ends, and heron is started again by the person,
+/// neither of which is a restart at a limit's reset. Each event is at
+/// its sequence number times 100 ms.
+fn limits_phase() -> Loaded {
+    let checkpoint = |item: u32, seat: &str| Structure::CheckpointMade {
+        item: ItemId(item),
+        seat: AgentName(seat.into()),
+        commit: CommitHash("c0ffee".into()),
+        left_unmerged: false,
+        keeps: None,
+    };
+    loaded(vec![
+        Structure::PhaseOpened { phase: PhaseId(1) },
+        added(1, 1, None),
+        added(2, 1, None),
+        run_started("rook", &[], false),
+        claimed(1, "rook"),
+        run_started("heron", &[], false),
+        claimed(2, "heron"),
+        // 8, 9: rook stops on its limit, I-1 kept in a checkpoint.
+        checkpoint(1, "rook"),
+        run_stopped("rook", Some(1_500), None),
+        // 10 to 13: heron stops, and I-2 is passed on.
+        checkpoint(2, "heron"),
+        Structure::ItemPassedOn {
+            item: ItemId(2),
+            seat: AgentName("heron".into()),
+            resets_at: None,
+        },
+        Structure::ItemReady {
+            item: ItemId(2),
+            by: Some(Actor::Person),
+        },
+        run_stopped("heron", None, None),
+        run_started("kite", &[], false),
+        claimed(2, "kite"),
+        // 16: rook started again at its reset, 700 ms after its stop.
+        run_started("rook", &[1], true),
+        run_started("wren", &[], false),
+        run_stopped("wren", None, Some(2_000)),
+        run_started("wren", &[], true),
+        run_started("heron", &[], false),
+    ])
+}
+
+#[test]
+fn a_phase_counts_its_restarts_at_a_reset_its_checkpoints_and_its_items_passed_on() {
+    let limits = phase_metrics(&limits_phase(), PhaseId(1)).usage_limits;
+    assert_eq!(
+        limits,
+        UsageLimits {
+            restarts: 1,
+            checkpoints: 2,
+            checkpoints_refused: 0,
+            passed_on: 1,
+            held: vec![
+                HeldAtLimit {
+                    item: ItemId(1),
+                    seat: AgentName("rook".into()),
+                    held_ms: Measure::Known(700),
+                    until: HeldUntil::Restarted,
+                },
+                HeldAtLimit {
+                    item: ItemId(2),
+                    seat: AgentName("heron".into()),
+                    held_ms: Measure::Known(0),
+                    until: HeldUntil::PassedOn,
+                },
+            ],
+            held_back: BTreeMap::new(),
+        }
+    );
+    // The JSON and the text say the same.
+    let out = phase(&limits_phase(), PhaseId(1));
+    assert_eq!(
+        out.json["usage_limits"]["held"][0],
+        serde_json::json!({
+            "item": "I-1", "seat": "rook", "held_ms": 700, "until": "restarted"
+        })
+    );
+    assert_eq!(
+        limits_text(&out.text),
+        "usage limits\n  checkpoints: 2\n  checkpoints refused: 0\n  held\n    \
+         held ms: 700\n    item: I-1\n    seat: rook\n    until: restarted\n    \
+         held ms: 0\n    item: I-2\n    seat: heron\n    until: passed_on\n  \
+         held back: {}\n  passed on: 1\n  restarts: 1"
+    );
+}
+
+/// The lines of a phase's measurements, as `text` gives them, from
+/// `usage limits` to the next field at the top level.
+fn limits_text(text: &str) -> String {
+    text.lines()
+        .skip_while(|l| *l != "usage limits")
+        .enumerate()
+        .take_while(|(n, l)| *n == 0 || l.starts_with(' '))
+        .map(|(_, l)| l)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn a_seat_still_stopped_on_its_limit_holds_its_item_for_a_time_not_known_yet() {
+    let l = loaded(vec![
+        Structure::PhaseOpened { phase: PhaseId(1) },
+        added(1, 1, None),
+        run_started("rook", &[], false),
+        claimed(1, "rook"),
+        Structure::CheckpointRefused {
+            item: ItemId(1),
+            seat: AgentName("rook".into()),
+        },
+        run_stopped("rook", None, None),
+    ]);
+    let limits = phase_metrics(&l, PhaseId(1)).usage_limits;
+    assert_eq!((limits.checkpoints, limits.checkpoints_refused), (0, 1));
+    assert_eq!(
+        limits.held,
+        [HeldAtLimit {
+            item: ItemId(1),
+            seat: AgentName("rook".into()),
+            held_ms: Measure::unknown("the seat still holds it stopped"),
+            until: HeldUntil::StillHeld,
+        }]
+    );
+}
+
+/// A phase in which no seat stopped on a usage limit or held back near
+/// one says none, in the JSON and in the text.
+#[test]
+fn a_phase_with_no_stop_or_hold_at_a_limit_says_none() {
+    let none = UsageLimits {
+        restarts: 0,
+        checkpoints: 0,
+        checkpoints_refused: 0,
+        passed_on: 0,
+        held: vec![],
+        held_back: BTreeMap::new(),
+    };
+    let l = two_phases();
+    assert_eq!(phase_metrics(&l, PhaseId(1)).usage_limits, none);
+    assert_eq!(
+        limits_text(&phase(&l, PhaseId(1)).text),
+        "usage limits\n  checkpoints: 0\n  checkpoints refused: 0\n  held: []\n  \
+         held back: {}\n  passed on: 0\n  restarts: 0"
     );
 }

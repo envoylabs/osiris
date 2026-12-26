@@ -67,6 +67,7 @@ tree-sitter-go.workspace = true
 tree-sitter-clojure-orchard.workspace = true
 syntect.workspace = true
 two-face.workspace = true
+time.workspace = true
 
 [dev-dependencies]
 jsonschema.workspace = true

@@ -48,12 +48,38 @@ fn run_start(p: &Project, seat: &str) {
             model: None,
             reasoning: None,
             process: None,
+            at_reset: false,
+            held_back_until: None,
         },
     )
     .unwrap();
 }
 
 fn run_stop(p: &Project, seat: &str) {
+    run_stop_resetting(p, seat, None);
+}
+
+/// Record the stop of `seat`'s run, with the time its usage limit
+/// resets where `resets_at` gives one.
+fn run_stop_resetting(p: &Project, seat: &str, resets_at: Option<u64>) {
+    run_stop_as(p, seat, resets_at, false);
+}
+
+/// Record the stop of `seat`'s run as one that ended because its agent
+/// tool could not reach its service, and give the time of that stop as
+/// the log has it.
+fn run_stop_unreachable(p: &Project, seat: &str) -> u64 {
+    run_stop_as(p, seat, None, true);
+    let l = p.load().unwrap();
+    l.event(latest_stop(&l.log, &name(seat)).unwrap())
+        .unwrap()
+        .at
+}
+
+/// Record the stop of `seat`'s run with what a stop records of how its
+/// run ended: `resets_at` and `unreachable`, as `Command::RunStop` takes
+/// them.
+fn run_stop_as(p: &Project, seat: &str, resets_at: Option<u64>, unreachable: bool) {
     run(
         p,
         &Command::RunStop {
@@ -61,6 +87,10 @@ fn run_stop(p: &Project, seat: &str) {
             actor: Actor::Person,
             status: Some(0),
             usage: None,
+            resets_at,
+            ended_at: None,
+            held_back_until: None,
+            unreachable,
         },
     )
     .unwrap();
@@ -92,15 +122,18 @@ fn resume(seats: Vec<AgentName>, actor: Actor) -> Command {
 
 /// What the outside answers where a test says nothing of it: every run's
 /// process alive, no checks or merge of a seat's running, no latest run
-/// stopped, the process of every merge in the line alive, and no check
-/// that runs after merges. A test names only the answers it is about,
-/// and takes the rest from here (`..QUIET`).
+/// stopped, the process of every merge in the line alive, no check
+/// that runs after merges, the look at the start of the epoch, and no
+/// seat holding back near its usage limit. A test names only the
+/// answers it is about, and takes the rest from here (`..QUIET`).
 const QUIET: Looks<'static> = Looks {
     alive: &|_| true,
     working: &|_| false,
     stopped: &|_, _| None,
     merging: &|_| true,
     after_merge: AfterMerge::NONE,
+    now: 0,
+    held: &|_| None,
 };
 
 /// The plan with every run's process `alive` or not and every latest
@@ -172,7 +205,7 @@ fn a_seat_brought_up_is_started_until_its_run_starts_or_its_start_fails() {
     assert!(acts(&p).is_empty());
     run_stop(&p, "rook");
     assert_eq!(
-        plan_of(&p, Happened::Log, false, true, Some(StopReason::Ended)).acts,
+        plan_of(&p, Happened::Log, false, true, Some(StopReason::NoResult)).acts,
         []
     );
 
@@ -193,6 +226,546 @@ fn a_seat_brought_up_is_started_until_its_run_starts_or_its_start_fails() {
             .acts
             .is_empty()
     );
+}
+
+/// The plan at `now` for a log that holds rook's run stopped on its
+/// usage limit, every run's process alive, with `wait_for_work` and
+/// whether rook's work runs (`working`) as given.
+fn limit_plan(
+    p: &Project,
+    happened: Happened,
+    now: u64,
+    wait_for_work: bool,
+    working: bool,
+) -> Plan {
+    plan_at(
+        p,
+        happened,
+        now,
+        wait_for_work,
+        working,
+        StopReason::UsageLimit,
+    )
+}
+
+/// The plan at `now` for a log that holds rook's run stopped because its
+/// agent tool could not reach its service, with the rest as
+/// [`limit_plan`] takes it.
+fn reach_plan(
+    p: &Project,
+    happened: Happened,
+    now: u64,
+    wait_for_work: bool,
+    working: bool,
+) -> Plan {
+    plan_at(
+        p,
+        happened,
+        now,
+        wait_for_work,
+        working,
+        StopReason::Unreachable,
+    )
+}
+
+/// The plan at `now` for the log as `p` holds it, rook's latest run
+/// having stopped for `stopped`, every run's process alive, with
+/// `wait_for_work` and whether rook's work runs (`working`) as given.
+fn plan_at(
+    p: &Project,
+    happened: Happened,
+    now: u64,
+    wait_for_work: bool,
+    working: bool,
+    stopped: StopReason,
+) -> Plan {
+    plan(
+        &p.load().unwrap(),
+        &rook(),
+        wait_for_work,
+        SpotScope::Off,
+        happened,
+        &Looks {
+            stopped: &|_, _| Some(stopped),
+            working: &|_| working,
+            now,
+            ..QUIET
+        },
+    )
+}
+
+/// What a duration is in the log's milliseconds.
+fn millis(wait: Duration) -> u64 {
+    u64::try_from(wait.as_millis()).unwrap()
+}
+
+/// rook's run started and stopped on its usage limit, which resets an
+/// hour after now, as the log's times go: that reset.
+fn stopped_on_limit(p: &Project) -> u64 {
+    let reset = crate::project::now_millis() + 3_600_000;
+    run_start(p, "rook");
+    run_stop_resetting(p, "rook", Some(reset));
+    reset
+}
+
+#[test]
+fn a_seat_stopped_on_its_limit_is_started_again_once_the_limit_resets() {
+    let p = project("limit-reset");
+    let reset = stopped_on_limit(&p);
+    for happened in [Happened::Log, Happened::Time] {
+        // A minute before: nothing yet, a look again at the reset, and
+        // the supervisor does not end.
+        let before = limit_plan(&p, happened, reset - 60_000, true, false);
+        assert!(before.acts.is_empty(), "{happened:?}");
+        assert_eq!(
+            before.look_again,
+            Some(Duration::from_secs(60)),
+            "{happened:?}"
+        );
+        assert!(!before.end, "{happened:?}");
+        // An hour before, the look again is no further off than a
+        // minute, so that time the machine slept is not waited out.
+        assert_eq!(
+            limit_plan(&p, happened, reset - 3_600_000, true, false).look_again,
+            Some(RESET_LOOK),
+            "{happened:?}"
+        );
+        // At the reset, and after it, the seat is started.
+        for now in [reset, reset + 1] {
+            assert_eq!(
+                limit_plan(&p, happened, now, true, false).acts,
+                start(Rule::LimitReset),
+                "{happened:?} at {now}"
+            );
+        }
+    }
+    // Started, it is running and not started again for the same stop.
+    run_start(&p, "rook");
+    assert!(
+        limit_plan(&p, Happened::Log, reset, true, false)
+            .acts
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_limit_s_reset_starts_nothing_without_the_wait_for_work() {
+    let p = project("limit-no-wait");
+    let reset = stopped_on_limit(&p);
+    let plan = limit_plan(&p, Happened::Log, reset, false, false);
+    assert!(plan.acts.is_empty());
+    assert_eq!(plan.look_again, None);
+    assert!(plan.end);
+}
+
+#[test]
+fn a_limit_with_no_reset_recorded_leaves_the_seat_to_the_person() {
+    let p = project("limit-unknown");
+    run_start(&p, "rook");
+    run_stop(&p, "rook");
+    let plan = limit_plan(&p, Happened::Log, u64::MAX, true, false);
+    assert!(plan.acts.is_empty());
+    assert_eq!(plan.look_again, None);
+    assert!(plan.end);
+}
+
+#[test]
+fn a_reset_no_later_than_its_stop_is_read_as_none() {
+    let p = project("limit-past");
+    run_start(&p, "rook");
+    run_stop_resetting(&p, "rook", Some(1));
+    let plan = limit_plan(&p, Happened::Log, u64::MAX, true, false);
+    assert!(plan.acts.is_empty());
+    assert!(plan.end);
+    assert_eq!(restart(&p.load().unwrap(), &name("rook"), true), None);
+}
+
+#[test]
+fn a_seat_whose_tool_could_not_reach_its_service_is_started_again_after_a_wait() {
+    let p = project("reach-again");
+    run_start(&p, "rook");
+    let stop = run_stop_unreachable(&p, "rook");
+    let due = stop + millis(REACH_FIRST);
+    assert_eq!(
+        restart(&p.load().unwrap(), &name("rook"), true),
+        Some(Restart {
+            at: due,
+            rule: Rule::Reach
+        })
+    );
+    for happened in [Happened::Log, Happened::Time] {
+        // A second before: nothing yet, a look again when the wait is
+        // over, and the supervisor does not end.
+        let before = reach_plan(&p, happened, due - 1000, true, false);
+        assert!(before.acts.is_empty(), "{happened:?}");
+        assert_eq!(
+            before.look_again,
+            Some(Duration::from_secs(1)),
+            "{happened:?}"
+        );
+        assert!(!before.end, "{happened:?}");
+        // When the wait is over, and after it, the seat is started.
+        for now in [due, due + 1] {
+            assert_eq!(
+                reach_plan(&p, happened, now, true, false).acts,
+                start(Rule::Reach),
+                "{happened:?} at {now}"
+            );
+        }
+    }
+    // Started, it is running and not started again for the same stop.
+    run_start(&p, "rook");
+    assert!(
+        reach_plan(&p, Happened::Log, due, true, false)
+            .acts
+            .is_empty()
+    );
+}
+
+#[test]
+fn the_wait_after_each_run_in_a_row_that_reached_nothing_doubles_to_the_longest() {
+    assert_eq!(reach_wait(0), None);
+    assert_eq!(reach_wait(1), Some(REACH_FIRST));
+    assert_eq!(reach_wait(2), Some(REACH_FIRST * 2));
+    assert_eq!(reach_wait(5), Some(REACH_FIRST * 16));
+    // The sixth would be 32 times the first, which is past the longest.
+    assert!(REACH_FIRST * 32 > REACH_LONGEST);
+    assert_eq!(reach_wait(6), Some(REACH_LONGEST));
+    assert_eq!(reach_wait(REACH_ATTEMPTS), Some(REACH_LONGEST));
+    assert_eq!(reach_wait(REACH_ATTEMPTS + 1), None);
+    assert_eq!(reach_wait(u32::MAX), None);
+
+    // From the log: the second such run in a row waits twice the first.
+    let p = project("reach-longer");
+    run_start(&p, "rook");
+    run_stop_unreachable(&p, "rook");
+    run_start(&p, "rook");
+    let second = run_stop_unreachable(&p, "rook");
+    assert_eq!(
+        restart(&p.load().unwrap(), &name("rook"), true).map(|r| r.at),
+        Some(second + millis(REACH_FIRST * 2))
+    );
+}
+
+#[test]
+fn a_run_that_ended_another_way_is_not_started_again_and_ends_the_row() {
+    let p = project("reach-other");
+    run_start(&p, "rook");
+    run_stop_unreachable(&p, "rook");
+    // The next run reaches its service and stops as any run does: this
+    // rule starts nothing after it.
+    run_start(&p, "rook");
+    run_stop(&p, "rook");
+    assert_eq!(restart(&p.load().unwrap(), &name("rook"), true), None);
+    let plan = plan_at(&p, Happened::Log, u64::MAX, true, false, StopReason::Error);
+    assert!(plan.acts.is_empty());
+    assert!(plan.end);
+    // A run after it that reaches nothing is the first of its row.
+    run_start(&p, "rook");
+    let stop = run_stop_unreachable(&p, "rook");
+    assert_eq!(
+        restart(&p.load().unwrap(), &name("rook"), true).map(|r| r.at),
+        Some(stop + millis(REACH_FIRST))
+    );
+}
+
+#[test]
+fn past_its_attempts_a_seat_waits_for_the_person_whose_ris_up_gives_them_anew() {
+    let p = project("reach-bound");
+    for _ in 0..REACH_ATTEMPTS {
+        run_start(&p, "rook");
+        run_stop_unreachable(&p, "rook");
+    }
+    // The last run that is followed by another.
+    assert!(restart(&p.load().unwrap(), &name("rook"), true).is_some());
+    run_start(&p, "rook");
+    run_stop_unreachable(&p, "rook");
+    assert_eq!(restart(&p.load().unwrap(), &name("rook"), true), None);
+    let plan = reach_plan(&p, Happened::Log, u64::MAX, true, false);
+    assert!(plan.acts.is_empty());
+    assert_eq!(plan.look_again, None);
+    assert!(plan.end);
+    // The person brings the seat up, and its run reaches nothing again:
+    // the first of a new row.
+    person(&p, up, "rook");
+    run_start(&p, "rook");
+    let stop = run_stop_unreachable(&p, "rook");
+    assert_eq!(
+        restart(&p.load().unwrap(), &name("rook"), true),
+        Some(Restart {
+            at: stop + millis(REACH_FIRST),
+            rule: Rule::Reach
+        })
+    );
+}
+
+#[test]
+fn a_service_not_reached_starts_no_seat_where_a_limit_s_reset_would_not() {
+    let p = project("reach-no-wait");
+    run_start(&p, "rook");
+    run_stop_unreachable(&p, "rook");
+    // Without the wait for work.
+    let plan = reach_plan(&p, Happened::Log, u64::MAX, false, false);
+    assert!(plan.acts.is_empty());
+    assert!(plan.end);
+    // While its work runs, at any look.
+    for happened in [Happened::Log, Happened::Time] {
+        assert!(
+            reach_plan(&p, happened, u64::MAX, true, true)
+                .acts
+                .is_empty(),
+            "{happened:?}"
+        );
+    }
+
+    let paused = project("reach-paused");
+    run_start(&paused, "rook");
+    run_stop_unreachable(&paused, "rook");
+    person(&paused, pause, "rook");
+    person(&paused, resume, "rook");
+    let plan = reach_plan(&paused, Happened::Log, u64::MAX, true, false);
+    assert!(plan.acts.is_empty());
+    assert!(plan.end);
+
+    let closed = project("reach-closed");
+    run_start(&closed, "rook");
+    run_stop_unreachable(&closed, "rook");
+    run(&closed, &Command::PhaseClose).unwrap();
+    let plan = reach_plan(&closed, Happened::Log, u64::MAX, true, false);
+    assert!(plan.acts.is_empty());
+    assert!(plan.end);
+}
+
+#[test]
+fn a_run_stopped_while_its_seat_held_back_is_started_again_when_the_hold_ends() {
+    let p = project("held-back-stop");
+    let until = crate::project::now_millis() + 3_600_000;
+    run_start(&p, "rook");
+    run(
+        &p,
+        &Command::RunStop {
+            seat: name("rook"),
+            actor: Actor::Person,
+            status: Some(0),
+            usage: None,
+            resets_at: None,
+            ended_at: None,
+            held_back_until: Some(until),
+            unreachable: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        restart(&p.load().unwrap(), &name("rook"), true),
+        Some(Restart {
+            at: until,
+            rule: Rule::LimitReset
+        })
+    );
+    let before = limit_plan(&p, Happened::Time, until - 60_000, true, false);
+    assert!(before.acts.is_empty());
+    assert!(!before.end);
+    assert_eq!(
+        limit_plan(&p, Happened::Time, until, true, false).acts,
+        start(Rule::LimitReset)
+    );
+}
+
+#[test]
+fn a_seat_that_holds_back_with_nothing_in_hand_is_started_by_no_rule_until_its_hold_ends() {
+    let p = project("held-back");
+    person(&p, up, "rook");
+    let until = 7_200_000;
+    let held = |now: u64| {
+        plan(
+            &p.load().unwrap(),
+            &rook(),
+            true,
+            SpotScope::Off,
+            Happened::Log,
+            &Looks {
+                stopped: &|_, _| Some(StopReason::NothingLeft),
+                now,
+                held: &|_| (now < until).then_some(until),
+                ..QUIET
+            },
+        )
+    };
+    // Held back: brought up, it is not started, and the supervisor
+    // looks again by the hold's end, with every rule, and does not end.
+    let during = held(until - 30_000);
+    assert!(during.acts.is_empty(), "{:?}", during.acts);
+    assert_eq!(during.look_again, Some(Duration::from_secs(30)));
+    assert!(during.every_rule_again);
+    assert!(!during.end);
+    // Its hold over, the rule that was due starts it.
+    assert_eq!(held(until).acts, start(Rule::BroughtUp));
+}
+
+/// The plan at `now` for the log as `p` holds it, every run's process
+/// alive, rook's latest run stopped for `stopped`, and rook holding back
+/// near its usage limit until `until`.
+fn held_plan(p: &Project, happened: Happened, now: u64, stopped: StopReason, until: u64) -> Plan {
+    plan(
+        &p.load().unwrap(),
+        &rook(),
+        true,
+        SpotScope::Off,
+        happened,
+        &Looks {
+            stopped: &|_, _| Some(stopped),
+            now,
+            held: &|_| (now < until).then_some(until),
+            ..QUIET
+        },
+    )
+}
+
+/// A seat that holds back finishes what it has: the merge of the item it
+/// finished refused, it is started to fix it, and not left until its
+/// window resets.
+#[test]
+fn a_seat_that_holds_back_is_started_when_its_finished_item_s_merge_is_refused() {
+    let p = holding("held-refused", true);
+    run(
+        &p,
+        &Command::MergeRefused {
+            item: ItemId(1),
+            reason: ris_core::primitives::MergeReason::Check,
+        },
+    )
+    .unwrap();
+    let plan = held_plan(&p, Happened::Log, 0, StopReason::NothingLeft, u64::MAX);
+    assert_eq!(plan.acts, hand_start(Wake::Refused));
+}
+
+/// A seat that holds back, whose one item is handed over and waits for
+/// its merge, is not started for new work: the item needs nothing of it,
+/// and its claim of the new work would be refused. Its merge refused, it
+/// is started to put the item right.
+#[test]
+fn a_seat_that_holds_back_with_its_item_in_the_merge_line_is_started_for_no_new_work() {
+    let p = project("held-merge-line");
+    add_item(&p, "the work");
+    run_start(&p, "rook");
+    claim(&p);
+    hand_over(&p);
+    own::finish(&p, ItemId(1), name("rook"));
+    run_stop(&p, "rook");
+    add_item(&p, "new work");
+    let until = 7_200_000;
+    assert_eq!(
+        held_plan(&p, Happened::Log, until, StopReason::NothingLeft, until).acts,
+        start(Rule::NewWork),
+        "not held, its new work starts it"
+    );
+    let during = held_plan(&p, Happened::Log, 0, StopReason::NothingLeft, until);
+    assert!(during.acts.is_empty(), "{:?}", during.acts);
+    run(
+        &p,
+        &Command::MergeRefused {
+            item: ItemId(1),
+            reason: ris_core::primitives::MergeReason::Check,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        held_plan(&p, Happened::Log, 0, StopReason::NothingLeft, until).acts,
+        hand_start(Wake::Refused)
+    );
+}
+
+/// A seat that holds back, whose run stopped on its tool's limit with an
+/// item claimed, is started at the limit's reset to finish it, though a
+/// window of its own threshold still holds it back.
+#[test]
+fn a_seat_that_holds_back_with_an_item_claimed_is_started_at_its_limit_s_reset() {
+    let p = project("held-limit-claimed");
+    add_item(&p, "the work");
+    run_start(&p, "rook");
+    claim(&p);
+    let reset = crate::project::now_millis() + 3_600_000;
+    run_stop_resetting(&p, "rook", Some(reset));
+    for happened in [Happened::Log, Happened::Time] {
+        assert_eq!(
+            held_plan(&p, happened, reset, StopReason::UsageLimit, u64::MAX).acts,
+            start(Rule::LimitReset),
+            "{happened:?}"
+        );
+    }
+}
+
+/// A seat that holds back with nothing in hand is started for no new
+/// work: neither brought up nor with new work in its queue, until its
+/// hold ends.
+#[test]
+fn a_seat_that_holds_back_with_nothing_in_hand_is_started_for_no_new_work() {
+    let p = project("held-new-work");
+    run_start(&p, "rook");
+    run_stop(&p, "rook");
+    add_item(&p, "new work");
+    let until = 7_200_000;
+    assert_eq!(
+        held_plan(&p, Happened::Log, until, StopReason::NothingLeft, until).acts,
+        start(Rule::NewWork),
+        "not held, its new work starts it"
+    );
+    let during = held_plan(&p, Happened::Log, 0, StopReason::NothingLeft, until);
+    assert!(during.acts.is_empty(), "{:?}", during.acts);
+    assert!(!during.end);
+    person(&p, up, "rook");
+    let brought = held_plan(&p, Happened::Log, 0, StopReason::NothingLeft, until);
+    assert!(brought.acts.is_empty(), "{:?}", brought.acts);
+}
+
+#[test]
+fn a_pause_or_a_failed_start_after_the_limit_ends_its_wait() {
+    let paused = project("limit-paused");
+    let reset = stopped_on_limit(&paused);
+    person(&paused, pause, "rook");
+    person(&paused, resume, "rook");
+    let plan = limit_plan(&paused, Happened::Log, reset, true, false);
+    assert!(plan.acts.is_empty());
+    assert!(plan.end);
+
+    let faulted = project("limit-faulted");
+    let reset = stopped_on_limit(&faulted);
+    let what = faulted.text("what", "nowhere to work").unwrap();
+    run(
+        &faulted,
+        &Command::SetupFault {
+            seat: name("rook"),
+            what,
+        },
+    )
+    .unwrap();
+    assert!(
+        limit_plan(&faulted, Happened::Log, reset, true, false)
+            .acts
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_limit_s_reset_starts_nothing_once_its_phase_has_closed() {
+    let p = project("limit-closed");
+    let reset = stopped_on_limit(&p);
+    run(&p, &Command::PhaseClose).unwrap();
+    let plan = limit_plan(&p, Happened::Log, reset, true, false);
+    assert!(plan.acts.is_empty());
+    assert!(plan.end);
+}
+
+#[test]
+fn a_limit_s_reset_starts_no_seat_while_its_work_runs() {
+    let p = project("limit-working");
+    let reset = stopped_on_limit(&p);
+    for happened in [Happened::Log, Happened::Time] {
+        assert!(
+            limit_plan(&p, happened, reset, true, true).acts.is_empty(),
+            "{happened:?}"
+        );
+    }
 }
 
 #[test]
@@ -302,7 +875,7 @@ fn a_seat_that_stopped_for_want_of_work_is_started_for_work_new_to_it() {
     for reason in [
         StopReason::UsageLimit,
         StopReason::SetupFault,
-        StopReason::Ended,
+        StopReason::NoResult,
         StopReason::Paused,
     ] {
         assert!(
@@ -833,7 +1406,7 @@ fn plan_handed(
 fn the_supervisor_does_not_end_while_a_hand_over_s_work_is_open() {
     let p = handed_over("ends-after-work", 0);
     for happened in [Happened::Log, Happened::Time] {
-        let checks_run = plan_handed(&p, happened, StopReason::Ended, true, false);
+        let checks_run = plan_handed(&p, happened, StopReason::NoResult, true, false);
         assert!(!checks_run.end, "{happened:?}: {checks_run:?}");
         assert_eq!(checks_run.look_again, Some(RUN_LOOK), "{happened:?}");
     }
@@ -849,7 +1422,7 @@ fn the_supervisor_does_not_end_while_a_hand_over_s_work_is_open() {
     for happened in [Happened::Log, Happened::Time] {
         // Seen by the line alone, whether or not the seat's work is read
         // as running.
-        let in_line = plan_handed(&p, happened, StopReason::Ended, false, true);
+        let in_line = plan_handed(&p, happened, StopReason::NoResult, false, true);
         assert!(!in_line.end, "{happened:?}: {in_line:?}");
         assert!(in_line.acts.is_empty(), "{happened:?}: {in_line:?}");
     }
@@ -861,8 +1434,8 @@ fn the_supervisor_does_not_end_while_a_hand_over_s_work_is_open() {
         },
     )
     .unwrap();
-    assert!(!plan_handed(&p, Happened::Log, StopReason::Ended, true, false).end);
-    let ended = plan_handed(&p, Happened::Log, StopReason::Ended, false, false);
+    assert!(!plan_handed(&p, Happened::Log, StopReason::NoResult, true, false).end);
+    let ended = plan_handed(&p, Happened::Log, StopReason::NoResult, false, false);
     assert!(ended.acts.is_empty() && ended.end, "{ended:?}");
     // A seat that stopped as one that waits keeps it, its queue empty.
     assert!(!plan_handed(&p, Happened::Log, StopReason::Holding, false, false).end);

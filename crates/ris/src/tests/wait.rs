@@ -88,7 +88,8 @@ fn a_seat_waits_after_a_run_that_finished_holding_nothing_while_a_phase_is_open(
         StopReason::UsageLimit,
         StopReason::SetupFault,
         StopReason::Paused,
-        StopReason::Ended,
+        StopReason::NoResult,
+        StopReason::Error,
         StopReason::Waiting,
     ] {
         assert!(!waits_after(reason, true), "{reason:?}");
@@ -141,6 +142,8 @@ fn unrelated_run(p: &Project, who: &str) {
             model: None,
             reasoning: None,
             process: None,
+            at_reset: false,
+            held_back_until: None,
         },
     );
     own::run(
@@ -150,6 +153,10 @@ fn unrelated_run(p: &Project, who: &str) {
             actor: Actor::Person,
             status: Some(0),
             usage: None,
+            resets_at: None,
+            ended_at: None,
+            held_back_until: None,
+            unreachable: false,
         },
     );
 }
@@ -596,6 +603,8 @@ fn a_wait_ends_when_the_seat_is_paused_runs_again_or_the_phase_closes() {
             model: None,
             reasoning: None,
             process: None,
+            at_reset: false,
+            held_back_until: None,
         },
     );
     let l = p.load().unwrap();
@@ -610,6 +619,10 @@ fn a_wait_ends_when_the_seat_is_paused_runs_again_or_the_phase_closes() {
             actor: Actor::Person,
             status: Some(0),
             usage: None,
+            resets_at: None,
+            ended_at: None,
+            held_back_until: None,
+            unreachable: false,
         },
     );
 

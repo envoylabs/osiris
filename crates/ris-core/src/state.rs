@@ -79,6 +79,11 @@ pub struct State {
     /// Seats whose agent the runner started and has not seen stop, with
     /// the event that started it.
     pub running: Map<crate::ids::AgentName, u64>,
+    /// Seats that hold back near their usage limit, as the log last
+    /// recorded it, with the `HoldBegan` event of each one's hold; a
+    /// `HoldEnded` removes it.
+    #[serde(default)]
+    pub holding_back: Map<crate::ids::AgentName, u64>,
     /// Setup faults each seat reported since its latest run started, as
     /// the events that recorded them, oldest first.
     #[serde(default)]
@@ -356,6 +361,23 @@ impl State {
             }
             _ => false,
         }
+    }
+
+    /// The items `seat` has in hand ([`Self::in_hand`]) of which no
+    /// commit stands to be read ([`Self::commit_stands`]), in id order.
+    /// So an item it has claimed, and one it finished whose merge was
+    /// refused, which it is to put right and hand over again: the change
+    /// of either is only in the seat's worktree. An item handed over
+    /// with no merge refused since is not among them, since its commit
+    /// stands. These are not all the items that wait for the seat: one
+    /// handed over whose merge left the line of merges keeps its commit
+    /// and waits for the seat to hand it over again, which the log holds
+    /// and the state does not.
+    pub fn to_finish<'a>(
+        &'a self,
+        seat: &'a crate::ids::AgentName,
+    ) -> impl Iterator<Item = &'a Item> {
+        self.in_hand(seat).filter(|i| !self.commit_stands(i))
     }
 
     /// Whether `item` is in `seat`'s review queue: it awaits the seat's

@@ -74,6 +74,7 @@ const COMMAND_AREAS: &[(&str, &[&str])] = &[
             "ready",
             "claim",
             "release",
+            "checkpoint",
             "check",
             "done",
             "merge",
@@ -265,6 +266,12 @@ enum Cmd {
     Claim { item: ItemId },
     /// Return a claimed item to ready: its holder, or the person.
     Release { item: ItemId },
+    /// Take the work a run left unfinished on an item you hold, kept on
+    /// its checkpoint, into your worktree.
+    Checkpoint {
+        #[command(subcommand)]
+        action: CheckpointCmd,
+    },
     /// The review queue, the open phase's items; with an item, record
     /// that you reviewed it; with --file, record how closely that
     /// file's change should be read, for the map.
@@ -634,6 +641,17 @@ impl std::str::FromStr for PhaseTag {
 }
 
 #[derive(Subcommand)]
+enum CheckpointCmd {
+    /// Put the work of the item's checkpoint in the worktree you run
+    /// this in, uncommitted, with that of the earlier checkpoint it
+    /// keeps, and record that the worktree holds it, so that a later
+    /// checkpoint of your work does not bring it in a second time. Run
+    /// it again after putting right the conflicts it reports. The
+    /// holder's only.
+    Take { item: ItemId },
+}
+
+#[derive(Subcommand)]
 enum ItemCmd {
     Add(ItemAdd),
     /// Replace an item nobody has started with another (the person's
@@ -774,6 +792,15 @@ enum SeatCmd {
         person_setup: Option<bool>,
         #[command(flatten)]
         lists: ListFlags,
+        /// Have the seat finish what it holds and take nothing new once
+        /// a usage window reaches a share, until that window resets: the
+        /// window by its tool's name, as `ris status` shows it, and the
+        /// share as a percentage (five_hour=90%). Repeatable.
+        #[arg(long = "hold-back", value_name = "WINDOW=N%", value_parser = ris::hold_back::threshold_arg)]
+        hold_back: Vec<(String, ris::hold_back::Percent)>,
+        /// Take a window's threshold out. Repeatable.
+        #[arg(long = "clear-hold-back", value_name = "WINDOW")]
+        clear_hold_back: Vec<String>,
     },
     /// Add entries to, or take them from, the project-wide allow lists
     /// in [runner.allow]: read, which every seat may use, and write,
@@ -809,6 +836,12 @@ enum SeatCmd {
             allow_negative_numbers = true
         )]
         status: Option<i32>,
+        /// Record on the run's start that the supervisor started it
+        /// because the time the seat's previous stop recorded for its
+        /// usage limit to reset had come. Given by the supervisor, never
+        /// by hand.
+        #[arg(long, hide = true, conflicts_with = "after_run")]
+        at_reset: bool,
     },
     /// Record that a seat's agent stopped when its process is gone
     /// without ris seeing it end.
@@ -1203,6 +1236,10 @@ fn error_envelope(e: &CliError) -> serde_json::Value {
             role: Some(*role),
             ..base
         },
+        CliError::HeldBack { seat, .. } => schema::Error {
+            seat: Some(seat.clone()),
+            ..base
+        },
         _ => base,
     };
     json!({ "format": render::JSON_FORMAT, "ok": false, "error": error })
@@ -1365,6 +1402,7 @@ fn exit_code(e: &CliError) -> u8 {
         CliError::Refused(_)
         | CliError::Leak { .. }
         | CliError::RoleForbids { .. }
+        | CliError::HeldBack { .. }
         | CliError::NoActor(_) => 2,
         CliError::ChecksFailed { .. } | CliError::CheckFailed { .. } => 3,
         _ => 1,
@@ -1452,6 +1490,9 @@ fn run_as(cli: &Cli, p: Project, actor: &Actor, styling: Styling) -> Result<Outp
         Cmd::Ready => Ok(render::ready(&p.load()?, actor, styling)),
         Cmd::Claim { item } => cmd::item::claim(p, actor, *item),
         Cmd::Release { item } => cmd::item::release(p, actor, *item),
+        Cmd::Checkpoint {
+            action: CheckpointCmd::Take { item },
+        } => cmd::checkpoint::take(p, actor, *item),
         Cmd::Eli5 { decision } => cmd::decision::eli5(p, *decision, styling),
         Cmd::Decision { action } => match action {
             DecisionCmd::Explain(e) => cmd::decision::explain(p, actor, e),
@@ -1647,6 +1688,8 @@ fn seat(p: &Project, actor: &Actor, json: bool, action: &SeatCmd) -> Result<Outp
             reasoning,
             person_setup,
             lists,
+            hold_back,
+            clear_hold_back,
         } => {
             let (read, write) = lists.changes();
             let change = ris::config::Change {
@@ -1660,6 +1703,8 @@ fn seat(p: &Project, actor: &Actor, json: bool, action: &SeatCmd) -> Result<Outp
                 person_setup: *person_setup,
                 read,
                 write,
+                hold_back: hold_back.iter().map(|(w, s)| (w.as_str(), *s)).collect(),
+                clear_hold_back: clear_hold_back.iter().map(String::as_str).collect(),
             };
             cmd::seat::set(p, actor, seat, &change)
         }
@@ -1673,7 +1718,20 @@ fn seat(p: &Project, actor: &Actor, json: bool, action: &SeatCmd) -> Result<Outp
             quiet,
             after_run,
             status,
-        } => cmd::seat::start(p, actor, seat, *quiet || json, after_run.then_some(*status)),
+            at_reset,
+        } => cmd::seat::start(
+            p,
+            actor,
+            seat,
+            *quiet || json,
+            if *after_run {
+                cmd::seat::Begin::AfterRun(*status)
+            } else {
+                cmd::seat::Begin::Run {
+                    at_reset: *at_reset,
+                }
+            },
+        ),
         SeatCmd::Stopped { seat } => cmd::seat::stopped(p, actor, seat),
         SeatCmd::Pause(set) => cmd::seat::set_paused(p, actor, set.seat.as_deref(), true),
         SeatCmd::Resume(set) => cmd::seat::set_paused(p, actor, set.seat.as_deref(), false),

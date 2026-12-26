@@ -49,6 +49,39 @@ During step 2, `ris status` shows an item's checks and merge after its
 builder hands it over. The builder's session ends at handover. The last
 merge can still leave checks to run and phase reviews for the auditor.
 
+If a seat stops mid-item, use `ris status` to see what it holds and
+`ris logs <seat>` to read its last run. A seat stopped on a usage
+limit is started again by itself once the limit resets, where its tool
+says when as a time that names one instant; `ris status` says when.
+Otherwise run `ris up <seat>` after the limit resets. The seat resumes
+its item in the same worktree. A seat whose agent tool could not reach
+its service is started again by itself too, a minute later and then at
+lengthening intervals for up to ten hours.
+
+The unfinished work of a seat stopped on a usage limit is also kept
+where another seat can reach it, on a branch `checkpoint/I-n` that ris
+commits and never merges. With `[runner] pass_on_after` set to a length
+(`2h`), an item whose seat's limit resets further off than that, or at
+a time its tool did not give, returns to ready for another seat to
+build on that branch; unset, the item waits for its seat. To keep a
+limit from falling in the middle of an item, `ris seat set <seat>
+--hold-back five_hour=90%` has the seat finish what it holds and take
+nothing new once that usage window is at that share, until the window
+resets; `ris status` shows the windows each seat's tool reports.
+
+While seats run, and while ris runs a handed-over item's checks and
+merge, it keeps the machine from sleeping for want of input (on macOS,
+with `caffeinate`; `ris up` says where it has no guard). A closed lid
+still sleeps the machine. `[runner] keep_awake = false` turns it off.
+
+Closing the lid or losing the network in the middle of step 2 loses
+nothing finished. `ris status` shows at once which seats no longer run,
+and says so where nothing is left to start them again; `ris up` starts
+them again, each with what it had in hand, and a cut hand-over is
+asked for again with `ris done`. A hand-over cut in the rebase before
+its merge leaves that rebase unfinished in the seat's worktree, and
+`ris done` run again aborts it first.
+
 Osiris ships skills for onboarding a project, writing a decision for
 review, reviewing code, simplifying it and reviewing its security.
 `ris skill` lists them, and `ris skill --install` writes them into the skills folder of

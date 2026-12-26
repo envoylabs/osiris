@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use super::*;
 use crate::written::running_test;
 
@@ -24,6 +26,10 @@ fn a_paused_seat_not_running_says_paused_beside_what_it_holds() {
         faults: Vec::new(),
         stopped: None,
         last_run: None,
+        usage: None,
+        usage_unread: None,
+        hold_back: BTreeMap::new(),
+        hold_back_unmatched: Vec::new(),
         next: None,
         runner: "claude".into(),
         model: None,
@@ -32,6 +38,8 @@ fn a_paused_seat_not_running_says_paused_beside_what_it_holds() {
         person_setup: true,
         held_by: Vec::new(),
         work: Vec::new(),
+        checkpoints: Vec::new(),
+        checkpoints_refused: Vec::new(),
     };
     let text = seat_lines(&heron, "../heron");
     let first = text.lines().next().unwrap_or_default();
@@ -81,6 +89,10 @@ fn a_paused_running_seat_says_paused_on_its_own_line() {
         faults: vec!["cannot write the build cache".into()],
         stopped: None,
         last_run: None,
+        usage: None,
+        usage_unread: None,
+        hold_back: BTreeMap::new(),
+        hold_back_unmatched: Vec::new(),
         next: None,
         runner: "claude".into(),
         model: Some("opus".into()),
@@ -89,6 +101,8 @@ fn a_paused_running_seat_says_paused_on_its_own_line() {
         person_setup: true,
         held_by: Vec::new(),
         work: Vec::new(),
+        checkpoints: Vec::new(),
+        checkpoints_refused: Vec::new(),
     };
     let text = seat_lines(&s, "../heron");
     let lines: Vec<&str> = text.lines().collect();
@@ -149,17 +163,271 @@ fn a_stop_s_reason_is_written_in_json_as_its_word() {
         (StopReason::WorkReady, "work_ready"),
         (StopReason::NothingLeft, "nothing_left"),
         (StopReason::Holding, "holding"),
-        (StopReason::Ended, "ended"),
+        (StopReason::NoResult, "no_result"),
+        (StopReason::Error, "error"),
         (StopReason::Waiting, "waiting"),
     ] {
-        let st = Stopped {
-            reason,
-            resets: None,
-            ready: Vec::new(),
-            waits_on: Vec::new(),
-        };
-        assert_eq!(serde_json::to_value(&st).unwrap()["reason"], word);
+        let st = Stopped::new(reason, None, Vec::new(), Vec::new(), None);
+        let json = serde_json::to_value(&st).unwrap();
+        assert_eq!(json["reason"], word);
+        // The words every view shows are the JSON's, stated once.
+        assert_eq!(json["words"], st.words.as_str());
     }
+}
+
+/// A stop's words are its own for each reason: no two reasons are said
+/// alike, so a run cut off, a run that failed and a run that finished
+/// with an item in hand read apart.
+#[test]
+fn each_stop_reason_has_words_of_its_own() {
+    use itertools::Itertools;
+    let reasons = [
+        StopReason::UsageLimit,
+        StopReason::SetupFault,
+        StopReason::Paused,
+        StopReason::WorkReady,
+        StopReason::NothingLeft,
+        StopReason::Holding,
+        StopReason::NoResult,
+        StopReason::Error,
+        StopReason::Waiting,
+    ];
+    let words: Vec<String> = reasons
+        .iter()
+        .map(|r| Stopped::new(*r, None, Vec::new(), Vec::new(), None).words)
+        .collect();
+    assert_eq!(words.iter().unique().count(), reasons.len(), "{words:?}");
+    assert_eq!(
+        words[6..8],
+        [
+            "cut off before its agent tool reported a result",
+            "its agent tool reported an error"
+        ]
+    );
+}
+
+/// From run files the test writes: a run cut off with no result, a run
+/// that ended on an error and a run that finished holding an item each
+/// give their own reason and words, and the last line of the run
+/// beside it, leaving out the record that ended it; a closing message
+/// is the seat's own words, from its start.
+#[test]
+fn a_stop_read_from_its_run_file_has_its_reason_and_last_line() {
+    let dir = crate::scratch::dir("stop-of");
+    let claude = crate::adapter::named(Some("claude")).expect("the claude adapter");
+    let codex = crate::adapter::named(Some("codex")).expect("the codex adapter");
+    let said = |text: &str| {
+        serde_json::json!({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}})
+            .to_string()
+    };
+    let tool = serde_json::json!({"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "name": "Bash", "input": {"command": "cargo test"}}
+    ]}})
+    .to_string();
+    let result = |is_error: bool| {
+        serde_json::json!({"type": "result", "subtype": "x", "is_error": is_error, "result": "r"})
+            .to_string()
+    };
+    let cut_off = [said("Starting I-7."), tool.clone()].join("\n");
+    let failed = [tool.clone(), result(true)].join("\n");
+    let closing = said("I-7 waits on I-5, which has not merged.\nIts changes are put aside.");
+    let finished = [tool, closing, result(false)].join("\n");
+    let codex_finished = [
+        serde_json::json!({"type": "item.completed", "item": {"type": "agent_message", "text": "Done with I-7."}}).to_string(),
+        serde_json::json!({"type": "turn.completed"}).to_string(),
+    ]
+    .join("\n");
+    for (reads, output, holds, reason, last, own_words) in [
+        (
+            claude,
+            cut_off,
+            false,
+            StopReason::NoResult,
+            "→ Bash cargo test",
+            false,
+        ),
+        (
+            claude,
+            failed,
+            false,
+            StopReason::Error,
+            "→ Bash cargo test",
+            false,
+        ),
+        (
+            claude,
+            finished,
+            true,
+            StopReason::Holding,
+            "I-7 waits on I-5, which has not merged.",
+            true,
+        ),
+        (
+            codex,
+            codex_finished,
+            true,
+            StopReason::Holding,
+            "Done with I-7.",
+            true,
+        ),
+    ] {
+        std::fs::write(dir.join("rook-1.jsonl"), format!("{output}\n")).unwrap();
+        let st = stop_of(&dir, "rook", reads, false, false, holds, Vec::new()).unwrap();
+        assert_eq!(st.reason, reason, "{output}");
+        assert_eq!(
+            st.words,
+            Stopped::new(reason, None, Vec::new(), Vec::new(), None).words
+        );
+        assert_eq!(
+            st.last,
+            Some(crate::runner::LastLine {
+                text: last.into(),
+                own_words,
+            }),
+            "{output}"
+        );
+    }
+    // A run that said and did nothing has no last line.
+    std::fs::write(dir.join("rook-1.jsonl"), "").unwrap();
+    let st = stop_of(&dir, "rook", claude, false, false, false, Vec::new()).unwrap();
+    assert_eq!((st.reason, st.last), (StopReason::NoResult, None));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A usage limit's stop is said as the tool's words at the time its run
+/// stopped, where the log records it: with the tool's reset words, and
+/// without them. Where no time is known its words are as before.
+#[test]
+fn a_usage_limit_is_said_as_its_tool_s_words_at_the_time_it_said_them() {
+    // 2026-12-16 19:36 UTC.
+    let at = 1_797_449_760_000;
+    let limit = |resets: Option<&str>| {
+        Stopped::new(
+            StopReason::UsageLimit,
+            resets.map(str::to_owned),
+            Vec::new(),
+            Vec::new(),
+            None,
+        )
+    };
+    let dated = limit(Some("3:20am (UTC)")).said_at(Some(at));
+    assert_eq!(
+        dated.words,
+        "usage limit, as its tool said at 2026-12-16 19:36 UTC: resets 3:20am (UTC)"
+    );
+    assert_eq!(dated.said_at, Some(at));
+    assert_eq!(serde_json::to_value(&dated).unwrap()["said_at"], at);
+    assert_eq!(
+        stop_said(&dated, Role::Builder),
+        "stopped: usage limit, as its tool said at 2026-12-16 19:36 UTC: resets 3:20am (UTC)"
+    );
+    assert_eq!(
+        limit(None).said_at(Some(at)).words,
+        "usage limit, as its tool said at 2026-12-16 19:36 UTC"
+    );
+    let undated = limit(Some("3:20am (UTC)")).said_at(None);
+    assert_eq!(undated.words, "usage limit, resets 3:20am (UTC)");
+    assert_eq!(undated.said_at, None);
+}
+
+/// Only a usage limit carries the time its tool said it: a stop for any
+/// other reason is not the tool's words, and is kept as it is.
+#[test]
+fn a_stop_for_another_reason_carries_no_time() {
+    for reason in [
+        StopReason::SetupFault,
+        StopReason::Paused,
+        StopReason::NothingLeft,
+        StopReason::Holding,
+        StopReason::NoResult,
+        StopReason::Unreachable,
+        StopReason::Error,
+        StopReason::Waiting,
+    ] {
+        let st = Stopped::new(reason, None, Vec::new(), Vec::new(), None);
+        assert_eq!(st.clone().said_at(Some(1_797_449_760_000)), st);
+    }
+}
+
+/// The time a seat's run stopped is its latest `run_stopped`, and only
+/// while no run of it has started since: a stop before the latest start
+/// is another run's.
+#[test]
+fn a_run_s_stop_time_is_its_latest_stop_after_its_latest_start() {
+    use crate::written::{after, loaded, open, seat, text};
+    use ris_core::command::Command;
+    use ris_core::ids::Actor;
+    let start = |name: &str| Command::RunStart {
+        seat: seat(name),
+        actor: Actor::Person,
+        runner: text("claude"),
+        model: None,
+        reasoning: None,
+        process: None,
+        at_reset: false,
+        held_back_until: None,
+    };
+    let stop = |name: &str| Command::RunStop {
+        seat: seat(name),
+        actor: Actor::Person,
+        status: Some(0),
+        usage: None,
+        resets_at: None,
+        ended_at: None,
+        held_back_until: None,
+        unreachable: false,
+    };
+    let never = loaded([open("limits")]);
+    assert_eq!(stopped_at(&never, &seat("rook")), None);
+    let stopped_once = after(never, [start("rook"), stop("rook")]);
+    let recorded = crate::supervise::latest_stop(&stopped_once.log, &seat("rook"))
+        .and_then(|n| stopped_once.event(n))
+        .map(|e| e.at);
+    assert!(recorded.is_some());
+    assert_eq!(stopped_at(&stopped_once, &seat("rook")), recorded);
+    assert_eq!(stopped_at(&stopped_once, &seat("heron")), None);
+    let running_again = after(stopped_once, [start("rook")]);
+    assert_eq!(stopped_at(&running_again, &seat("rook")), None);
+}
+
+/// A stop recorded after its run's process was gone, well after the run
+/// ended, is dated at the run's end (`ended_at`), not at its recording.
+#[test]
+fn a_stop_recorded_late_is_dated_at_its_run_s_end() {
+    use crate::written::{after, loaded, open, seat, text};
+    use ris_core::command::Command;
+    use ris_core::ids::Actor;
+    let start = Command::RunStart {
+        seat: seat("rook"),
+        actor: Actor::Person,
+        runner: text("claude"),
+        model: None,
+        reasoning: None,
+        process: None,
+        at_reset: false,
+        held_back_until: None,
+    };
+    // A log written here dates each event by its place in the log (the
+    // stop is the third), so the run's end is given a time before the
+    // stop's own; which of the two is read is what the test checks.
+    let ended = 1;
+    let late = Command::RunStop {
+        seat: seat("rook"),
+        actor: Actor::Person,
+        status: None,
+        usage: None,
+        resets_at: None,
+        ended_at: Some(ended),
+        held_back_until: None,
+        unreachable: false,
+    };
+    let l = after(loaded([open("limits")]), [start, late]);
+    let recorded = crate::supervise::latest_stop(&l.log, &seat("rook"))
+        .and_then(|n| l.event(n))
+        .map(|e| e.at)
+        .unwrap();
+    assert!(recorded > ended + 1, "the stop is recorded well after");
+    assert_eq!(stopped_at(&l, &seat("rook")), Some(ended));
 }
 
 #[test]
@@ -167,6 +435,7 @@ fn a_stop_s_reason_is_the_first_that_holds() {
     use crate::runner::RunEnd;
     let limit = || RunEnd::UsageLimit {
         resets: Some("3:20am (UTC)".into()),
+        resets_at: Some(1_794_540_000_000),
     };
     let work = || vec!["I-3".to_owned(), "I-5".to_owned()];
     let reason = |end, faulted, paused, holds| stopped(end, faulted, paused, holds, work()).reason;
@@ -202,18 +471,33 @@ fn a_stop_s_reason_is_the_first_that_holds() {
             .ready
             .is_empty()
     );
-    // Cut off: ended, held item or not.
+    // Cut off, and failed: each its own reason, held item or not.
     assert_eq!(
         reason(RunEnd::NoResult, false, false, true),
-        StopReason::Ended
+        StopReason::NoResult
     );
     assert_eq!(
         reason(RunEnd::NoResult, false, false, false),
-        StopReason::Ended
+        StopReason::NoResult
     );
+    assert_eq!(reason(RunEnd::Error, false, false, true), StopReason::Error);
     assert_eq!(
         reason(RunEnd::Error, false, false, false),
-        StopReason::Ended
+        StopReason::Error
+    );
+    // A service not reached is told apart from an error, held item or
+    // not; a setup fault or a pause still comes first.
+    assert_eq!(
+        reason(RunEnd::Unreachable, false, false, true),
+        StopReason::Unreachable
+    );
+    assert_eq!(
+        reason(RunEnd::Unreachable, false, false, false),
+        StopReason::Unreachable
+    );
+    assert_eq!(
+        reason(RunEnd::Unreachable, false, true, false),
+        StopReason::Paused
     );
     // Only the limit carries a reset time.
     assert_eq!(
@@ -260,13 +544,18 @@ fn a_stopped_seat_says_why_beside_it() {
         running: false,
         activity: None,
         faults: Vec::new(),
-        stopped: Some(Stopped {
-            reason: StopReason::UsageLimit,
-            resets: Some("3:20am (UTC)".into()),
-            ready: Vec::new(),
-            waits_on: Vec::new(),
-        }),
+        stopped: Some(Stopped::new(
+            StopReason::UsageLimit,
+            Some("3:20am (UTC)".into()),
+            Vec::new(),
+            Vec::new(),
+            None,
+        )),
         last_run: None,
+        usage: None,
+        usage_unread: None,
+        hold_back: BTreeMap::new(),
+        hold_back_unmatched: Vec::new(),
         next: Some("ris up rook".into()),
         runner: "claude".into(),
         model: None,
@@ -275,9 +564,11 @@ fn a_stopped_seat_says_why_beside_it() {
         person_setup: true,
         held_by: Vec::new(),
         work: Vec::new(),
+        checkpoints: Vec::new(),
+        checkpoints_refused: Vec::new(),
     };
     let text = seat_lines(&s, "../rook");
-    assert_eq!(text.lines().count(), 2, "{text}");
+    assert_eq!(text.lines().count(), 3, "{text}");
     // A seat on a tool that holds it otherwise says by what, a line
     // each beneath the one naming the tool.
     let held = Seat {
@@ -288,10 +579,10 @@ fn a_stopped_seat_says_why_beside_it() {
     };
     let said = seat_lines(&held, "../rook");
     let lines: Vec<&str> = said.lines().collect();
-    assert_eq!(lines.len(), 4, "{said}");
-    assert!(lines[1].trim_start().starts_with("on codex with"), "{said}");
-    assert_eq!(lines[2].trim_start(), "on codex: held by its sandbox");
-    assert_eq!(lines[3].trim_start(), "on codex: a beta feature");
+    assert_eq!(lines.len(), 5, "{said}");
+    assert!(lines[2].trim_start().starts_with("on codex with"), "{said}");
+    assert_eq!(lines[3].trim_start(), "on codex: held by its sandbox");
+    assert_eq!(lines[4].trim_start(), "on codex: a beta feature");
     assert!(
         text.lines()
             .next()
@@ -299,35 +590,86 @@ fn a_stopped_seat_says_why_beside_it() {
             .ends_with("idle  stopped: usage limit, resets 3:20am (UTC)"),
         "{text}"
     );
-    for (reason, words) in [
-        (StopReason::NothingLeft, "nothing left to claim"),
-        (StopReason::Paused, "paused by the person"),
-        (StopReason::SetupFault, "setup fault"),
-        (StopReason::Ended, "ended"),
+    // Beneath the first line, for every stop, what starts the seat
+    // again: nothing by itself, and the command with what comes first.
+    for (reason, words, next) in [
+        (
+            StopReason::UsageLimit,
+            "usage limit",
+            "`ris up rook` once the limit resets",
+        ),
+        (
+            StopReason::NothingLeft,
+            "nothing left to claim",
+            "`ris up rook` once there is more for it",
+        ),
+        (StopReason::Paused, "paused by the person", "`ris up rook`"),
+        (
+            StopReason::SetupFault,
+            "setup fault",
+            "`ris status` says what is missing: allow it in [runner], then `ris up rook`",
+        ),
+        (
+            StopReason::Holding,
+            "finished with an item in hand",
+            "`ris up rook` starts it again to finish what it holds",
+        ),
+        (
+            StopReason::NoResult,
+            "cut off before its agent tool reported a result",
+            "`ris logs rook` shows where it was cut off, `ris up rook` starts it again",
+        ),
+        (
+            StopReason::Unreachable,
+            "its agent tool could not reach its service",
+            "`ris up rook` once its agent tool's service can be reached",
+        ),
+        (
+            StopReason::Error,
+            "its agent tool reported an error",
+            "`ris logs rook` shows the error, `ris up rook` starts it again",
+        ),
     ] {
         let s = Seat {
-            stopped: Some(Stopped {
-                reason,
-                resets: None,
-                ready: Vec::new(),
-                waits_on: Vec::new(),
-            }),
+            stopped: Some(Stopped::new(reason, None, Vec::new(), Vec::new(), None)),
             ..s.clone()
         };
         let text = seat_lines(&s, "../rook");
-        let first = text.lines().next().unwrap();
-        assert!(first.ends_with(&format!("stopped: {words}")), "{text}");
-        assert!(!text.contains("next:"), "{text}");
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines[0].ends_with(&format!("stopped: {words}")), "{text}");
+        assert_eq!(
+            lines[1].trim_start(),
+            format!("next: nothing starts it again by itself: {next}"),
+            "{text}"
+        );
     }
+    // A waiting seat starts again by itself, and its line says so.
+    let s = Seat {
+        stopped: Some(Stopped::new(
+            StopReason::Waiting,
+            None,
+            Vec::new(),
+            Vec::new(),
+            None,
+        )),
+        ..s.clone()
+    };
+    let text = seat_lines(&s, "../rook");
+    assert_eq!(
+        text.lines().nth(1).unwrap().trim_start(),
+        "next: it starts again by itself, or `ris up rook` starts it now",
+        "{text}"
+    );
 
     // Stopped with work ready: the work named, and beneath it what to do.
     let s = Seat {
-        stopped: Some(Stopped {
-            reason: StopReason::WorkReady,
-            resets: None,
-            ready: vec!["I-3".into(), "I-5".into()],
-            waits_on: Vec::new(),
-        }),
+        stopped: Some(Stopped::new(
+            StopReason::WorkReady,
+            None,
+            vec!["I-3".into(), "I-5".into()],
+            Vec::new(),
+            None,
+        )),
         ..s
     };
     let text = seat_lines(&s, "../rook");
@@ -339,12 +681,44 @@ fn a_stopped_seat_says_why_beside_it() {
     );
     assert_eq!(
         lines[1].trim_start(),
-        "next: `ris logs rook` shows why it stopped, `ris up rook` starts it again"
+        "next: nothing starts it again by itself: \
+         `ris logs rook` shows why it stopped, `ris up rook` starts it again"
     );
     // An attended seat is the person's to run: no command is given.
     let s = Seat { next: None, ..s };
     let text = seat_lines(&s, "../rook");
     assert!(!text.contains("next:"), "{text}");
+
+    // The last line of its run, beneath the first: what it said, marked
+    // as its own words, or what it did.
+    for (own_words, line) in [
+        (
+            true,
+            "last it said: \"I-7 waits on I-5, which has not merged\"",
+        ),
+        (false, "last before it stopped: → Bash cargo test"),
+    ] {
+        let last = crate::runner::LastLine {
+            text: if own_words {
+                "I-7 waits on I-5, which has not merged".into()
+            } else {
+                "→ Bash cargo test".into()
+            },
+            own_words,
+        };
+        let s = Seat {
+            stopped: Some(Stopped::new(
+                StopReason::Holding,
+                None,
+                Vec::new(),
+                Vec::new(),
+                Some(last),
+            )),
+            ..s.clone()
+        };
+        let text = seat_lines(&s, "../rook");
+        assert_eq!(text.lines().nth(1).unwrap().trim_start(), line, "{text}");
+    }
 
     let s = Seat { stopped: None, ..s };
     assert!(!seat_lines(&s, "../rook").contains("stopped"));
@@ -593,6 +967,7 @@ fn every_seat_says_its_runner_and_its_model() {
             allow_read: Vec::new(),
             allow_write: Vec::new(),
             start: true,
+            hold_back: BTreeMap::new(),
         };
         Seat {
             seat: "rook".into(),
@@ -613,6 +988,10 @@ fn every_seat_says_its_runner_and_its_model() {
             faults: Vec::new(),
             stopped: None,
             last_run: None,
+            usage: None,
+            usage_unread: None,
+            hold_back: BTreeMap::new(),
+            hold_back_unmatched: Vec::new(),
             next: None,
             runner: runner.into(),
             model: model.map(str::to_owned),
@@ -621,6 +1000,8 @@ fn every_seat_says_its_runner_and_its_model() {
             person_setup: crate::config::RunnerConfig::default().loads_person_setup(&binding),
             held_by: Vec::new(),
             work: Vec::new(),
+            checkpoints: Vec::new(),
+            checkpoints_refused: Vec::new(),
         }
     };
     let said = |s: Seat| {
@@ -649,6 +1030,96 @@ fn every_seat_says_its_runner_and_its_model() {
         "on codex without the person's setup, reasoning xhigh, model: the tool's default, \
          which its runs do not record; name one in the seat's binding to know it"
     );
+    // A seat whose tool reported its usage says it beneath; one whose
+    // tool reported none says nothing of it.
+    let report = crate::usage_windows::Report {
+        read_at: 1_798_138_490_000,
+        windows: vec![crate::usage_windows::Window {
+            name: "five_hour".into(),
+            used: 0.37,
+            resets_at: Some(1_798_143_000_000),
+            length_mins: None,
+        }],
+    };
+    let reported = Seat {
+        usage: Some(report.clone()),
+        ..seat("claude", Some("claude-opus-5-5"))
+    };
+    let lines: Vec<String> = seat_lines(&reported, "../rook")
+        .lines()
+        .map(|l| l.trim().to_owned())
+        .collect();
+    assert_eq!(
+        lines[1..],
+        [
+            "on claude with the person's setup, reasoning medium, model claude-opus-5-5".to_owned(),
+            crate::usage_windows::said(&report),
+        ]
+    );
+    let json = serde_json::to_value(&reported).unwrap();
+    assert_eq!(
+        json["usage"],
+        serde_json::json!({"read_at": 1_798_138_490_000_u64, "windows": [
+            {"name": "five_hour", "used": 0.37, "resets_at": 1_798_143_000_000_u64}]})
+    );
+    let quiet = seat("claude", None);
+    assert!(!seat_lines(&quiet, "../rook").contains("usage"));
+    // A seat whose tool was asked and gave no report says what it
+    // answered, where the report would be.
+    let unread = Seat {
+        usage_unread: Some("the tool answered with an error: not logged in".into()),
+        ..seat("codex", Some("some-model"))
+    };
+    let lines: Vec<String> = seat_lines(&unread, "../rook")
+        .lines()
+        .map(|l| l.trim().to_owned())
+        .collect();
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some(
+            "usage could not be read from its tool: the tool answered with an error: not logged in"
+        )
+    );
+    assert_eq!(
+        serde_json::to_value(&unread).unwrap()["usage_unread"],
+        "the tool answered with an error: not logged in"
+    );
+    assert_eq!(
+        serde_json::to_value(&quiet).unwrap()["usage"],
+        serde_json::Value::Null
+    );
+    // A seat with thresholds says them beneath its usage, with any whose
+    // window its report does not give.
+    let thresholds: BTreeMap<String, crate::hold_back::Percent> =
+        [("five_hour", "90%"), ("seven_day_opus", "10%")]
+            .into_iter()
+            .map(|(w, s)| (w.to_owned(), crate::hold_back::Percent::parse(s).unwrap()))
+            .collect();
+    let holds = Seat {
+        hold_back: thresholds,
+        hold_back_unmatched: vec!["seven_day_opus".into()],
+        ..reported
+    };
+    let lines: Vec<String> = seat_lines(&holds, "../rook")
+        .lines()
+        .map(|l| l.trim().to_owned())
+        .collect();
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some(
+            "holds back at five_hour at 90%, seven_day_opus at 10%; not in its tool's \
+             report, so nothing to be compared with: seven_day_opus"
+        )
+    );
+    let json = serde_json::to_value(&holds).unwrap();
+    assert_eq!(
+        json["hold_back"],
+        serde_json::json!({"five_hour": "90%", "seven_day_opus": "10%"})
+    );
+    assert_eq!(
+        json["hold_back_unmatched"],
+        serde_json::json!(["seven_day_opus"])
+    );
 }
 
 /// A seat's line in the summary: running and on what, or why it
@@ -664,15 +1135,13 @@ fn a_summary_line_says_what_brings_a_stopped_seat_back() {
         claim: None,
         claim_state: None,
         activity: None,
-        stopped: stopped.map(|reason| Stopped {
-            reason,
-            resets: None,
-            ready: if reason == StopReason::WorkReady {
+        stopped: stopped.map(|reason| {
+            let ready = if reason == StopReason::WorkReady {
                 vec!["I-3".into()]
             } else {
                 Vec::new()
-            },
-            waits_on: Vec::new(),
+            };
+            Stopped::new(reason, None, ready, Vec::new(), None)
         }),
         attended: false,
         next: Some("ris up rook".into()),
@@ -682,29 +1151,44 @@ fn a_summary_line_says_what_brings_a_stopped_seat_back() {
     for (reason, line) in [
         (
             StopReason::UsageLimit,
-            "stopped: usage limit, idle; `ris up rook` once the limit resets",
+            "stopped: usage limit, idle; nothing starts it again by itself: \
+             `ris up rook` once the limit resets",
         ),
         (
             StopReason::SetupFault,
-            "stopped: setup fault, idle; `ris status` says what is missing: \
-             allow it in [runner], then `ris up rook`",
+            "stopped: setup fault, idle; nothing starts it again by itself: \
+             `ris status` says what is missing: allow it in [runner], then `ris up rook`",
         ),
         (
             StopReason::Paused,
-            "stopped: paused by the person, idle; `ris up rook`",
+            "stopped: paused by the person, idle; nothing starts it again by itself: \
+             `ris up rook`",
         ),
         (
             StopReason::WorkReady,
-            "stopped: work ready for it: I-3, idle; \
+            "stopped: work ready for it: I-3, idle; nothing starts it again by itself: \
              `ris logs rook` shows why it stopped, `ris up rook` starts it again",
         ),
         (
             StopReason::NothingLeft,
-            "stopped: nothing left to claim, idle; `ris up rook` once there is more for it",
+            "stopped: nothing left to claim, idle; nothing starts it again by itself: \
+             `ris up rook` once there is more for it",
         ),
         (
-            StopReason::Ended,
-            "stopped: ended, idle; `ris logs rook` shows how it ended, `ris up rook` starts it again",
+            StopReason::Holding,
+            "stopped: finished with an item in hand, idle; nothing starts it again by \
+             itself: `ris up rook` starts it again to finish what it holds",
+        ),
+        (
+            StopReason::NoResult,
+            "stopped: cut off before its agent tool reported a result, idle; nothing starts \
+             it again by itself: `ris logs rook` shows where it was cut off, `ris up rook` \
+             starts it again",
+        ),
+        (
+            StopReason::Error,
+            "stopped: its agent tool reported an error, idle; nothing starts it again by \
+             itself: `ris logs rook` shows the error, `ris up rook` starts it again",
         ),
         (
             StopReason::Waiting,
@@ -757,7 +1241,8 @@ fn a_summary_line_says_what_brings_a_stopped_seat_back() {
     );
 
     // Stopped with a done item not merged: on it, with its state, and
-    // the command that starts it again to finish it.
+    // that nothing starts it again by itself, and the command that does
+    // to finish it.
     let s = SummarySeat {
         claim: Some("I-7".into()),
         claim_state: Some("done"),
@@ -766,7 +1251,7 @@ fn a_summary_line_says_what_brings_a_stopped_seat_back() {
     assert_eq!(
         summary_line(&s),
         "rook       stopped: finished with an item in hand, on I-7 (done, not merged); \
-         `ris up rook` starts it again to finish what it holds"
+         nothing starts it again by itself: `ris up rook` starts it again to finish what it holds"
     );
 
     // Attended and not running: the person's to run, so no command.
@@ -776,6 +1261,212 @@ fn a_summary_line_says_what_brings_a_stopped_seat_back() {
         ..seat(None)
     };
     assert_eq!(summary_line(&s), "rook       attended, idle");
+
+    // Stopped on its limit, which the supervisor starts it again from
+    // once the limit resets: when, in UTC.
+    let limit = Stopped::new(
+        StopReason::UsageLimit,
+        Some("Dec 12th, 2026 9:00 AM UTC".into()),
+        Vec::new(),
+        Vec::new(),
+        None,
+    );
+    let s = SummarySeat {
+        stopped: Some(Stopped {
+            restarts_at: Some(1_797_066_000_000),
+            ..limit
+        }),
+        ..seat(None)
+    };
+    assert_eq!(
+        summary_line(&s),
+        "rook       stopped: usage limit, resets Dec 12th, 2026 9:00 AM UTC, idle; it starts \
+         again by itself once its limit resets, at 2026-12-12 09:00 UTC, or `ris up rook` \
+         starts it now"
+    );
+
+    // Stopped because its tool could not reach its service, which the
+    // supervisor starts it again from to try once more: when, in UTC.
+    let unreachable = Stopped::new(StopReason::Unreachable, None, Vec::new(), Vec::new(), None);
+    let s = SummarySeat {
+        stopped: Some(Stopped {
+            restarts_at: Some(1_797_066_000_000),
+            ..unreachable
+        }),
+        ..seat(None)
+    };
+    assert_eq!(
+        summary_line(&s),
+        "rook       stopped: its agent tool could not reach its service, idle; it starts again \
+         by itself at 2026-12-12 09:00 UTC, to try its service again, or `ris up rook` starts \
+         it now"
+    );
+}
+
+/// A seat that holds back near its usage limit is shown so, with the
+/// window, the share, the threshold and the reset, in place of any stop
+/// but one the person has to see to first; and what starts it again.
+#[test]
+fn a_seat_that_holds_back_is_shown_held_back_with_the_window_and_its_reset() {
+    let held = crate::hold_back::Held {
+        windows: vec![crate::hold_back::Holding {
+            window: "five_hour".into(),
+            used: 92,
+            threshold: crate::hold_back::Percent::parse("90%").unwrap(),
+            resets_at: 1_797_066_000_000,
+        }],
+        until: 1_797_066_000_000,
+    };
+    let of = |reason| Stopped::new(reason, None, Vec::new(), Vec::new(), None);
+    for stands in [
+        StopReason::UsageLimit,
+        StopReason::SetupFault,
+        StopReason::Paused,
+    ] {
+        assert_eq!(of(stands).held_back(held.clone()).reason, stands);
+    }
+    for reason in [
+        StopReason::Waiting,
+        StopReason::WorkReady,
+        StopReason::NothingLeft,
+        StopReason::Holding,
+    ] {
+        let shown = of(reason).held_back(held.clone());
+        assert_eq!(shown.reason, StopReason::HeldBack, "{reason:?}");
+        assert_eq!(shown.held_back.as_ref(), Some(&held));
+        assert_eq!(
+            shown.words,
+            "held back near its usage limit: five_hour 92% used, at its threshold of 90%, \
+             resets 2026-12-12 09:00 UTC"
+        );
+    }
+    let seat = |restarts_at| crate::schema::SummarySeat {
+        seat: "rook".into(),
+        role: Role::Builder,
+        running: false,
+        claim: None,
+        claim_state: None,
+        activity: None,
+        stopped: Some(Stopped {
+            restarts_at,
+            ..of(StopReason::NothingLeft).held_back(held.clone())
+        }),
+        attended: false,
+        next: Some("ris up rook".into()),
+        merge_line: None,
+        work: Vec::new(),
+    };
+    assert_eq!(
+        summary_line(&seat(Some(1_797_066_000_000))),
+        "rook       stopped: held back near its usage limit: five_hour 92% used, at its \
+         threshold of 90%, resets 2026-12-12 09:00 UTC, idle; it starts again by itself once \
+         the window resets, at 2026-12-12 09:00 UTC; its threshold is changed with `ris seat \
+         set rook --hold-back` or `--clear-hold-back`"
+    );
+    assert_eq!(
+        summary_line(&seat(None)),
+        "rook       stopped: held back near its usage limit: five_hour 92% used, at its \
+         threshold of 90%, resets 2026-12-12 09:00 UTC, idle; nothing starts it again by \
+         itself: it takes nothing new until the window resets; its threshold is changed with \
+         `ris seat set rook --hold-back` or `--clear-hold-back`, then `ris up rook`"
+    );
+    let json = serde_json::to_value(of(StopReason::NothingLeft).held_back(held)).unwrap();
+    assert_eq!(json["reason"], "held_back");
+    assert_eq!(json["held_back"]["until"], 1_797_066_000_000_u64);
+    assert_eq!(json["held_back"]["windows"][0]["threshold"], "90%");
+}
+
+/// A seat that holds back with nothing in hand is started by the
+/// supervisor once its hold ends where the person brought it up, though
+/// its last stop is from a phase before the open one and so records
+/// nothing that starts it; a start its stop records waits for the hold
+/// as well, except where the person brought the seat up, which the
+/// supervisor reads first; and a seat neither brought up nor with such a
+/// stop is not started by the hold's end.
+#[test]
+fn a_held_seat_restarts_when_its_hold_ends_where_the_supervisor_would_start_it() {
+    use crate::written::{after, loaded, open, seat, text};
+    use ris_core::command::Command;
+    use ris_core::ids::Actor;
+    let rook = crate::supervise::Seat {
+        name: seat("rook"),
+        role: crate::config::Role::Builder,
+    };
+    let start = || Command::RunStart {
+        seat: seat("rook"),
+        actor: Actor::Person,
+        runner: text("claude"),
+        model: None,
+        reasoning: None,
+        process: None,
+        at_reset: false,
+        held_back_until: None,
+    };
+    let stop = |resets_at: Option<u64>| Command::RunStop {
+        seat: seat("rook"),
+        actor: Actor::Person,
+        status: Some(0),
+        usage: None,
+        resets_at,
+        ended_at: None,
+        held_back_until: None,
+        unreachable: false,
+    };
+    let up = || Command::Up {
+        seats: vec![seat("rook")],
+        finish: false,
+        actor: Actor::Person,
+    };
+    let stop_at = |l: &crate::project::Loaded| {
+        crate::supervise::latest_stop(&l.log, &seat("rook"))
+            .and_then(|n| l.event(n))
+            .map(|e| e.at)
+            .unwrap()
+    };
+
+    // Stopped with nothing in hand in one phase, and a new phase opened.
+    let earlier = after(
+        loaded([open("first")]),
+        [start(), stop(None), Command::PhaseClose, open("second")],
+    );
+    let until = stop_at(&earlier) + 60_000;
+    assert_eq!(held_restart(&earlier, &rook, true, until), None);
+    // The person runs `ris up` for it: the supervisor starts it once the
+    // hold ends, whether or not it waits for work.
+    let brought_up = after(earlier, [up()]);
+    assert_eq!(held_restart(&brought_up, &rook, true, until), Some(until));
+    assert_eq!(held_restart(&brought_up, &rook, false, until), Some(until));
+
+    // A stop in the open phase on its usage limit, which resets at
+    // `resets`: the seat starts at the later of that and the hold's end.
+    let limited = after(loaded([open("limits")]), [start(), stop(None)]);
+    let resets = stop_at(&limited) + 60_000;
+    let limited = after(limited, [start(), stop(Some(resets))]);
+    assert_eq!(
+        held_restart(&limited, &rook, true, resets + 1_000),
+        Some(resets + 1_000)
+    );
+    assert_eq!(
+        held_restart(&limited, &rook, true, resets - 1_000),
+        Some(resets)
+    );
+    // Brought up by the person after that stop: the look after the hold
+    // ends reads the log, where being brought up comes before the
+    // recorded reset, so the seat starts at the hold's end even where
+    // that is before the reset.
+    let limited_up = after(limited, [up()]);
+    assert_eq!(
+        held_restart(&limited_up, &rook, true, resets - 1_000),
+        Some(resets - 1_000)
+    );
+}
+
+/// A time as `ris status` writes it: in UTC, to the minute.
+#[test]
+fn a_time_is_written_in_utc_to_the_minute() {
+    assert_eq!(clock(1_797_066_000_000), "2026-12-12 09:00 UTC");
+    assert_eq!(clock(1_797_066_059_999), "2026-12-12 09:00 UTC");
+    assert_eq!(clock(0), "1970-01-01 00:00 UTC");
 }
 
 /// Follow-ups waiting are taken up by a running seat at its next item;
@@ -903,6 +1594,10 @@ fn a_seat_with_work_running_names_the_check_beneath_it() {
         faults: Vec::new(),
         stopped: None,
         last_run: None,
+        usage: None,
+        usage_unread: None,
+        hold_back: BTreeMap::new(),
+        hold_back_unmatched: Vec::new(),
         next: None,
         runner: "claude".into(),
         model: Some("opus".into()),
@@ -911,6 +1606,8 @@ fn a_seat_with_work_running_names_the_check_beneath_it() {
         person_setup: true,
         held_by: Vec::new(),
         work: vec![checking(Some(running_test(true)))],
+        checkpoints: Vec::new(),
+        checkpoints_refused: Vec::new(),
     };
     let text = seat_lines(&s, "../rook");
     let lines: Vec<&str> = text.lines().map(str::trim_start).collect();
@@ -962,6 +1659,10 @@ fn a_seat_s_status_line_says_where_it_works_and_what_it_holds() {
         faults: Vec::new(),
         stopped: None,
         last_run: None,
+        usage: None,
+        usage_unread: None,
+        hold_back: BTreeMap::new(),
+        hold_back_unmatched: Vec::new(),
         next: None,
         runner: "claude".into(),
         model: None,
@@ -970,6 +1671,8 @@ fn a_seat_s_status_line_says_where_it_works_and_what_it_holds() {
         person_setup: true,
         held_by: Vec::new(),
         work: Vec::new(),
+        checkpoints: Vec::new(),
+        checkpoints_refused: Vec::new(),
     };
     let first = |s: &Seat| {
         seat_lines(s, "../proj-rook")
@@ -988,6 +1691,37 @@ fn a_seat_s_status_line_says_where_it_works_and_what_it_holds() {
 
     assert_eq!(place(None, "kite"), "no worktree (ris worktree kite)");
     assert_eq!(place(Some("../proj-rook".into()), "rook"), "../proj-rook");
+
+    // A checkpoint of what it holds, and an attempt that made none, are
+    // each a line of their own beneath it.
+    let kept = Seat {
+        checkpoints: vec![crate::schema::Checkpoint {
+            item: ris_core::ids::ItemId(1),
+            branch: "checkpoint/I-1".into(),
+            seat: AgentName("rook".into()),
+            commit: ris_core::ids::CommitHash("0123456789abcdef".into()),
+            left_unmerged: false,
+            keeps: None,
+        }],
+        checkpoints_refused: vec![crate::schema::CheckpointRefused {
+            item: ris_core::ids::ItemId(2),
+            why: "its commit fails the scan a commit must pass: notes.md:3: a denylisted term"
+                .into(),
+        }],
+        ..seat("claimed", 1)
+    };
+    let pad = " ".repeat(10);
+    let text = seat_lines(&kept, "../proj-rook");
+    assert!(
+        text.contains(&format!(
+            "\n{pad} checkpoint of I-1: branch checkpoint/I-1 (0123456789ab) holds the work rook \
+             left unfinished when its run ended on a usage limit: what it had committed, and the \
+             changed and new files of its worktree\n\
+             {pad} no checkpoint of I-2 was made: its commit fails the scan a commit must pass: \
+             notes.md:3: a denylisted term\n"
+        )),
+        "{text}"
+    );
 }
 
 /// A seat's line says how far a running seat under a pause goes, that a
@@ -1051,6 +1785,10 @@ fn a_seat_s_checkout_is_its_branch_its_unfinished_rebase_or_a_detached_head() {
         faults: Vec::new(),
         stopped: None,
         last_run: None,
+        usage: None,
+        usage_unread: None,
+        hold_back: BTreeMap::new(),
+        hold_back_unmatched: Vec::new(),
         next: None,
         runner: "claude".into(),
         model: None,
@@ -1059,6 +1797,8 @@ fn a_seat_s_checkout_is_its_branch_its_unfinished_rebase_or_a_detached_head() {
         person_setup: true,
         held_by: Vec::new(),
         work: Vec::new(),
+        checkpoints: Vec::new(),
+        checkpoints_refused: Vec::new(),
     };
     let rebase = || {
         Some(Rebase {
@@ -1080,15 +1820,9 @@ fn a_seat_s_checkout_is_its_branch_its_unfinished_rebase_or_a_detached_head() {
 /// seat, and an attended one, which `ris up` does not start, none.
 #[test]
 fn only_a_stopped_seat_ris_up_starts_is_given_the_command_that_starts_it() {
-    let started: crate::config::AgentConfig = toml::from_str("role = \"builder\"").unwrap();
-    let attended: crate::config::AgentConfig =
-        toml::from_str("role = \"builder\"\nstart = false").unwrap();
-    assert_eq!(
-        next_of("rook", false, &started).as_deref(),
-        Some("ris up rook")
-    );
-    assert_eq!(next_of("rook", true, &started), None);
-    assert_eq!(next_of("rook", false, &attended), None);
+    assert_eq!(next_of("rook", false, true).as_deref(), Some("ris up rook"));
+    assert_eq!(next_of("rook", true, true), None);
+    assert_eq!(next_of("rook", false, false), None);
 }
 
 /// The supervisor's line: running; not running while a seat is due,

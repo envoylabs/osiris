@@ -49,7 +49,14 @@ pub fn line(log: &[Event]) -> Line {
 /// The line as `records` have it: what each event of a log records,
 /// oldest first, with when it was appended.
 pub fn line_of<'a>(records: impl Iterator<Item = (u64, &'a Structure)>) -> Line {
-    records.fold(Line::default(), |line, (at, structure)| match structure {
+    records.fold(Line::default(), |line, (at, structure)| {
+        next(line, at, structure)
+    })
+}
+
+/// `line` after one record, `structure`, appended at `at`.
+pub fn next(line: Line, at: u64, structure: &Structure) -> Line {
+    match structure {
         Structure::MergeAsked { item, seat } if !line.asked.iter().any(|a| a.item == *item) => {
             Line {
                 turn_since: if line.asked.is_empty() {
@@ -72,7 +79,7 @@ pub fn line_of<'a>(records: impl Iterator<Item = (u64, &'a Structure)>) -> Line 
         | Structure::MergeRefused { item, .. }
         | Structure::MergeLeft { item } => without(line, *item, at),
         _ => line,
-    })
+    }
 }
 
 /// `line` once the merge of `item` has left it at `at`: the next has

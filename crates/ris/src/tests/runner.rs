@@ -39,6 +39,18 @@ fn a_half_written_last_record_is_not_the_activity() {
     assert_eq!(last_activity(partial, 80), None);
 }
 
+/// What a seat last did is the last line of its rendered record with
+/// anything on it, trimmed; a record of blank lines has none.
+#[test]
+fn the_last_shown_line_skips_blank_lines_and_trims() {
+    assert_eq!(
+        last_shown_line("→ Bash ls\n  exit 0  \n\n   \n"),
+        Some("exit 0")
+    );
+    assert_eq!(last_shown_line("\n  \n\t\n"), None);
+    assert_eq!(last_shown_line(""), None);
+}
+
 /// A seat's latest run is its highest-numbered run file; another
 /// seat's files, and names that only start the same, are not it.
 #[test]

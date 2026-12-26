@@ -31,7 +31,9 @@ Every outcome is one JSON document on stdout, success or failure:
   `already_a_project`, `config`, `unknown_agent`, `no_actor`, `contended`, `store`,
   `io`, `other`. `next` is the suggested next step, or null.
 - Some kinds carry details: `refused` has `refusal` (the core's reason,
-  as `{"<reason>": ...}`); `leak` has `hits`, each with `file`, `line`
+  as `{"<reason>": ...}`), or for a seat refused new work while it holds
+  back near its usage limit, which the core does not decide, `seat` and
+  a null `refusal`; `leak` has `hits`, each with `file`, `line`
   and `category` and never the matched text; `checks_failed` has
   `item`, `stage` and `failed` (`check` and `evidence`); `role_forbids`
   has `seat` and `role`.
@@ -272,6 +274,12 @@ is `plugins and MCP servers: not named in this tool's output`.
   on, `ris done` (after its commit where the seat's branch carries
   none, or its fix where its hand-over failed), or while it is handed
   over the end of the session;
+  `case_again`, where there is any, the decisions whose case the seat
+  is to attach again for an auditor's failed reading, in the order of
+  `messages`, each its `decision`, `finding` (the message that carried
+  the reading's finding) and `next`, the words the text gives under
+  that message, holding the command that attaches the case again,
+  `ris decision explain D-n` (left out where there is none);
   `messages`, every message sent to it, oldest first; `current`, the
   ids of those that are current, newest first: about an item not yet
   merged, retired or superseded, or sent since the open phase opened;
@@ -281,7 +289,19 @@ is `plugins and MCP servers: not named in this tool's output`.
 - `ris claim I-n` (the brief) carries `messages`, the messages about
   the item or an item it replaced that the claiming seat did not send,
   newest first, at most eight, each its `id`, `kind` and `from`, and
-  `messages_left_out`, how many older ones it left out. `ris show I-n`
+  `messages_left_out`, how many older ones it left out. It carries
+  `checkpoint`, the checkpoint that stands for the item, as `ris
+  status` gives one (`item`, `branch`, `seat`, `commit`,
+  `left_unmerged`, `keeps`), or null where none does; `ris show I-n` carries
+  the same under `checkpoint`, left out where none does. It carries
+  `passed_on`, where ris last passed the item on from a seat stopped
+  on a usage limit and it has not merged since: `from`, the seat; `at`,
+  when, and `resets_at`, when that seat's limit resets, in milliseconds
+  since the Unix epoch, left out where its tool gave no time; `files`,
+  the files the checkpoint changes; and `words`, the last of the seat's
+  own words; the last two left out where not recorded. It is null
+  where the item was not passed on; `ris show I-n` carries the same
+  under `passed_on`, left out then. `ris show I-n`
   carries the same messages in full under `messages`, every one, as
   the seat or person running it reads them. It also carries `tokens`,
   what the runs that worked the item used on it, summed over every
@@ -342,7 +362,9 @@ is `plugins and MCP servers: not named in this tool's output`.
   a paused seat goes before it stops, as `ris down` was given it:
   `claim`, `commit` or `now`; null where it is not paused), `finishing`
   (brought up by `ris up --finish` and its run not yet stopped),
-  `running` and `activity`: for a running seat with a run
+  `running` (its agent is running now; a run whose process is gone is
+  not running, though its stop is not yet recorded) and `activity`: for
+  a running seat with a run
   file, `last` (what it last ran or said, or null), `quiet_seconds`
   since its output last changed, and `stuck` (quiet for longer than
   `[runner] quiet_after_seconds`); null otherwise; and `faults`, the
@@ -356,19 +378,72 @@ is `plugins and MCP servers: not named in this tool's output`.
   dependency merged, for a lead or a builder), `nothing_left` (its run
   finished normally holding no item, with none it could claim),
   `holding` (its run finished normally with an item in hand, claimed
-  or done and not merged), `ended` (anything else: killed, or an
-  error) and `waiting` (its run finished as for `work_ready`,
+  or done and not merged), `no_result` (its run was cut off before
+  the agent tool reported a result: killed, or the tool did not
+  start), `unreachable` (the agent tool could not reach its service,
+  as the log's `run_stopped` of that run records), `error` (the agent
+  tool reported an error of another kind) and `waiting`
+  (its run finished as for `work_ready`,
   `nothing_left` or `holding`, and the supervisor, which is alive,
   starts it again once there is more for its role while the phase it
   stopped in is open, where `[runner] wait_for_work` is on, or once
-  what an item it had stopped with waits for comes); `resets`, for `usage_limit`, when the limit resets in the
-  tool's own words, or null; `ready`, for `work_ready`, the ids of
+  what an item it had stopped with waits for comes), and `held_back`
+  in place of any of these but `usage_limit`, `setup_fault` and
+  `paused`, while a usage window of its account is at the share its
+  binding's `hold_back` sets: it takes nothing new until that window
+  resets, and its `held_back` gives `windows`, each with `window`, the
+  tool's name for it, `used`, the share used as a whole percentage,
+  `threshold`, the share set (`"90%"`), and `resets_at`, and `until`,
+  the last of their resets, in milliseconds since the epoch (null for
+  any other reason); `resets`, for `usage_limit`, when the limit resets in the
+  tool's own words, or null. For example, a tool can report a clock time
+  without a date or zone. Clients can display this string verbatim.
+  `said_at`, for `usage_limit`, is when the seat's run stopped on the
+  limit, in milliseconds since the Unix epoch, as the log's
+  `run_stopped` of that run records it: its `ended_at`, the last change
+  of the run's output, for a stop recorded after the run's process was
+  gone, and otherwise the event's own time, at which the run ended,
+  never the time a late stop was recorded. `resets` and `words` are the
+  tool's words at that time, not a reading taken now, and `words`
+  gives the time. It is null where the log records no stop of that run,
+  and for any other reason.
+  `restarts_at`, for `usage_limit`, and for `held_back` where its run
+  stopped while it held back, is when the supervisor, which is
+  alive, starts the seat again because its limit has reset, in
+  milliseconds since the Unix epoch. It is null where nothing starts it
+  by itself: the tool gave no reset that names one instant, `[runner]
+  wait_for_work` is off, the seat was paused or a start of it failed
+  since, the phase it stopped in has closed, or no supervisor is alive.
+  For `unreachable`, `restarts_at` is when the supervisor starts the
+  seat again for its next run to try the service: a minute after the
+  stop, and after each further run in a row that ended the same way
+  twice as long, to thirty minutes at most. It is null after 25 such
+  runs in a row, since when the person last brought the seat up, and
+  where a usage limit's would be.
+  `ready`, for `work_ready`, gives the ids of
   the items it could claim, in id order, and empty for any other
   reason; and `waits_on`, for `waiting`, what the items it had when its
   run stopped, in hand or set aside, wait for, each in a few words
   (`a refusal of I-7's merge`, `D-4 to be taken, for I-7`, `I-5 to
   merge, for I-7`, `a message about I-7 or to rook`), and empty where
-  it had none and for any other reason; `runner`, the name of the runner adapter the seat's next run
+  it had none and for any other reason; `words`, the reason in the
+  words `ris status`, `ris summary` and the Progress view show; and
+  `last`, the last line of its latest run, leaving out the record
+  that ended it, or null where the run said and did nothing: `text`,
+  on one line and cut as `activity.last` is, and `own_words`, true
+  where it is the start of what the seat last said and false where it
+  is what it last did; `checkpoints`, the checkpoints that stand for
+  the items it has in hand, empty where none does, each with `item`,
+  `branch` (`checkpoint/I-n`), `seat` (whose unfinished work it holds),
+  `commit` and `left_unmerged` (true where the seat's worktree held an
+  unfinished rebase or unmerged paths, which stay there, so that the
+  commit holds what the seat's branch held and nothing of the
+  worktree), and `keeps`, the commit of the checkpoint of the item made
+  before it, where this one has that one as its second parent, so that
+  its own tree holds that one's work only where the seat had taken it
+  in, left out where it keeps none; `checkpoints_refused`, the items it has in hand of which
+  the latest attempt at a checkpoint made none, each with `item` and
+  `why`, empty where there is none; `runner`, the name of the runner adapter the seat's next run
   uses (`claude` or `codex`); `model`, the
   model the seat's binding asks for, in the tool's own naming, or null
   where the binding names none and the seat runs on the tool's
@@ -391,6 +466,31 @@ is `plugins and MCP servers: not named in this tool's output`.
   tool's own naming or null where the run's output names none or its
   name was left out, `left_out`, true where the output named it and the
   text checks refused the name, and `tokens`, the event's counts for it.
+  `usage` is how much of each usage window the seat's account had used,
+  as its agent tool last reported it, or null where its tool has
+  reported none: for `claude` from a run's output, and for `codex` by
+  asking the tool's app server as a run starts and each time the seat
+  puts an item down. It holds `read_at`, when the process that followed
+  the run read the report, in milliseconds since the epoch, so that the
+  figures are the tool's at that time and not a reading taken now; and
+  `windows`, each with `name`, the tool's own name for the window (for
+  `claude`, the keys of its `unifiedWindows`, such as `five_hour` and
+  `seven_day`, in name order; for `codex`, `primary` and `secondary`),
+  `used`, the share used as a fraction, which may pass 1, `resets_at`,
+  when it resets in milliseconds since the epoch, or null where the
+  tool gave no time, and `length_mins`, how long the window is in
+  minutes, absent where the tool gives no length (`claude` gives none).
+  `usage_unread` is, for a seat whose tool is asked, the tool's words,
+  or what went wrong in asking, where its latest asking gave no report;
+  `usage` is then null and nothing holds the seat back. It is null
+  otherwise. Only the latest report is kept, one
+  for each seat, under `.osiris/usage/`, and the log records none; a
+  report is a seat's own, and seats on one tool may report different
+  windows. `hold_back` is the usage windows at which the seat holds
+  back, as its binding sets them (`{"five_hour": "90%"}`), empty where
+  nothing holds it back; and `hold_back_unmatched` the windows it names
+  that `usage` does not give, in name order, which have nothing to be
+  compared with and hold nothing back.
   `work` is the work of the seat's `ris done` or `ris merge` that runs
   apart from the command that asked for it, and is empty where none
   runs: each with `item`; `command`, `done` or `merge`; `waited`,
@@ -463,8 +563,11 @@ is `plugins and MCP servers: not named in this tool's output`.
   runs are given (`medium` where none was given), and `person_setup`,
   whether its runs load the person's own setup for its tool. `ris seat
   set`: the seat's binding as it now stands, `seat`, `runner`, `model`
-  (null where it names none), `reasoning`, `person_setup`, and its own
-  allow lists, `allow_read` and `allow_write`. `ris seat allow`: the
+  (null where it names none), `reasoning`, `person_setup`, its own
+  allow lists, `allow_read` and `allow_write`, and `hold_back`, the
+  usage windows at which it holds back, each by its tool's name with
+  the share as a percentage string (`{"five_hour": "90%"}`), empty
+  where nothing holds it back. `ris seat allow`: the
   project-wide allow lists as they now stand, `read` (every seat's) and
   `write` (every writing seat's). `ris seat name-runners`: `seats`, those whose
   bindings named no runner and now name `runner`, in name order, empty
@@ -597,13 +700,20 @@ is `plugins and MCP servers: not named in this tool's output`.
   `failed` (the points it fails, from `--fails`; empty where it passed)
   and, where it failed, `finding`, the id of the message sent to the
   decision's raiser, a `finding` about the item the decision is about,
-  whose body gives the points, the text of `--finding` and what to do
-  next. A point is typed with `-` and recorded with `_`:
-  `facts_checked`, `answered_alone`, `options_seen`, `commands_named`,
-  `summary_walks`, `one_thing`. It is written as a `decision_read`
-  event (`decision`, `by`, `failed`), with the `message_sent` beside it
-  where it failed. A reading is of the case the decision had: once a
-  `decision_explained` follows it, the decision is unread again. The
+  whose body gives the points and the text of `--finding`. A point is
+  typed with `-` and recorded with `_`: `facts_checked`,
+  `answered_alone`, `options_seen`, `commands_named`, `summary_walks`,
+  `one_thing`. It is written as a `decision_read` event (`decision`,
+  `by`, `failed`, and where it failed `finding`, the message's id),
+  with the `message_sent` beside it where it failed. The raiser's
+  `ris inbox` text gives, under that message, the line that says to
+  attach the case again, while the decision is in the person's queue
+  and has no case attached since the reading; once the case is
+  attached again or the decision leaves the queue, no such line; its
+  JSON gives the same, under `case_again`. A finding sent before
+  `finding` was recorded keeps that line in its body. A reading is of
+  the case the decision had: once a `decision_explained` follows it,
+  the decision is unread again. The
   refusals: `{"read_is_of_a_seats_decision": "D-n"}` (the person raised
   it), `{"read_own_decision": "D-n"}`, `{"no_case_to_read": "D-n"}`,
   `{"failed_reading_names_no_point": "D-n"}`, and
@@ -629,6 +739,20 @@ is `plugins and MCP servers: not named in this tool's output`.
   they stand failed, each with `decision`, `raised_by`, `read_by` and
   `failed`. The two lists are of the queue as the review began,
   whatever phase raised each decision.
+- How seats held back near their usage limit, counted. A run's start
+  or stop that finds its seat holding back, where the log has no hold
+  of that seat standing, is followed by a `hold_began` event (`seat`,
+  and `until`, when the last window that held it resets, in
+  milliseconds since the Unix epoch); a start or stop that finds it no
+  longer holding back, where one stands, by a `hold_ended` event
+  (`seat`). Each hold is written once, however many runs start and
+  stop during it, as a seat that holds back is started to finish the
+  item it has in hand. `ris metrics P-n` carries `held_back` in its
+  `usage_limits`, an object by seat, each with `times` (the `hold_began` events of the
+  seat while the phase was open) and `held_ms` (the time from each of
+  them to the seat's next `hold_ended`, summed; not known while one of
+  them has no `hold_ended`); a seat that did not hold back is absent,
+  so the object is empty for a phase in which none did.
 - What follows from a taken substantive decision. A decision record
   carries `carried_by`, the items that carry it out, in id order, when
   there are any, and `follow_up` once it is taken: `state` (`queued`,
@@ -669,7 +793,45 @@ is `plugins and MCP servers: not named in this tool's output`.
 - `ris watch`: every event as it is appended, including `run_started`
   (its text `runner`, and `model` and `reasoning` where the run was
   given them) and `run_stopped` when the runner starts and stops a
-  seat's agent, and after `run_stopped`, for a run whose output reports
+  seat's agent (with `resets_at`, for a run that stopped on its tool's
+  usage limit where the tool gave a time that names one instant, when
+  the limit resets, in milliseconds since the Unix epoch; left out
+  otherwise; with `ended_at`, for a stop recorded after the run's
+  process was gone, when the run ended, as the last change of its
+  output, in milliseconds since the Unix epoch; left out for a stop
+  recorded as the run ended, whose event's time is its end; with
+  `held_back_until`, for a run that stopped while its seat held back
+  near its usage limit, when the last window that held it resets, in
+  the same unit; left out otherwise; and with `unreachable`, true for a
+  run that ended because its agent tool could not reach its service,
+  and left out otherwise; each followed by `hold_began` or `hold_ended`
+  where it changes whether the seat holds back, as under how seats
+  held back, counted), before
+  the `run_stopped` of a run that ended on its tool's usage limit
+  while its seat had an item claimed, or one it finished whose merge
+  was refused and of which no commit stands handed over since,
+  `checkpoint_made` (`item`,
+  `seat`, `commit`, the commit ris made of the seat's unfinished work
+  at the tip of the branch `checkpoint/I-n`, and `left_unmerged`, true
+  where the worktree held an unfinished rebase or unmerged paths,
+  which the commit leaves there, and `keeps`, the commit of the
+  checkpoint of the item made before it, where `commit` has that one as
+  its second parent, left out where it keeps none, as it does where
+  the log says the seat's worktree held that one's work: ris made it
+  of that worktree, or the seat took it in, `checkpoint_taken`, and
+  the item was not passed on from the seat since) or `checkpoint_refused` (`item`,
+  `seat`, and in its text `why` none was made); after those, where
+  `[runner] pass_on_after` gives a length that the limit's reset is
+  further off than, or the reset is not known, and every item the seat
+  had in hand is claimed and had its checkpoint made whole at this
+  stop, `item_passed_on` for each (`item`, `seat`, the seat it was
+  taken from, `resets_at`, left out where not known, and in its text
+  `files`, the files its checkpoint changes, a line each, and `words`,
+  the last of the seat's own words in the run, each left out where not
+  recorded), followed by the `item_ready` that returns it to ready
+  (`by` the person) and the `message_sent` handoff that tells the seat;
+  and after
+  `run_stopped`, for a run whose output reports
   any use, `run_used`: `seat`; `run`, the sequence number of the run's
   `run_started`; and `usage`, with `partial` (the run ended with no
   closing report of its use, so its numbers are summed from its
@@ -715,7 +877,11 @@ is `plugins and MCP servers: not named in this tool's output`.
   are part of `input` and `reasoning_output` part of `output` is not
   established, and the adapter (`crates/ris/src/adapter/codex/events.rs`)
   says so; `setup_fault` (with `seat`) when a seat reports a fault in its
-  setup; `seat_up` (with `seat`) for each seat `ris up` brings up, which
+  setup; `checkpoint_taken` (with `item`, `seat` and `commit`) each time
+  the seat that holds an item puts the work of one of its checkpoints,
+  `commit`, in its worktree with `ris checkpoint take`, which is how a
+  checkpoint made of that worktree afterwards is known to hold that
+  work, a squash leaving no trace in git; `seat_up` (with `seat`) for each seat `ris up` brings up, which
   the supervisor starts until its next run starts or a setup fault is
   recorded for it, with `finish: true` (left out when false) for `ris up
   --finish`, where the seat takes nothing new and its run's stop pauses
@@ -747,7 +913,11 @@ is `plugins and MCP servers: not named in this tool's output`.
   carries `process`, with `id` and `group`: the process id and the
   process group of the process that runs the seat's agent, as that
   process named itself; `process` is absent on events written before it
-  existed. `item_scoped` carries `by`, the actor who tagged the
+  existed. It carries `at_reset`, `true`, for a run the supervisor
+  started because the time the seat's previous stop recorded for its
+  usage limit to reset (`resets_at`, or `held_back_until`) had come;
+  `at_reset` is left out where false, and an event written before it
+  existed, which has none, was not started at a reset. `item_scoped` carries `by`, the actor who tagged the
   item or brought it in, and `item_ready` carries `by`, the actor who
   released it; each is absent where the harness wrote the event (an
   item added with a tag, a phase opening or closing, blockers that
@@ -786,6 +956,17 @@ scan and every check, and before the phase branch moves to it. A later
 `ris merge` that finds that commit at the tip of the phase branch with
 no merge recorded at it records the merge and runs no check again; a
 commit with no such event is never recorded as merged that way.
+
+A merge from a seat's worktree whose branch is not already on top of
+the phase branch records a `merge_rebasing` event, naming the item, the
+seat's `commit` and the commit it rebases `onto` (the phase branch's
+tip), once the rebase is found to meet no conflict and before it
+starts. A merge cut while its rebase runs leaves the rebase unfinished
+in the worktree; `ris done` or `ris merge` run again for the item aborts
+that rebase first, where its commits are those of the item's last
+merge record and no worker of the item's merge runs. A rebase that no
+such event names, such as one the seat started after a refused merge,
+is left alone.
 
 A merge from a seat's worktree records a `merge_asked` event, naming
 the item and the `seat` that holds it, once the item is found done and
@@ -859,6 +1040,88 @@ time) it is unknown, as `pushed before the phase's close was recorded`.
 `push_source` says how the push was learned, as `ris phase pushed`'s
 `source` does, or is null where none is recorded; a `first_seen` time
 is when ris first saw the work on the remote, not when it arrived.
+`usage_limits` counts, from the events written while the phase was
+open, what the agent tools' usage limits came to: `restarts`, the runs
+the supervisor started at a limit's reset (a `run_started` with
+`at_reset` whose seat's previous `run_stopped` carries `resets_at`; a
+start once a hold near the limit ends is not one); `checkpoints` and
+`checkpoints_refused`, the `checkpoint_made` and `checkpoint_refused`
+events; and `passed_on`, the `item_passed_on` events. `held` has a row
+for each item a seat held when its run ended on a usage limit (each
+`checkpoint_made` or `checkpoint_refused`, which ris writes for such an
+item as the run ends): the `item`, the `seat`, `until`, what ended the
+hold (`restarted`, the seat's next run started; `passed_on`; `left`,
+the item returned to ready, set aside, merged or retired; or
+`still_held`), and `held_ms`, from the run's end (its `run_stopped`'s
+`ended_at`, or else its time) to that event. An item passed on is taken
+from the seat before its stop is recorded, so its `held_ms` is 0; one
+still held has `held_ms` unknown. `held_back` gives, by seat, how often
+and for how long each seat held back near its limit, as "How seats
+held back near their usage limit, counted" under "What a client reads
+most" says.
+`where_time_went` says where the time of the phase's items went
+between their adding and their merge, and how full the line of merges
+was, from the events the log records for them. `hand_overs` counts the
+items' `item_handed_over` events, `items_handed_over` the items with
+one, and `items_handed_over_again` those with more than one. Each step
+gives `measured`, how many times it is measured; `median_ms` and
+`total_ms` over those; and `left_out`, the times it is not, by reason.
+`added_to_claimed` runs from an item's `item_added` to its first
+`item_claimed`, once for each item (`not_claimed` where it has none).
+`claimed_to_handed_over` runs to each hand-over from the last event
+before it, since the hand-over before, that gave the item back to its
+seat to build: its `item_claimed`, a `check_ran` that failed, or a
+`merge_refused` or `merge_left` (`no_claim_or_failure_before_it` where
+there is none). `handed_over_to_checks_passed` runs from each
+hand-over to the `item_done` after it (`check_failed` where a check
+failed first, `no_item_done` where none followed, as for a hand-over by
+`ris merge` of an item already done). A turn is a merge's time at the
+head of the line of merges, as `ris status` reads the line: from when it
+came to the head (its `merge_asked`, or the end of the turn before it)
+to the `item_merged`, `merge_refused` or `merge_left` that took it out
+of the line; a merge that leaves from behind another had no turn.
+`asked_to_turn` runs from the `merge_asked` to the start of the turn,
+and `turn` over the turn, once for each turn that has ended. `turns`
+counts those, `turns_merged` the merged, `turns_refused` the refused by
+reason, `turns_left` those gone with neither, and `turns_rechecked`
+those in which a check started at the `merge` stage. `checks` gives,
+for each check and stage (`done` or `merge`), the `runs` whose
+`check_started` and `check_ran` the log holds and their `median_ms`.
+Both are unknown on a log that records a `check_ran` of the phase's
+items and no `check_started`, which ris wrote before it recorded a
+check's start. A step is unknown where it is never measured. `line`
+gives the building window, `window_ms`, from the phase's opening to
+its last `item_merged`; `busy_ms`, the part of it in which a turn of
+any item ran; and `busy_share`, the one over the other. It is unknown
+before the phase's first merge.
+
+`by_seats_running` and `waiting_to_merge` say what each further seat
+added to the phase, from the log alone. A writing seat is one the log
+has claim an item, in any phase, since a seat's role is not in the log.
+A run goes from its `run_started` to its seat's next `run_stopped`, at
+that event's `ended_at` where it has one, or to the seat's next
+`run_started` where no stop lies between, or to the last event of the
+log. The phase's time is from the first to the last event of each of
+its openings, so an open phase is measured to the last thing recorded.
+
+- `by_seats_running` has a row for each number of writing seats with a
+  run going, the fewest first: `seats`, the number, 0 for the time none
+  ran; `ms`, the time the phase spent at it; `merged`, the items whose
+  `item_merged` was recorded while that many ran, a run that starts or
+  ends at that very time among them; and `merged_per_hour`, `merged` for
+  each hour of `ms`, to a hundredth, unknown where no time was spent at
+  the number. A number with no time and no merge has no row. ris merges
+  a handed-over item with no agent running, so a merge may be counted at
+  fewer seats than built it.
+- `waiting_to_merge` has, for each writing seat with a run going while
+  the phase was open, `running_ms`, that time; `waiting_ms`, the part of
+  it in which an item the seat held was done and waiting to merge; and
+  `share`, the second as a fraction of the first, to a hundredth. An
+  item waits from its `item_done` to the next event that merges it,
+  refuses its merge or takes it out of that state (`item_merged`,
+  `merge_refused`, `item_ready`, `item_blocked`, `item_claimed`, another
+  `item_done`, `item_superseded`, `items_retired`), and its wait is that
+  of the seat whose `item_claimed` came before the `item_done`.
 
 ## The schema
 

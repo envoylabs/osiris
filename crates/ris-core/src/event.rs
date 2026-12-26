@@ -190,6 +190,15 @@ pub enum Structure {
         item: ItemId,
         commit: CommitHash,
     },
+    /// A merge is about to rebase the seat's `commit` onto `onto`, the
+    /// tip of the branch merges land on, in the seat's worktree. Written
+    /// before the rebase starts, so a rebase left unfinished by a merge
+    /// that was cut is told from one the seat started itself.
+    MergeRebasing {
+        item: ItemId,
+        commit: CommitHash,
+        onto: CommitHash,
+    },
     ItemMerged {
         item: ItemId,
         commit: CommitHash,
@@ -277,6 +286,11 @@ pub enum Structure {
     /// `process` is the process that runs the agent and waits for it,
     /// as it named itself, a record that nothing signals by; absent on
     /// events written before it existed, which keep their hash.
+    /// `at_reset` is true for a run the supervisor started because the
+    /// time the seat's previous stop recorded for its usage limit to
+    /// reset (`resets_at`, or `held_back_until`) had come; absent where
+    /// false, and on events written before it existed, which keep their
+    /// hash.
     RunStarted {
         seat: AgentName,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -285,11 +299,55 @@ pub enum Structure {
         holding: Vec<ItemId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         process: Option<Process>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        at_reset: bool,
     },
     /// The seat's agent stopped, with its exit status when it had one.
+    /// `resets_at` is when the agent tool's usage limit resets, in
+    /// milliseconds since the Unix epoch, for a run that stopped on that
+    /// limit where the tool gave a time that names one instant; absent
+    /// otherwise, and on events written before it existed, which keep
+    /// their hash. `ended_at` is when the run ended, in milliseconds
+    /// since the Unix epoch, for a stop recorded after the run's process
+    /// was gone, where the event's own time is when it was recorded;
+    /// absent for a stop recorded as the run ended, whose event's time is
+    /// its end, and on events written before it existed, which keep their
+    /// hash. `held_back_until` is, for a run that stopped while its
+    /// seat held back near its usage limit (a share of a usage window at
+    /// the threshold the person set for the seat), when the last window
+    /// that held it resets, in the same unit; absent otherwise, and on
+    /// events written before it existed, which keep their hash.
+    /// `unreachable` says that the run ended because its agent tool
+    /// could not reach its service, as the tool's adapter read the run's
+    /// result; left out where it did not, and read as not so on events
+    /// written before it existed, which keep their hash.
     RunStopped {
         seat: AgentName,
         status: Option<i32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resets_at: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ended_at: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        held_back_until: Option<u64>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unreachable: bool,
+    },
+    /// `seat` began to hold back near its usage limit: a run of it
+    /// started or stopped holding back where the log had it holding back
+    /// no longer, or never. `until` is when the last window that held it
+    /// resets, as that start or stop gave it, in milliseconds since the
+    /// Unix epoch. Written once for each hold, with the `RunStarted` or
+    /// `RunStopped` that found it, and not again while the hold lasts.
+    HoldBegan {
+        seat: AgentName,
+        until: u64,
+    },
+    /// `seat`, which the log had holding back (`HoldBegan`), no longer
+    /// holds back: a run of it started, or stopped, with no window
+    /// holding it. Written once, with that `RunStarted` or `RunStopped`.
+    HoldEnded {
+        seat: AgentName,
     },
     /// What a seat's run used, as its agent tool reported it, written
     /// with the `RunStopped` of a run whose output reports any use.
@@ -314,6 +372,58 @@ pub enum Structure {
     /// start clears it.
     SetupFault {
         seat: AgentName,
+    },
+    /// ris kept the work `seat` left unfinished when its run ended on its
+    /// agent tool's usage limit while it held `item`: `commit`, which ris
+    /// made and which is no item's commit, at the tip of the branch
+    /// named for the item. It holds what the seat had committed and the
+    /// changed and new files of its worktree; with `left_unmerged`, the
+    /// worktree held an unfinished rebase or unmerged paths, which stay
+    /// there, and the commit holds only what the seat's branch held. The
+    /// latest for an item stands, until the item merges, is retired or is
+    /// superseded. `keeps` is the checkpoint of the item made before it,
+    /// where `commit` has that one as its second parent: the commit's own
+    /// tree holds that one's work only where `seat` had taken it in. It
+    /// is left out where the commit keeps none, as an event written
+    /// before the key existed has none.
+    CheckpointMade {
+        item: ItemId,
+        seat: AgentName,
+        commit: CommitHash,
+        left_unmerged: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        keeps: Option<CommitHash>,
+    },
+    /// ris made no checkpoint of the work `seat` left unfinished on
+    /// `item` when its run ended on a usage limit: the text part carries
+    /// `why`. A checkpoint made before it still stands.
+    CheckpointRefused {
+        item: ItemId,
+        seat: AgentName,
+    },
+    /// `seat`, holding `item`, put the work of the item's checkpoint
+    /// `commit` in its worktree, uncommitted, with that of the checkpoint
+    /// `commit` keeps where it keeps one. A checkpoint made of that
+    /// worktree afterwards holds that work in its own tree, and keeps
+    /// nothing of `commit`.
+    CheckpointTaken {
+        item: ItemId,
+        seat: AgentName,
+        commit: CommitHash,
+    },
+    /// ris took `item` from `seat`, which had it claimed, for another
+    /// seat to take: the seat's run ended on its agent tool's usage
+    /// limit, which resets further off than the project waits for, or at
+    /// a time not known (`resets_at`, milliseconds since the Unix epoch,
+    /// left out where not known). The text part carries `files`, the
+    /// files the item's checkpoint changes, a line each, and `words`, the
+    /// last of the seat's own words in that run, each where recorded. An
+    /// `item_ready` follows it, which returns the item to ready.
+    ItemPassedOn {
+        item: ItemId,
+        seat: AgentName,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resets_at: Option<u64>,
     },
     /// The person changed the harness's configuration with one of its
     /// commands: a seat's binding or an allow list. It names the
@@ -474,11 +584,15 @@ pub enum Structure {
     /// then had, against the points of the standard that only a reader
     /// checks. `failed` is the points it fails; with none, it passed.
     /// The finding for a failed one is the `MessageSent` written with
-    /// this. A case attached after it is not read by it.
+    /// this, whose id is `finding`: absent on a passed reading, and on
+    /// events written before it existed, which keep their hash. A case
+    /// attached after it is not read by it.
     DecisionRead {
         decision: DecisionId,
         by: AgentName,
         failed: Vec<ReaderPoint>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        finding: Option<MessageId>,
     },
     /// `ris` refused a substantive decision as `by` raised it, for the
     /// points of the standard a program checks that it failed. Nothing
@@ -592,6 +706,20 @@ impl Event {
     /// One text field, if the event still has its text.
     pub fn text_field(&self, name: &str) -> Option<&Text> {
         self.text.as_ref()?.get(name)
+    }
+
+    /// For a `run_stopped`, its seat and when the run ended, in
+    /// milliseconds since the Unix epoch: the event's `ended_at` for a
+    /// stop recorded after the run's process was gone, and otherwise the
+    /// event's own time, which for a stop recorded as the run ended is
+    /// that end. `None` for any other event.
+    pub fn run_ended(&self) -> Option<(&AgentName, u64)> {
+        match &self.structure {
+            Structure::RunStopped { seat, ended_at, .. } => {
+                Some((seat, ended_at.unwrap_or(self.at)))
+            }
+            _ => None,
+        }
     }
 }
 

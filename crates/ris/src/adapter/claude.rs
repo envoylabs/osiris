@@ -10,7 +10,7 @@ use ris_core::ids::ItemId;
 use itertools::Itertools;
 use serde_json::{Value, json};
 
-use super::{Adapter, Inputs, Used, json_lines, tool_line};
+use super::{Adapter, Inputs, Record, Used, json_lines, tool_line};
 
 mod usage;
 use crate::config::{ChecksConfig, Role, RunnerConfig};
@@ -64,6 +64,10 @@ impl Adapter for Claude {
         render_line(line)
     }
 
+    fn record(&self, line: &str) -> Record {
+        record(line)
+    }
+
     fn run_end(&self, text: &str) -> RunEnd {
         run_end(text)
     }
@@ -94,6 +98,10 @@ impl Adapter for Claude {
 
     fn run_usage(&self, text: &str, holding: &BTreeSet<ItemId>) -> Option<Used> {
         run_usage(text, holding)
+    }
+
+    fn usage_windows(&self, line: &str) -> Option<Vec<crate::usage_windows::Window>> {
+        usage_windows(line)
     }
 }
 
@@ -272,6 +280,9 @@ pub fn render_line(line: &str) -> Option<String> {
     let Ok(v) = serde_json::from_str::<Value>(line) else {
         return Some(line.to_owned());
     };
+    if let Some(info) = rate_limit_info(&v) {
+        return rate_limit(info);
+    }
     match v["type"].as_str() {
         Some("assistant") => {
             let parts: Vec<String> = blocks(&v["message"])
@@ -296,8 +307,32 @@ pub fn render_line(line: &str) -> Option<String> {
             v["subtype"].as_str().unwrap_or("result")
         )),
         Some("user" | "system") => None,
-        Some("rate_limit_event") => rate_limit(&v["rate_limit_info"]),
         _ => Some(line.to_owned()),
+    }
+}
+
+/// What one line of Claude Code's stream JSON is: an `assistant`
+/// message whose blocks hold text and no `tool_use` is what the agent
+/// said, its text blocks joined; a `result` ends the run; anything else
+/// is other.
+pub fn record(line: &str) -> Record {
+    let Ok(v) = serde_json::from_str::<Value>(line) else {
+        return Record::Other;
+    };
+    match v["type"].as_str() {
+        Some("result") => Record::End,
+        Some("assistant") if !blocks(&v["message"]).any(|c| c["type"] == "tool_use") => {
+            let said: Vec<&str> = blocks(&v["message"])
+                .filter(|c| c["type"] == "text")
+                .filter_map(|c| c["text"].as_str())
+                .collect();
+            if said.is_empty() {
+                Record::Other
+            } else {
+                Record::Said(said.join("\n"))
+            }
+        }
+        _ => Record::Other,
     }
 }
 
@@ -316,8 +351,8 @@ fn rate_limit(info: &Value) -> Option<String> {
         Some("allowed") => None,
         Some("allowed_warning") => Some(match info["utilization"].as_f64() {
             Some(used) => format!(
-                "! near the usage limit: {:.0}% of the {limit} limit used",
-                used * 100.0
+                "! near the usage limit: {}% of the {limit} limit used",
+                crate::usage_windows::whole_percent(used)
             ),
             None => format!("! near the usage limit: the {limit} limit"),
         }),
@@ -333,13 +368,29 @@ fn rate_limit(info: &Value) -> Option<String> {
 /// whose `type` is `result`. A usage limit is an error result whose
 /// text says the limit was hit, as Claude Code writes it ("You've hit
 /// your 5-hour limit · resets 3:20am (UTC)"); the reset time
-/// is the text after "resets".
+/// is the text after "resets", and as a time [`rejected_reset`].
+///
+/// A run that ended because the tool could not reach its service is an
+/// error result whose `api_error` is `connection_failed`, which Claude
+/// Code writes after its own retries (lines of type `system`, subtype
+/// `api_retry`). Seen in this project's run files to 2026-12-24:
+/// `"is_error":true,...,"api_error_status":null,"api_error":
+/// "connection_failed","result":"API Error: Can't reach the API server —
+/// check your internet or DNS (ENOTFOUND)"`. It is read from that field
+/// and not from the words of the result. The same files hold one other
+/// `api_error` of an error that is no usage limit, `no_response` ("API
+/// Error: No response from API (waited 3m, then 10m on the retry)"),
+/// seen once: whether the service could be reached then is not known, so
+/// it is read as an error of another kind.
 pub fn run_end(text: &str) -> RunEnd {
     let Some(result) = json_lines(text).rev().find(|v| v["type"] == "result") else {
         return RunEnd::NoResult;
     };
     if result["is_error"] != true {
         return RunEnd::Finished;
+    }
+    if result["api_error"] == "connection_failed" {
+        return RunEnd::Unreachable;
     }
     let said = result["result"].as_str().unwrap_or("");
     let lower = said.to_lowercase();
@@ -350,10 +401,69 @@ pub fn run_end(text: &str) -> RunEnd {
             .map(|from| said[from..].trim().trim_end_matches('.'))
             .filter(|r| !r.is_empty())
             .map(str::to_owned);
-        RunEnd::UsageLimit { resets }
+        RunEnd::UsageLimit {
+            resets,
+            resets_at: rejected_reset(text),
+        }
     } else {
         RunEnd::Error
     }
+}
+
+/// When the limit that stopped a run resets, from its whole output
+/// `text`, in milliseconds since the Unix epoch: the `resetsAt` of the
+/// last `rate_limit_event` whose `status` is `rejected`, which Claude
+/// Code gives in seconds since the epoch (seen in runs:
+/// `"status":"rejected","resetsAt":1794540000`). `None` where no such
+/// line carries one.
+pub fn rejected_reset(text: &str) -> Option<u64> {
+    json_lines(text).rev().find_map(|v| {
+        let info = rate_limit_info(&v).filter(|info| info["status"] == "rejected")?;
+        millis(&info["resetsAt"])
+    })
+}
+
+/// The `rate_limit_info` of a line of Claude Code's stream JSON whose
+/// `type` is `rate_limit_event`; `None` for any other line. The one
+/// place that event is told apart, for the reset of a limit that stopped
+/// a run ([`rejected_reset`]), the account's usage windows
+/// ([`usage_windows`]) and the line shown for it ([`render_line`]).
+fn rate_limit_info(v: &Value) -> Option<&Value> {
+    (v["type"] == "rate_limit_event").then(|| &v["rate_limit_info"])
+}
+
+/// A time Claude Code gives in seconds since the Unix epoch, as
+/// `resetsAt` is, in milliseconds since the epoch.
+fn millis(seconds: &Value) -> Option<u64> {
+    seconds.as_u64()?.checked_mul(1000)
+}
+
+/// The account's usage windows as one line of a run's output reports
+/// them: the `unifiedWindows` of a `rate_limit_event`, an object holding
+/// a record for each window under Claude Code's own name for it, with
+/// its `utilization` as a fraction and its `resetsAt` (seen in this
+/// project's run files to 2026-12-24: `"unifiedWindows":{"five_hour":
+/// {"utilization":0.37,"resetsAt":1798143000,"status":"allowed"},
+/// "seven_day":{...}}`, with `seven_day_overage_included` beside them on
+/// the runs of some models). The windows are given by name, in the
+/// order of their names; one with no `utilization` is left out. `None`
+/// for a line that is no such event, or whose event holds no window.
+pub fn usage_windows(line: &str) -> Option<Vec<crate::usage_windows::Window>> {
+    let v = serde_json::from_str::<Value>(line).ok()?;
+    let windows: Vec<_> = rate_limit_info(&v)?["unifiedWindows"]
+        .as_object()?
+        .iter()
+        .filter_map(|(name, w)| {
+            Some(crate::usage_windows::Window {
+                name: name.clone(),
+                used: w["utilization"].as_f64()?,
+                resets_at: millis(&w["resetsAt"]),
+                length_mins: None,
+            })
+        })
+        .sorted_by(|a, b| a.name.cmp(&b.name))
+        .collect();
+    (!windows.is_empty()).then_some(windows)
 }
 
 /// The model a run used, from its output `text`: the `model` of the

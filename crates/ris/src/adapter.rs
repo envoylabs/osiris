@@ -37,6 +37,20 @@ pub fn json_lines(text: &str) -> impl DoubleEndedIterator<Item = serde_json::Val
         .filter_map(|line| serde_json::from_str(line).ok())
 }
 
+/// What one line of a run's output is, by the record's own type as the
+/// tool writes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Record {
+    /// What the agent said, in its own words, with no tool used in the
+    /// same record.
+    Said(String),
+    /// The record that ends the run: the tool's result, or the end of
+    /// its turn.
+    End,
+    /// Anything else: a tool used, an error, a line not understood.
+    Other,
+}
+
 /// A tool's use as a line of a run's text, the same for every tool:
 /// `→ NAME DETAIL`, the tool's name in the drill's terms
 /// (`crate::drill`) and what it was given, or `→ NAME` where there is
@@ -247,6 +261,15 @@ pub fn item_calls(line: &str) -> Vec<ItemCall> {
 /// settings for the tool.
 pub const DEFAULT_REASONING: &str = "medium";
 
+/// How an adapter asks its tool for the account's usage windows apart
+/// from a run (`Adapter::usage_asker`): given the tool's program and how
+/// long the asking may take, the windows the tool gave, or the tool's
+/// words, or what went wrong, where it gave none.
+pub type UsageAsker = fn(
+    program: &str,
+    bound: std::time::Duration,
+) -> Result<Vec<crate::usage_windows::Window>, String>;
+
 /// One agent tool, as the runner drives it and reads it.
 pub trait Adapter: Sync {
     /// The name a seat's `runner` field picks this adapter by, and the
@@ -273,6 +296,10 @@ pub trait Adapter: Sync {
     /// was used, anything not understood shown as it is; `None` for a
     /// bookkeeping line with nothing to read.
     fn render_line(&self, line: &str) -> Option<String>;
+
+    /// What one line of a run's output is, as the last line of a run
+    /// that stopped is read (`crate::runner::last_line`).
+    fn record(&self, line: &str) -> Record;
 
     /// How a run ended, from its whole output.
     fn run_end(&self, text: &str) -> RunEnd;
@@ -321,6 +348,23 @@ pub trait Adapter: Sync {
     /// counted as worked from its first message; `None` where the output
     /// reports no use at all.
     fn run_usage(&self, _text: &str, _holding: &BTreeSet<ItemId>) -> Option<Used> {
+        None
+    }
+
+    /// The usage windows of the seat's account, as one line of a run's
+    /// output reports them, each under the tool's own name for it;
+    /// `None` for a line that reports none. Always `None` for a tool
+    /// whose output never reports them.
+    fn usage_windows(&self, _line: &str) -> Option<Vec<crate::usage_windows::Window>> {
+        None
+    }
+
+    /// How the seat's account's usage windows are asked of the tool
+    /// apart from a run, for a tool whose run output does not report
+    /// them (`crate::usage_ask`); `None` for a tool that is not asked.
+    /// That there is one is also how a claim knows to wait for its
+    /// answer.
+    fn usage_asker(&self) -> Option<UsageAsker> {
         None
     }
 

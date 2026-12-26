@@ -60,6 +60,30 @@ assumptions through a manifest.
    Final facts change only by an explicit new decision that supersedes
    them, never by being edited in place.
 
+4. **An interruption is an ordinary event, and ris comes back from one
+   by itself.** A person working with seats closes the machine's lid at
+   the end of a day or for a meeting, and loses the network while
+   travelling, while seats are in the middle of runs, builds and
+   merges. Any process ris starts or is run by can be cut at any
+   moment: the agent tool, a check, a command of ris, the process that
+   started a run. After a cut:
+   - nothing finished is lost;
+   - `ris status` tells the truth about every seat with nothing done by
+     the person first: a run whose process is gone is not running, and
+     where no supervisor is left to start a seat again, it says so;
+   - a seat started again reads what it has in hand and what comes
+     next; and
+   - the command that was cut, run again, comes to the same end.
+
+   Nothing that records the end of a process is trusted to run, since a
+   cut process records nothing: what reads a seat's state asks the
+   operating system whether the process holding the run is still there,
+   and the supervisor records the stop of a run, or the leaving of a
+   merge, whose process is gone. `crates/ris/tests/cut.rs` cuts a seat's
+   work at each point it passes and holds the four statements there; a
+   point where one does not yet hold is listed in it with the item that
+   fixes it, and the list only shrinks.
+
 ## The cost model
 
 The model is an anchoring design's: one commitment per window covers
@@ -509,7 +533,12 @@ enum Structure {                              // an event's structural part
     ItemsRetired { items },                   // out of the work for good, with nothing to replace them
     ActionRaised { action, by, blocks, informs }, ActionCheckSet { action },
     ActionDone { action, evidence },
-    RunStarted { seat, by? }, RunStopped { seat, status },
+    RunStarted { seat, by?, holding, process?, at_reset? }, // at_reset: started because its limit's reset had come
+    RunStopped { seat, status, resets_at?, ended_at?, held_back_until?, unreachable? },
+    HoldBegan { seat, until }, HoldEnded { seat }, // a seat began, or ended, holding back near its usage limit
+    CheckpointMade { item, seat, commit, left_unmerged, keeps }, // ris kept a limit-stopped seat's unfinished work on a branch
+    CheckpointRefused { item, seat },         // no checkpoint was made, with why
+    ItemPassedOn { item, seat, resets_at? },  // ris took the item from a limit-stopped seat; an ItemReady follows
     RunUsed { seat, run, usage },             // what a run used, and its tokens given to the items it worked
     SetupFault { seat },                      // a seat's sandbox or permissions lack something
     ConfigChanged { command },                // a command of the person's changed the configuration
@@ -524,11 +553,12 @@ enum Structure {                              // an event's structural part
     FollowUpTaken { decision, by }, FollowUpReturned { decision, by },
     FollowedUp { decision, by, items },       // the items that carry it, or none, with why
     DecisionExplained { decision, by, pros, cons },
-    DecisionRead { decision, by, failed },    // an auditor's reading of it with its case; no point failed is a pass
+    DecisionRead { decision, by, failed, finding? },  // an auditor's reading of it with its case; no point failed is a pass; finding is the message a failed one sent
     DecisionRefused { by, points },           // a substantive decision refused as raised, for how it was written
     CheckStarted { item, check, stage },      // of ris done or of a merge; its CheckRan follows
     CheckRan { item, check, passed, evidence },
     MergeChecked { item, commit },            // a merge passed the commit, before the branch moves
+    MergeRebasing { item, commit, onto },     // a merge is about to rebase the seat's commit onto the phase tip
     MessageSent { message, from, to, kind, about },
 }
 ```
@@ -668,7 +698,91 @@ Functional core, imperative shell; hexagonal between components.
   claim, which it names), finished with an item in hand (one it
   claimed, or one it finished that has not merged), paused by the
   person, a setup fault, or the agent tool's usage limit with the time
-  it resets.
+  it resets when the tool supplies one. A usage-limit stop leaves the
+  claim and worktree with their seat. Where the tool gives the reset
+  as a time that names one instant, the stop records it in the log
+  (`run_stopped`'s `resets_at`), and the supervisor starts the same
+  seat again once that time comes, where `[runner] wait_for_work` is
+  on; `ris status` says when. Where it gives none, a manual restart is
+  needed, and `ris summary` gives the command to run after the reset.
+  A run that ended because its agent tool could not reach its service
+  is told apart from an error of another kind: the adapter reads it
+  from the run's result (for Claude Code, an error result whose
+  `api_error` is `connection_failed`; what the OpenAI CLI prints for
+  it has not been seen, so such a run of it is read as an error), and
+  the stop records it (`run_stopped`'s `unreachable`). Only the agent
+  tool knows where its service is, so the attempt to reach it again is
+  a run of the seat: the supervisor starts the seat again a minute
+  after the stop, where `[runner] wait_for_work` is on, and after each
+  further run in a row that ends the same way waits twice as long, to
+  thirty minutes at most. After 25 such runs in a row (ten hours of
+  waits) nothing starts it but `ris up`, which gives it its attempts
+  anew. The seat keeps its claim and its worktree throughout, and
+  `ris status` says when the next start is.
+  A run that ends on the limit while its seat has an item in hand of
+  which no commit stands to be read (one it claimed, or one it
+  finished whose merge was refused; `checkpoint::due`, from the log and
+  never from the worktree)
+  leaves a checkpoint: the process that ran it (`ris seat start`)
+  commits what the seat had committed and its worktree's changed and
+  new files to the branch `checkpoint/I-n`, with git and with no
+  agent, through an index of its own, so the seat's branch, worktree
+  and index stay as they are. The commit carries no `Item:` trailer,
+  so no merge takes it, and it passes the scan a merge runs on a
+  commit or is not made. With a rebase unfinished or unmerged paths
+  in the worktree, no unmerged path is committed: the checkpoint
+  holds what the seat's branch held and says so. The log records it
+  (`checkpoint_made`, or `checkpoint_refused` with why); the latest
+  for an item stands, the item's brief, `ris show` and `ris status`
+  name it, and the branch is removed when the item merges.
+  A seat's binding may set `hold_back`, a share of each usage window
+  its tool reports at which the seat holds back (`crate::hold_back`):
+  the commands by which it takes new work are refused, what it holds it
+  finishes, a run that stops while it holds back records when the
+  windows reset (`run_stopped`'s `held_back_until`), and the supervisor
+  starts no seat that holds back until then, and that one at that time.
+  The log records each hold once, as it begins and as it ends
+  (`hold_began`, `hold_ended`, written with the run's start or stop
+  that changes it), and `ris metrics` counts them by seat with their
+  length. A seat with an item in hand is still started while it holds
+  back, to finish it (`hold_back::finishes`).
+  The windows are the tool's, under the tool's own names, and ris
+  holds no list of them (`crate::usage_windows`). The process that
+  follows a run keeps each seat's latest report, and that one alone,
+  in a file under `.osiris/usage/`; the log records none, since a long
+  run reports hundreds of times. Claude Code writes its windows in the
+  run's output. The OpenAI agent CLI's output gives none, so the same
+  process asks that tool's app server (`codex app-server`, JSON-RPC
+  over stdio; `crate::usage_ask`), outside the seat's sandbox: as the
+  run starts and each time the log has the seat put an item down, on
+  the moves of the log and by no timer. A command by which such a seat
+  takes new work waits, within a bound, for the asking that follows
+  the item it put down. Where the tool gives no report, the one before
+  is removed, nothing holds the seat back, and `ris status` gives the
+  tool's words.
+  Where `[runner] pass_on_after` gives a length (`30m`, `2h`; off
+  unless set), and the limit resets further off than it or at a time
+  not known, the same process then passes the item on
+  (`crate::pass_on`): it records `item_passed_on`, with the files the
+  checkpoint changes and the last of the seat's own words, and the
+  item returns to ready for any seat of its role to claim, its brief
+  naming the checkpoint and giving that note with the item's check
+  runs. The seat that claims it takes the checkpoint's work into its
+  worktree with `ris checkpoint take I-n`, a squash, and the log
+  records it (`checkpoint_taken`): git keeps no trace of a squash, and
+  two trees cannot tell work taken in and then changed from work
+  written apart, so the log is what says a worktree holds a
+  checkpoint's work (`checkpoint::held`: ris made the checkpoint of
+  that worktree, or the seat took it in, and the item was not passed
+  on from the seat since). A checkpoint made of a worktree that holds
+  the standing one has that work in its tree and one parent. One made
+  of a worktree that does not, while the standing one is not in its
+  branch's history, keeps that one as its second parent and records it
+  (`checkpoint_made`'s `keeps`), and the command takes the kept one in
+  after the standing one. The seat's worktree is put back on the phase branch, and a
+  handoff tells it so at its next start. Only where nothing is lost:
+  every item the seat holds is claimed and its checkpoint at this stop
+  holds the whole worktree, and phase branches are on.
 - **The supervisor:** one process for a project, `ris supervise`, is
   the only thing that starts a seat's run (D-238). `ris up` writes to
   the log which seats the person brought up (`seat_up`) and starts the
@@ -702,7 +816,23 @@ Functional core, imperative shell; hexagonal between components.
   wait for something that has come since (a finished item's merge
   refused, the decision or the item one set aside waits on taken or
   merged, a message about one or to the seat), or that stopped with an
-  item in hand its run did not start with, once (`crate::hand`). No rule starts
+  item in hand its run did not start with, once (`crate::hand`).
+  *Limit reset* starts again a seat whose latest stop records when its
+  usage limit, or the windows that held it back, reset, once that time
+  has come; and *reach* starts again, after a wait that lengthens, a
+  seat whose latest stop records that its tool could not reach its
+  service. Both hold where `[runner] wait_for_work` is on, the phase
+  open now was open at that stop, and no pause or failed start of the
+  seat is recorded since; until the time comes the supervisor looks
+  again at it, and at least once a minute, and does not end. A start
+  by *limit reset* is recorded on the run (`run_started`'s
+  `at_reset`), so that `ris metrics` counts the starts at a usage
+  limit's reset from the log. *Gone merge* records that a merge whose process
+  is gone left the line of merges, so that those behind it are made;
+  and *check failed* starts an auditor where a check that runs after
+  merges failed on the phase's work. A seat that holds back near its
+  usage limit is started by any rule while it has an item in hand, and
+  by none until its hold ends where it has nothing. No rule starts
   a paused or running seat, and a pause ends a seat's wait and takes
   back its bringing up, so that once resumed it is started again by
   `ris up` and not by the resume. A start that fails before its run is
@@ -721,7 +851,15 @@ Functional core, imperative shell; hexagonal between components.
   the item's checks and merge without an agent, so this work can keep
   the supervisor up after the seat's session ends. The last merge can
   make an after-merge check due and put the phase reviews in the
-  auditor's queue. When the
+  auditor's queue. Each process that does the work with nobody at the
+  machine (a seat's run, the worker of an item handed over, a run of
+  the after-merge checks) holds the system's guard against idle sleep
+  for as long as it lives (`awake`): a port with one adapter for each
+  system, `caffeinate` on macOS, started with the process's id and
+  ending after it, so nothing stops or records it. `[runner]
+  keep_awake = false` turns it off, and `ris up` says where the machine
+  is not kept awake. A sleep begun for another cause, a closed lid
+  among them, is outside it. When the
   supervisor meets an event of a kind it does not know, it hands itself
   over to the installed ris (`newer`), which carries on from the log. `ris
   status` and `ris summary` say whether it is alive, and where it is not

@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 
 use itertools::Itertools;
 use ris_core::command::{Command, apply, seal};
-use ris_core::event::{Event, Salt};
-use ris_core::ids::{Actor, AgentName, PhaseId};
+use ris_core::event::{Event, Salt, Structure};
+use ris_core::ids::{Actor, AgentName, ItemId, PhaseId};
 use ris_core::primitives::Phase;
 use ris_core::refusal::{Refusal, refused};
 use ris_core::state::State;
@@ -129,6 +129,13 @@ pub enum CliError {
         role: crate::config::Role,
         what: &'static str,
     },
+    /// The seat holds back near its usage limit (`crate::hold_back`), and
+    /// the command would take new work: a claim, a follow-up, an
+    /// auditor's queue. A refusal, of the kind `refused`, exit status 2.
+    HeldBack {
+        seat: String,
+        held: crate::hold_back::Held,
+    },
     /// Two writers kept colliding; the caller may retry.
     Contended,
     /// The exit scan found something in a commit or in files. Exit
@@ -197,7 +204,7 @@ impl CliError {
     pub fn kind(&self) -> crate::schema::ErrorKind {
         use crate::schema::ErrorKind;
         match self.cause() {
-            CliError::Refused(_) => ErrorKind::Refused,
+            CliError::Refused(_) | CliError::HeldBack { .. } => ErrorKind::Refused,
             CliError::Leak { .. } => ErrorKind::Leak,
             CliError::RoleForbids { .. } => ErrorKind::RoleForbids,
             CliError::CheckFailed { .. } => ErrorKind::CheckFailed,
@@ -318,6 +325,18 @@ impl std::fmt::Display for CliError {
                     ))
                 )
             }
+            Self::HeldBack { seat, held } => write!(
+                f,
+                "{}",
+                refused(format_args!(
+                    "{seat} is {}, and takes no new work until {}\n  next: end the session: \
+                     what you hold you still finish and hand over (done, merge, release, a \
+                     review, a message, a decision), and ris starts {seat} again once the \
+                     window resets",
+                    crate::hold_back::said(held),
+                    crate::status::clock(held.until)
+                ))
+            ),
             Self::Contended => write!(f, "the log kept moving under this command; try again"),
             Self::Leak { what, hits } => {
                 writeln!(
@@ -480,7 +499,6 @@ impl Loaded {
 /// whatever asks which events a phase holds, or which phase an event is
 /// in, asks here.
 pub fn phase_spans(log: &[Event]) -> Vec<(PhaseId, std::ops::Range<usize>)> {
-    use ris_core::event::Structure;
     log.iter()
         .enumerate()
         .filter_map(|(o, e)| match &e.structure {
@@ -514,6 +532,15 @@ pub fn during(log: &[Event], phase: PhaseId) -> impl Iterator<Item = &Event> {
         .into_iter()
         .filter(move |(p, _)| *p == phase)
         .flat_map(move |(_, span)| &log[span])
+}
+
+/// The seat that last claimed `item` in the events `before`: the seat
+/// that holds it, or held it last, at that point of the log.
+pub fn claimer(before: &[Event], item: ItemId) -> Option<&AgentName> {
+    before.iter().rev().find_map(|e| match &e.structure {
+        Structure::ItemClaimed { item: i, agent } if *i == item => Some(agent),
+        _ => None,
+    })
 }
 
 /// The phase each event of `log` was written in ([`phase_spans`]), by
@@ -952,8 +979,12 @@ fn git_path(dir: &Path, args: &[&str]) -> Option<PathBuf> {
 
 /// The shell's clock: milliseconds since the Unix epoch.
 pub fn now_millis() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    millis_of(std::time::SystemTime::now())
+}
+
+/// A time as milliseconds since the Unix epoch; 0 for a time before it.
+pub fn millis_of(at: std::time::SystemTime) -> u64 {
+    at.duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
 }

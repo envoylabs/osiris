@@ -48,10 +48,39 @@
 //!   (`crate::after_merge::failed_after`): it reads the failure and
 //!   takes it to the merge at fault. Not while it runs or is paused, nor
 //!   where a start of it failed since its latest run stopped.
+//! - [`Rule::LimitReset`]: a seat whose latest run stopped on its agent
+//!   tool's usage limit, with the time the limit resets recorded on the
+//!   stop, is started again once that time has come
+//!   ([`restart`]), where `[runner] wait_for_work` is on. Until then
+//!   the supervisor looks again at that time, or after [`RESET_LOOK`]
+//!   where that is sooner, and does not end. Not
+//!   while it runs, is paused or its work runs, nor where a start of it
+//!   failed since that stop, nor with no phase open or once the phase it
+//!   stopped in has closed. A reset no later than the stop itself is
+//!   read as none, so that a time the tool gives wrongly does not start
+//!   the seat again and again. A run that stopped while its seat held
+//!   back near its usage limit (`crate::hold_back`) records when the
+//!   windows that held it reset (`held_back_until`), and is started
+//!   again then by this rule in the same way.
+//! - [`Rule::Reach`]: a seat whose latest run ended because its agent
+//!   tool could not reach its service, as its stop records, is started
+//!   again after a wait, under the conditions of [`Rule::LimitReset`]
+//!   and looked at again as for it ([`restart`]). Only the agent tool
+//!   knows where its service is and how it is reached, so the attempt to
+//!   reach it is a run of the seat: one that cannot reach it ends as the
+//!   last did, and the next waits longer ([`reach_wait`]), up to
+//!   [`REACH_ATTEMPTS`] such runs in a row, after which the seat waits
+//!   for the person.
 //!
 //! A seat is started only by one of these, and only where the
 //! configuration says `ris up` starts it (`start`, true unless the seat
-//! is attended).
+//! is attended). A seat that holds back near its usage limit
+//! ([`Looks::held`]) finishes what it has and takes no new work: while it
+//! has an item in hand that waits for it (`crate::hold_back::finishes`),
+//! any of them starts it, so that a refused merge or a failed check of
+//! that item is fixed; with none, as where its one item is handed over
+//! and waits for its merge, none of them does until its hold ends, and
+//! the supervisor looks again then, with every rule.
 //!
 //! Beside the seats, the supervisor starts a run of the checks that run
 //! after merges (`ris after-merge`, [`Act::RunAfterMerge`]) where one of
@@ -73,6 +102,42 @@ use crate::wait::{Next, Since};
 /// looks again whether the run's process is still there.
 pub const RUN_LOOK: Duration = Duration::from_secs(2);
 
+/// The longest the supervisor goes, while a seat waits for its usage
+/// limit to reset, before it looks again at the time ([`Rule::LimitReset`]).
+/// The wait is measured on `std::time::Instant`, and whether that clock
+/// goes on while the machine sleeps is not established here; a reset
+/// hours off is therefore looked at again at most this far apart, so
+/// that a lid closed in between delays the start by no more than this.
+pub const RESET_LOOK: Duration = Duration::from_secs(60);
+
+/// How long after a run that could not reach its service the seat is
+/// started again, where it is the first such run in a row
+/// ([`Rule::Reach`], [`reach_wait`]).
+pub const REACH_FIRST: Duration = Duration::from_secs(60);
+
+/// The longest wait between two runs in a row that could not reach
+/// their service ([`reach_wait`]).
+pub const REACH_LONGEST: Duration = Duration::from_secs(30 * 60);
+
+/// How many runs in a row that could not reach their service are each
+/// followed by another ([`reach_wait`]); after one more, the seat waits
+/// for the person. With [`REACH_FIRST`] and [`REACH_LONGEST`] the waits
+/// sum to ten hours and a minute.
+pub const REACH_ATTEMPTS: u32 = 24;
+
+/// How long the seat waits after run `nth` (from 1) of its runs in a
+/// row that could not reach their service, before it is started again:
+/// [`REACH_FIRST`] after the first and twice the last after each one
+/// more, no longer than [`REACH_LONGEST`]. `None` for no such run, and
+/// past [`REACH_ATTEMPTS`], where nothing starts it.
+pub fn reach_wait(nth: u32) -> Option<Duration> {
+    (1..=REACH_ATTEMPTS).contains(&nth).then(|| {
+        2u32.checked_pow(nth - 1)
+            .and_then(|times| REACH_FIRST.checked_mul(times))
+            .map_or(REACH_LONGEST, |wait| wait.min(REACH_LONGEST))
+    })
+}
+
 /// What has just happened, that the supervisor looks again at the seats
 /// for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,8 +146,8 @@ pub enum Happened {
     /// applied.
     Log,
     /// The time to look again ([`Plan::look_again`]) came with the log
-    /// as it was: only [`Rule::GoneRun`] and [`Rule::GoneMerge`] can
-    /// give anything new.
+    /// as it was: only [`Rule::GoneRun`], [`Rule::GoneMerge`],
+    /// [`Rule::LimitReset`] and [`Rule::Reach`] can give anything new.
     Time,
 }
 
@@ -96,6 +161,8 @@ pub enum Rule {
     Hand(Wake),
     GoneMerge,
     CheckFailed,
+    LimitReset,
+    Reach,
 }
 
 impl Rule {
@@ -106,6 +173,8 @@ impl Rule {
             Self::BroughtUp => "brought up by the person",
             Self::NewWork => "there is new work for it",
             Self::CheckFailed => "a check that runs after merges failed",
+            Self::LimitReset => "its usage limit has reset",
+            Self::Reach => "its agent tool could not reach its service, and tries again",
             Self::Hand(wake) => wake.said(),
             Self::GoneMerge => "its merge's process is gone",
         }
@@ -183,13 +252,21 @@ pub struct Seat {
 /// as the [`Loaded`] given held it (`crate::status::StopReason`; `None`
 /// when it has none). Each is asked only of a seat a rule needs
 /// it for. And of an item whose merge is in the line: whether the
-/// process of its merge is alive (`merging`).
+/// process of its merge is alive (`merging`). And the time of the look
+/// (`now`), in milliseconds since the Unix epoch, as the log keeps its
+/// times, which the time a seat is started again ([`restart`]) is held
+/// to. And of a seat, until when it holds back near its usage limit at
+/// that time (`held`, `crate::hold_back::now`), `None` where it does
+/// not: a seat that holds back is started until then only to finish an
+/// item it has in hand.
 pub struct Looks<'a> {
     pub alive: &'a dyn Fn(&AgentName) -> bool,
     pub working: &'a dyn Fn(&AgentName) -> bool,
     pub stopped: &'a Stopped<'a>,
     pub merging: &'a dyn Fn(ris_core::ids::ItemId) -> bool,
     pub after_merge: AfterMerge<'a>,
+    pub now: u64,
+    pub held: &'a dyn Fn(&AgentName) -> Option<u64>,
 }
 
 /// Why `seat`'s latest run stopped, with the log as the [`Loaded`] given
@@ -200,9 +277,13 @@ pub type Stopped<'a> = dyn Fn(&Loaded, &AgentName) -> Option<crate::status::Stop
 /// after `happened`: for each seat the first of its rules that gives an
 /// act ([`Rule::GoneRun`], then
 /// [`Rule::BroughtUp`], then [`Rule::CheckFailed`], then
-/// [`Rule::Hand`] and [`Rule::NewWork`], these two only where
-/// `wait_for_work`). Each seat is read once ([`Reading`]), and the
-/// acts, the look again and the end all come of that one reading.
+/// [`Rule::LimitReset`] or [`Rule::Reach`], [`Rule::Hand`] and
+/// [`Rule::NewWork`], these four only where `wait_for_work`). Each seat
+/// is read once ([`Reading`]), and the acts, the look again and the end
+/// all come of that one reading. The look again is the sooner of
+/// [`RUN_LOOK`], where something keeps it, and the first time a seat
+/// waits to be started again at ([`restart`]), or [`RESET_LOOK`] where
+/// that is sooner.
 /// `scope` is the project's spot-check scope, which the log as at a
 /// stop is read with.
 pub fn plan(
@@ -219,7 +300,7 @@ pub fn plan(
     let in_line = !line.asked.is_empty();
     let first: Vec<Reading> = seats
         .iter()
-        .map(|seat| Reading::first(l, seat, happened, looks))
+        .map(|seat| Reading::first(l, seat, wait_for_work, happened, looks))
         .collect();
     // When only the time came, no wait gives an act, and a wait is read
     // only to tell whether the supervisor ends: not where something else
@@ -253,50 +334,86 @@ pub fn plan(
     // work, so each is looked for again in time; after work that ran,
     // with every rule.
     let busy = |s: &Seat| busy_in(&readings, s);
-    let waiting = |s: &Seat| of(&readings, s).is_some_and(|r| r.wait.is_some());
-    let look_again = (in_line
+    let waiting =
+        |s: &Seat| of(&readings, s).is_some_and(|r| r.wait.is_some() || r.restart.is_some());
+    let run_look = (in_line
         || after.running
         || seats
             .iter()
             .any(|s| l.state.running.contains_key(&s.name) || busy(s)))
     .then_some(RUN_LOOK);
+    let reset_look = readings
+        .iter()
+        .flat_map(|r| {
+            r.restart
+                .map(|restart| restart.at)
+                .into_iter()
+                .chain(r.held)
+        })
+        .filter(|at| *at > looks.now)
+        .map(|at| Duration::from_millis(at - looks.now).min(RESET_LOOK))
+        .min();
+    let look_again = run_look.into_iter().chain(reset_look).min();
     Plan {
         end: acts.is_empty() && !in_line && !after.running && !due(l, seats, &waiting, &busy),
         acts,
         look_again,
-        every_rule_again: readings.iter().any(|r| r.working),
+        // A seat that holds back may be due by any rule once its hold
+        // ends, which writes nothing to the log.
+        every_rule_again: readings.iter().any(|r| r.working || r.held.is_some()),
     }
 }
 
 /// What one look reads of a seat, each thing once: whether its work
-/// runs, the act the first of the rules that read no wait gives, and its
-/// wait ([`waits`]) where the look reads it.
+/// runs, the act the first of the rules that read no wait gives, the
+/// time it waits to be started again at ([`restart`]), until when it
+/// holds back near its limit ([`Looks::held`]), and its wait ([`waits`])
+/// where the look reads it.
 struct Reading<'a> {
     seat: &'a Seat,
     working: bool,
     act: Option<Act>,
+    restart: Option<Restart>,
+    held: Option<u64>,
     wait: Option<Waiting>,
 }
 
 impl<'a> Reading<'a> {
     /// The reading of `seat` before its wait is read: [`Rule::GoneRun`],
-    /// then, where the log moved and no work of the seat runs,
-    /// [`Rule::BroughtUp`] and [`Rule::CheckFailed`]. A run whose process
-    /// is gone has its stop recorded whether or not checks or a merge of
-    /// the seat's still go.
-    fn first(l: &Loaded, seat: &'a Seat, happened: Happened, looks: &Looks) -> Self {
+    /// then, where no work of the seat runs, where the log moved
+    /// [`Rule::BroughtUp`] and [`Rule::CheckFailed`], and after either
+    /// [`Rule::LimitReset`] or [`Rule::Reach`]. A run whose process is
+    /// gone has its stop recorded whether or not checks or a merge of the
+    /// seat's still go.
+    fn first(
+        l: &Loaded,
+        seat: &'a Seat,
+        wait_for_work: bool,
+        happened: Happened,
+        looks: &Looks,
+    ) -> Self {
         let working = (looks.working)(&seat.name);
+        let restart = restart(l, &seat.name, wait_for_work);
+        let restart_due = || {
+            restart
+                .filter(|restart| restart.at <= looks.now)
+                .map(|restart| Act::Start(seat.name.clone(), restart.rule))
+        };
         let act = gone_run(l, &seat.name, looks).or_else(|| match happened {
             // No seat is started while its work runs: its item is
             // handed over, and what comes of it starts the seat.
-            Happened::Time => None,
-            Happened::Log if working => None,
-            Happened::Log => brought_up(l, &seat.name).or_else(|| check_failed(l, seat)),
+            _ if working => None,
+            Happened::Time => restart_due(),
+            Happened::Log => brought_up(l, &seat.name)
+                .or_else(|| check_failed(l, seat))
+                .or_else(restart_due),
         });
         Reading {
             seat,
             working,
             act,
+            restart,
+            held: (looks.held)(&seat.name),
             wait: None,
         }
     }
@@ -309,15 +426,24 @@ impl<'a> Reading<'a> {
 
     /// The seat's act after `happened`: the first rule's, or, where the
     /// log moved, what its wait gives ([`Rule::Hand`], then
-    /// [`Rule::NewWork`]).
+    /// [`Rule::NewWork`]); while it holds back near its usage limit, a
+    /// start only to finish an item in hand that waits for it
+    /// (`crate::hold_back::finishes`).
     fn act(&self, l: &Loaded, happened: Happened) -> Option<Act> {
-        self.act.clone().or_else(|| match happened {
-            Happened::Time => None,
-            Happened::Log => self
-                .wait
-                .as_ref()
-                .and_then(|w| hand(l, self.seat, w).or_else(|| new_work(self.seat, w))),
-        })
+        self.act
+            .clone()
+            .or_else(|| match happened {
+                Happened::Time => None,
+                Happened::Log => self
+                    .wait
+                    .as_ref()
+                    .and_then(|w| hand(l, self.seat, w).or_else(|| new_work(self.seat, w))),
+            })
+            .filter(|act| {
+                self.held.is_none()
+                    || !matches!(act, Act::Start(..))
+                    || crate::hold_back::finishes(l, &self.seat.name)
+            })
     }
 }
 
@@ -382,9 +508,96 @@ fn gone_run(l: &Loaded, seat: &AgentName, looks: &Looks) -> Option<Act> {
         .then(|| Act::RecordStop(seat.clone(), Rule::GoneRun))
 }
 
+/// When a stopped seat is started again with nothing new in the log for
+/// it: the time, in milliseconds since the Unix epoch, and the rule that
+/// starts it then.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Restart {
+    pub at: u64,
+    pub rule: Rule,
+}
+
+/// When `seat` is started again by what its latest `RunStopped` records
+/// ([`recorded_restart`]): where `wait_for_work` is on, the seat is
+/// neither running nor paused, no pause or setup fault of it is recorded
+/// since that stop, and the phase open now was open at that stop. `None`
+/// otherwise, and where the stop records nothing that starts it again:
+/// the seat then waits for the person.
+pub fn restart(l: &Loaded, seat: &AgentName, wait_for_work: bool) -> Option<Restart> {
+    if !wait_for_work {
+        return None;
+    }
+    let stop = l.event(latest_stop(&l.log, seat)?)?;
+    let phase = l.state.open_phase()?;
+    recorded_restart(&l.log, seat, stop).filter(|_| {
+        phase.at <= stop.at
+            && idle(l, seat)
+            && !recorded_after(&l.log, Some(stop.seq), |s| {
+                paused(s, seat) || faulted(s, seat)
+            })
+    })
+}
+
+/// What `stop`, `seat`'s latest `RunStopped` in `log`, records that
+/// starts the seat again, and when. For [`Rule::LimitReset`], the later
+/// of its `resets_at` and its `held_back_until` (the run stopped while
+/// the seat held back near its limit, `crate::hold_back`), where that is
+/// later than the stop. For [`Rule::Reach`], where it records neither,
+/// its `unreachable`: the stop's time and the wait after as many runs in
+/// a row as [`unreachable_in_a_row`] counts ([`reach_wait`]).
+fn recorded_restart(log: &[Event], seat: &AgentName, stop: &Event) -> Option<Restart> {
+    let Structure::RunStopped {
+        resets_at,
+        held_back_until,
+        unreachable,
+        ..
+    } = stop.structure
+    else {
+        return None;
+    };
+    match resets_at.into_iter().chain(held_back_until).max() {
+        Some(at) => (at > stop.at).then_some(Restart {
+            at,
+            rule: Rule::LimitReset,
+        }),
+        None if unreachable => {
+            let wait = reach_wait(unreachable_in_a_row(log, seat))?;
+            let wait = u64::try_from(wait.as_millis()).ok()?;
+            Some(Restart {
+                at: stop.at.checked_add(wait)?,
+                rule: Rule::Reach,
+            })
+        }
+        None => None,
+    }
+}
+
+/// How many of `seat`'s latest runs in `log`, one after another, ended
+/// because its agent tool could not reach its service (`RunStopped`'s
+/// `unreachable`), counted back from its latest stop to a stop of another
+/// kind or to the person bringing the seat up (`SeatUp`), whichever is
+/// later: `ris up` gives the seat its attempts anew.
+fn unreachable_in_a_row(log: &[Event], seat: &AgentName) -> u32 {
+    let runs = log
+        .iter()
+        .rev()
+        .filter_map(|e| match &e.structure {
+            Structure::RunStopped {
+                seat: s,
+                unreachable,
+                ..
+            } if s == seat => Some(*unreachable),
+            Structure::SeatUp { seat: s, .. } if s == seat => Some(false),
+            _ => None,
+        })
+        .take_while(|unreachable| *unreachable)
+        .count();
+    u32::try_from(runs).unwrap_or(u32::MAX)
+}
+
 /// [`Rule::BroughtUp`]: the person brought the seat up, and its run has
 /// not started since; not while it runs or is paused.
-fn brought_up(l: &Loaded, seat: &AgentName) -> Option<Act> {
+pub fn brought_up(l: &Loaded, seat: &AgentName) -> Option<Act> {
     (l.state.brought_up.contains(seat) && idle(l, seat))
         .then(|| Act::Start(seat.clone(), Rule::BroughtUp))
 }
@@ -528,10 +741,10 @@ pub fn latest_stop(log: &[Event], seat: &AgentName) -> Option<u64> {
 }
 
 /// Whether any of `seats` is due to be started, ended or to have its
-/// stop recorded, or waits for more work, with the log as `l` holds it:
-/// what a supervisor would act on, so that its absence is worth saying.
-/// `waiting` says whether a seat waits for more work, and `busy`
-/// whether its work runs.
+/// stop recorded, or waits for more work or to be started again at a
+/// time ([`restart`]), with the log as `l` holds it: what a supervisor would act on,
+/// so that its absence is worth saying. `waiting` says whether a seat
+/// waits for either, and `busy` whether its work runs.
 pub fn due(
     l: &Loaded,
     seats: &[Seat],

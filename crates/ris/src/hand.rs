@@ -270,7 +270,7 @@ fn since_hand_over<'a>(
 /// Whether `log` records a failure of `item` after its latest hand-over
 /// in `state`: a check of it that failed, its merge refused, or its
 /// merge taken out of the line of merges.
-fn failure_recorded(log: &[Event], state: &State, item: ItemId) -> bool {
+pub fn failure_recorded(log: &[Event], state: &State, item: ItemId) -> bool {
     since_hand_over(log, state, item).any(|s| match s {
         Structure::CheckRan {
             item: i,

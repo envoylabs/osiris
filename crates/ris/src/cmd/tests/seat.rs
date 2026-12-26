@@ -115,6 +115,7 @@ fn a_seat_s_agent_is_started_with_what_its_role_and_the_project_allow() {
         allow_read: Vec::new(),
         allow_write: Vec::new(),
         start: true,
+        hold_back: std::collections::BTreeMap::new(),
     };
     let runner = RunnerConfig {
         write: vec!["cache/of/the/build".to_owned()],
@@ -292,6 +293,7 @@ fn a_seat_loads_the_person_s_setup_unless_its_binding_or_the_runner_says_not() {
                 allow_read: Vec::new(),
                 allow_write: Vec::new(),
                 start: true,
+                hold_back: std::collections::BTreeMap::new(),
             };
             let runner_cfg = RunnerConfig {
                 person_setup: runner,
@@ -356,6 +358,7 @@ fn a_seat_s_own_entry_is_in_its_run_alone() {
             allow_read: allow_read.iter().map(|s| (*s).to_owned()).collect(),
             allow_write: Vec::new(),
             start: true,
+            hold_back: std::collections::BTreeMap::new(),
         };
         let tool = ris::adapter::named(Some(adapter)).unwrap();
         let own = agent_args(
@@ -542,9 +545,243 @@ fn a_setup_fault_is_a_seat_s_and_stands_until_its_next_run() {
             model: None,
             reasoning: None,
             process: None,
+            at_reset: false,
+            held_back_until: None,
         },
     );
     assert!(faults(&p).is_empty());
+}
+
+/// A run the log has started and not stopped is running in `ris status`
+/// only while its run lock is owned: with the lock let go of, as when
+/// the run's process is gone and no supervisor has recorded its stop,
+/// the seat is not running and says why it stopped: its run file, cut
+/// off empty, holds no result.
+#[test]
+fn a_run_whose_lock_is_not_owned_is_not_running() {
+    use crate::cmd::own;
+    use ris::status::StopReason;
+    use ris_core::command::Command;
+    use ris_core::ids::{Actor, AgentName};
+    let p = own::project("seat-run-gone");
+    own::open(&p, "cut");
+    let runner = p.text("runner", "claude").unwrap();
+    own::run(
+        &p,
+        &Command::RunStart {
+            seat: AgentName("heron".to_owned()),
+            actor: Actor::Person,
+            runner,
+            model: None,
+            reasoning: None,
+            process: None,
+            at_reset: false,
+            held_back_until: None,
+        },
+    );
+    let started = p.load().unwrap().state.running[&AgentName("heron".to_owned())];
+    let runs = p.runs_dir();
+    std::fs::create_dir_all(&runs).unwrap();
+    std::fs::write(ris::runner::run_file(&runs, "heron", started), "").unwrap();
+    let heron = |p: &ris::project::Project| {
+        ris::status::seats(p, &p.load().unwrap())
+            .into_iter()
+            .find(|s| s.seat == "heron")
+            .unwrap()
+    };
+    let held = ris::lock::own(&ris::status::run_lock_file(&p, "heron"))
+        .unwrap()
+        .unwrap();
+    let live = heron(&p);
+    assert!(live.running, "{live:?}");
+    assert!(live.stopped.is_none(), "{live:?}");
+
+    ris::lock::let_go(held).unwrap();
+    let gone = heron(&p);
+    assert!(!gone.running, "{gone:?}");
+    assert_eq!(
+        gone.stopped.map(|s| s.reason),
+        Some(StopReason::NoResult),
+        "the log still has the run started, and its stop is read from its file"
+    );
+    assert!(
+        p.load()
+            .unwrap()
+            .state
+            .running
+            .contains_key(&AgentName("heron".to_owned()))
+    );
+}
+
+/// A seat whose run stopped on its usage limit, with the reset recorded
+/// on its stop, is shown in `ris status` with when the supervisor starts
+/// it again, while the supervisor is alive; with none alive, nothing
+/// starts it, the supervisor is said to be due, and its line says so.
+#[test]
+fn a_seat_stopped_on_its_limit_shows_when_the_supervisor_starts_it_again() {
+    use crate::cmd::own;
+    use ris::status::StopReason;
+    use ris_core::command::Command;
+    use ris_core::ids::{Actor, AgentName};
+    let p = own::project("seat-limit");
+    own::open(&p, "limit");
+    let heron = AgentName("heron".to_owned());
+    let runner = p.text("runner", "claude").unwrap();
+    own::run(
+        &p,
+        &Command::RunStart {
+            seat: heron.clone(),
+            actor: Actor::Person,
+            runner,
+            model: None,
+            reasoning: None,
+            process: None,
+            at_reset: false,
+            held_back_until: None,
+        },
+    );
+    let started = p.load().unwrap().state.running[&heron];
+    let runs = p.runs_dir();
+    std::fs::create_dir_all(&runs).unwrap();
+    // The run's output as Claude Code ends a run on its limit.
+    let reset_seconds = ris::project::now_millis() / 1000 + 3600;
+    let output = [
+        serde_json::json!({"type": "rate_limit_event", "rate_limit_info":
+            {"status": "rejected", "resetsAt": reset_seconds}}),
+        serde_json::json!({"type": "result", "is_error": true,
+            "result": "You've hit your 5-hour limit · resets 3:20am (UTC)"}),
+    ]
+    .map(|v| v.to_string())
+    .join("\n");
+    std::fs::write(ris::runner::run_file(&runs, "heron", started), output).unwrap();
+    // The stop as the run's process records it, from that output.
+    let reads = ris::adapter::named(Some("claude")).unwrap();
+    let output = super::run_output(&ris::runner::run_file(&runs, "heron", started));
+    let end = super::run_end(reads, output.as_deref());
+    let stop = super::stop(
+        heron.clone(),
+        &Actor::Person,
+        Some(1),
+        None,
+        end.as_ref(),
+        None,
+        None,
+    );
+    assert!(matches!(
+        stop,
+        Command::RunStop { resets_at, unreachable: false, .. }
+            if resets_at == Some(reset_seconds * 1000)
+    ));
+    own::run(&p, &stop);
+    let heron_now = |p: &ris::project::Project| {
+        ris::status::seats(p, &p.load().unwrap())
+            .into_iter()
+            .find(|s| s.seat == "heron")
+            .unwrap()
+    };
+
+    let lock = ris::status::supervisor_lock_file(&p);
+    let held = ris::lock::own(&lock).unwrap().unwrap();
+    let supervised = heron_now(&p).stopped.unwrap();
+    assert_eq!(supervised.reason, StopReason::UsageLimit);
+    assert_eq!(supervised.restarts_at, Some(reset_seconds * 1000));
+
+    ris::lock::let_go(held).unwrap();
+    let alone = heron_now(&p).stopped.unwrap();
+    assert_eq!(alone.reason, StopReason::UsageLimit);
+    assert_eq!(alone.restarts_at, None, "no supervisor starts it");
+    assert!(
+        ris::status::supervisor(&p, &p.load().unwrap()).due,
+        "a seat waits for its limit, which only a supervisor acts on"
+    );
+}
+
+/// A run that ended because its agent tool could not reach its service
+/// has its stop recorded as such, from what its run file holds, and
+/// `ris status` then names that end and, while the supervisor is alive,
+/// when the seat is started again to try once more; with none alive,
+/// nothing starts it.
+#[test]
+fn a_run_that_reached_no_service_is_recorded_so_and_shown_with_its_next_start() {
+    use crate::cmd::own;
+    use ris::status::StopReason;
+    use ris_core::command::Command;
+    use ris_core::event::Structure;
+    use ris_core::ids::{Actor, AgentName};
+    let p = own::project("seat-unreachable");
+    own::open(&p, "unreachable");
+    let heron = AgentName("heron".to_owned());
+    let runner = p.text("runner", "claude").unwrap();
+    own::run(
+        &p,
+        &Command::RunStart {
+            seat: heron.clone(),
+            actor: Actor::Person,
+            runner,
+            model: None,
+            reasoning: None,
+            process: None,
+            at_reset: false,
+            held_back_until: None,
+        },
+    );
+    let l = p.load().unwrap();
+    let started = l.state.running[&heron];
+    let runs = p.runs_dir();
+    std::fs::create_dir_all(&runs).unwrap();
+    // The run's output as Claude Code ends a run whose service it could
+    // not reach, after its own retries.
+    let output = [
+        serde_json::json!({"type": "system", "subtype": "api_retry", "attempt": 10,
+            "max_retries": 10}),
+        serde_json::json!({"type": "result", "subtype": "success", "is_error": true,
+            "api_error_status": null, "api_error": "connection_failed",
+            "result": "API Error: Can't reach the API server"}),
+    ]
+    .map(|v| v.to_string())
+    .join("\n");
+    std::fs::write(ris::runner::run_file(&runs, "heron", started), output).unwrap();
+    // The stop as it is recorded for a run whose process is gone, from
+    // that output.
+    own::run(&p, &super::gone_stop(&p, &l, &Actor::Person, "heron", None));
+    let l = p.load().unwrap();
+    let stop = l
+        .event(ris::supervise::latest_stop(&l.log, &heron).unwrap())
+        .unwrap();
+    assert!(matches!(
+        stop.structure,
+        Structure::RunStopped {
+            unreachable: true,
+            resets_at: None,
+            ..
+        }
+    ));
+    let heron_now = |p: &ris::project::Project| {
+        ris::status::seats(p, &p.load().unwrap())
+            .into_iter()
+            .find(|s| s.seat == "heron")
+            .unwrap()
+    };
+
+    let lock = ris::status::supervisor_lock_file(&p);
+    let held = ris::lock::own(&lock).unwrap().unwrap();
+    let supervised = heron_now(&p).stopped.unwrap();
+    assert_eq!(supervised.reason, StopReason::Unreachable);
+    assert_eq!(
+        supervised.words,
+        "its agent tool could not reach its service"
+    );
+    let first = u64::try_from(ris::supervise::REACH_FIRST.as_millis()).unwrap();
+    assert_eq!(supervised.restarts_at, Some(stop.at + first));
+
+    ris::lock::let_go(held).unwrap();
+    let alone = heron_now(&p).stopped.unwrap();
+    assert_eq!(alone.reason, StopReason::Unreachable);
+    assert_eq!(alone.restarts_at, None, "no supervisor starts it");
+    assert!(
+        ris::status::supervisor(&p, &p.load().unwrap()).due,
+        "a seat waits to try its service again, which only a supervisor acts on"
+    );
 }
 
 /// The person adds a seat, its lines written after the rest with the
@@ -765,6 +1002,46 @@ fn the_person_binds_a_seat_to_its_runner_and_model() {
         assert!(said.contains("the person's"), "{said}");
     }
     assert_eq!(read(), was);
+}
+
+/// `ris seat set` says when a change takes effect: a threshold from the
+/// seat's next claim, since each claim reads it from the configuration;
+/// what reaches the agent only when a run starts, from its next run; and
+/// for a change of both, which part holds when.
+#[test]
+fn a_set_says_when_a_threshold_and_the_rest_take_effect() {
+    use crate::cmd::own;
+    let p = own::project("seat-set-when");
+    seat_said(&p, "person", &["add", "finch", "--role", "builder"]).unwrap();
+    let next = |args: &[&str]| {
+        let out = seat_said(&p, "person", args).unwrap();
+        out.lines()
+            .find_map(|l| l.strip_prefix("  next: "))
+            .unwrap_or_else(|| panic!("no next line: {out}"))
+            .to_owned()
+    };
+    let claim = "its thresholds hold at once, from the seat's next claim, while it runs as well";
+    let run = "it holds from the seat's next run, which `ris up finch` starts";
+    assert_eq!(
+        next(&["set", "finch", "--hold-back", "five_hour=90%"]),
+        claim
+    );
+    assert_eq!(
+        next(&["set", "finch", "--clear-hold-back", "five_hour"]),
+        claim
+    );
+    assert_eq!(next(&["set", "finch", "--reasoning", "high"]), run);
+    assert_eq!(
+        next(&[
+            "set",
+            "finch",
+            "--reasoning",
+            "medium",
+            "--hold-back",
+            "weekly=80%"
+        ]),
+        format!("{claim}; the rest of the change: {run}")
+    );
 }
 
 /// What a seat may read and write with is listed for it alone with `ris

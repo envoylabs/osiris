@@ -42,6 +42,298 @@ fn a_claim_s_brief_names_the_rules_file_that_is_there_and_the_seat_s_role() {
     assert!(!out.text.contains("OSIRIS.md"), "{}", out.text);
 }
 
+/// `heron`'s report, kept as its run would keep it, of a five-hour
+/// window at `used` that resets at `resets_at`.
+fn report_usage(p: &ris::project::Project, used: f64, resets_at: u64) {
+    ris::usage_windows::keep(
+        &p.root,
+        "heron",
+        &ris::usage_windows::Report {
+            read_at: ris::project::now_millis(),
+            windows: vec![ris::usage_windows::Window {
+                name: "five_hour".to_owned(),
+                used,
+                resets_at: Some(resets_at),
+                length_mins: None,
+            }],
+        },
+    );
+}
+
+/// A seat whose five-hour window is at the threshold its binding sets
+/// is refused a claim, naming the window, the share, the threshold and
+/// the reset, while it still hands back what it holds; below the
+/// threshold, or once the window has reset, it claims.
+#[test]
+fn a_seat_at_its_threshold_is_refused_a_claim_and_still_hands_back_what_it_holds() {
+    let p = own::seated(
+        &own::project("item-claim-held-back"),
+        "[agents.heron]\nrole = \"lead\"\nhold_back = { five_hour = \"90%\" }\n",
+    );
+    open(&p, "the phase goal");
+    add(&p, "the first");
+    add(&p, "the second");
+    let heron = Actor::Agent(AgentName("heron".to_owned()));
+    let reset = ris::project::now_millis() + 3_600_000;
+    report_usage(&p, 0.89, reset);
+    claim(&p, &heron, ItemId(1)).expect("below its threshold it claims");
+    report_usage(&p, 0.92, reset);
+    let refused = own::error(claim(&p, &heron, ItemId(2)));
+    let ris::project::CliError::HeldBack { seat, held } = &refused else {
+        panic!("expected a hold, got {refused:?}");
+    };
+    assert_eq!(seat, "heron");
+    assert_eq!(held.until, reset);
+    let text = refused.to_string();
+    assert!(
+        text.starts_with(
+            "refused: heron is held back near its usage limit: five_hour 92% used, at its \
+             threshold of 90%, resets "
+        ) && text.contains("\n  next: end the session"),
+        "{text}"
+    );
+    assert_eq!(crate::exit_code(&refused), 2, "a refusal's exit status");
+    // What it holds it still hands back.
+    release(&p, &heron, ItemId(1)).expect("a release goes on while it holds back");
+    // A share whose window has reset holds nothing back.
+    report_usage(&p, 0.92, ris::project::now_millis() - 1);
+    claim(&p, &heron, ItemId(2)).expect("the window has reset");
+}
+
+/// A seat at its threshold that stopped with an item in hand is started
+/// to finish it, so `ris status` shows its stop as any seat's and not as
+/// held back; once it has nothing in hand, its hold is why it is
+/// stopped.
+#[test]
+fn a_seat_at_its_threshold_is_shown_held_back_only_with_nothing_in_hand() {
+    use ris::status::StopReason;
+    let p = own::seated(
+        &own::project("item-held-in-hand"),
+        "[agents.heron]\nrole = \"lead\"\nhold_back = { five_hour = \"90%\" }\n",
+    );
+    open(&p, "the phase goal");
+    add(&p, "the work");
+    let name = AgentName("heron".to_owned());
+    let heron = Actor::Agent(name.clone());
+    let runner = p.text("runner", "claude").unwrap();
+    run(
+        &p,
+        &Command::RunStart {
+            seat: name.clone(),
+            actor: Actor::Person,
+            runner,
+            model: None,
+            reasoning: None,
+            process: None,
+            at_reset: false,
+            held_back_until: None,
+        },
+    );
+    // The run's output, which its stop is read from.
+    let started = p.load().unwrap().state.running[&name];
+    let runs = p.runs_dir();
+    std::fs::create_dir_all(&runs).unwrap();
+    let output = serde_json::json!({"type": "result", "is_error": false, "result": "done"});
+    std::fs::write(
+        ris::runner::run_file(&runs, "heron", started),
+        output.to_string(),
+    )
+    .unwrap();
+    claim(&p, &heron, ItemId(1)).expect("below its threshold it claims");
+    report_usage(&p, 0.92, ris::project::now_millis() + 3_600_000);
+    run(
+        &p,
+        &Command::RunStop {
+            seat: name,
+            actor: Actor::Person,
+            status: Some(0),
+            usage: None,
+            resets_at: None,
+            ended_at: None,
+            held_back_until: None,
+            unreachable: false,
+        },
+    );
+    let reason = |p: &ris::project::Project| {
+        ris::status::seats(p, &p.load().unwrap())
+            .into_iter()
+            .find(|s| s.seat == "heron")
+            .and_then(|s| s.stopped)
+            .map(|st| st.reason)
+    };
+    let in_hand = reason(&p);
+    assert!(
+        in_hand.is_some_and(|r| r != StopReason::HeldBack),
+        "{in_hand:?}"
+    );
+    release(&p, &heron, ItemId(1)).expect("a release goes on while it holds back");
+    assert_eq!(reason(&p), Some(StopReason::HeldBack));
+}
+
+/// A stand-in for asking a tool's usage apart from a run
+/// (`ris::adapter::UsageAsker`): a primary window at 95%, resetting in
+/// an hour, over the 90% threshold of [`finch`].
+fn near_its_limit(
+    _program: &str,
+    _bound: std::time::Duration,
+) -> Result<Vec<ris::usage_windows::Window>, String> {
+    Ok(vec![ris::usage_windows::Window {
+        name: "primary".to_owned(),
+        used: 0.95,
+        resets_at: Some(ris::project::now_millis() + 3_600_000),
+        length_mins: Some(300),
+    }])
+}
+
+/// A seat on `runner` holding back at 90% of its primary window, or with
+/// no threshold where `threshold` is false.
+fn finch(runner: &str, threshold: bool) -> String {
+    let hold = if threshold {
+        "hold_back = { primary = \"90%\" }\n"
+    } else {
+        ""
+    };
+    format!("[agents.finch]\nrole = \"builder\"\nrunner = \"{runner}\"\n{hold}")
+}
+
+/// A project named `name` whose seats are `seats`, with an open phase and
+/// one item.
+fn phase_for(name: &str, seats: &str) -> ris::project::Project {
+    let p = own::seated(&own::project(name), seats);
+    open(&p, "the phase goal");
+    add(&p, "the work");
+    p
+}
+
+/// finch's run started in `p`'s log, as `ris seat start` records it.
+fn start_finch(p: &ris::project::Project) {
+    let runner = p.text("runner", "codex").unwrap();
+    run(
+        p,
+        &Command::RunStart {
+            seat: AgentName("finch".to_owned()),
+            actor: Actor::Person,
+            runner,
+            model: None,
+            reasoning: None,
+            process: None,
+            at_reset: false,
+            held_back_until: None,
+        },
+    );
+}
+
+/// finch's mark in `p`'s log (`ris::usage_ask::mark`), from its run's
+/// start.
+fn finchs_mark(p: &ris::project::Project) -> u64 {
+    let l = p.load().unwrap();
+    let seat = AgentName("finch".to_owned());
+    ris::usage_ask::mark(&l.log, &seat, l.state.running[&seat])
+}
+
+/// finch's tool asked with the log `at` events long, the answer
+/// [`near_its_limit`].
+fn asked_at(p: &ris::project::Project, at: u64) {
+    ris::usage_ask::ask_once(&p.root, "finch", near_its_limit, "codex", at);
+}
+
+/// What a claim by finch finds of the asking it is held to, and whether
+/// it may take new work, given no time to wait: the deadline is now, so
+/// a claim that would wait finds no asking since its mark.
+fn claim_now(
+    p: &ris::project::Project,
+) -> (ris::usage_ask::Awaited, Result<(), ris::project::CliError>) {
+    let now = std::time::Instant::now();
+    (
+        ris::usage_ask::awaited(p, "finch", now).unwrap(),
+        ris::hold_back::takes_new_work_by(p, &own::seat("finch"), now),
+    )
+}
+
+/// A seat whose tool is asked apart from a run, with a threshold and a
+/// live run, is held to the asking since its mark: with only a note from
+/// before the mark it goes through, though the report is over its
+/// threshold, and with a note since the mark over its threshold it is
+/// held back.
+#[test]
+fn a_claim_is_held_to_the_asking_since_its_mark_and_goes_through_where_none_came() {
+    let p = phase_for("item-claim-awaited", &finch("codex", true));
+    start_finch(&p);
+    let mark = finchs_mark(&p);
+    asked_at(&p, mark - 1);
+    let (awaited, takes) = claim_now(&p);
+    assert_eq!(awaited, ris::usage_ask::Awaited::Unanswered);
+    takes.expect("with no asking since its mark the claim goes through");
+
+    asked_at(&p, p.load().unwrap().state.len);
+    let (awaited, takes) = claim_now(&p);
+    assert_eq!(awaited, ris::usage_ask::Awaited::Answered);
+    let refused = takes.expect_err("the answer since its mark is over its threshold");
+    assert!(
+        matches!(&refused, ris::project::CliError::HeldBack { seat, .. } if seat == "finch"),
+        "{refused:?}"
+    );
+}
+
+/// Where the seat's tool is not asked apart from a run, it has no
+/// threshold, or no run of it is alive, the claim waits for no asking:
+/// the report stands as it is, so a seat with a threshold is held back
+/// by the report before its mark. Each case has a note only from before
+/// the mark, so a claim that waited would find none and go through.
+#[test]
+fn a_claim_waits_for_no_asking_where_none_is_made() {
+    let held = |refused: Result<(), ris::project::CliError>, case: &str| {
+        assert!(
+            matches!(refused, Err(ris::project::CliError::HeldBack { .. })),
+            "{case}: {refused:?}"
+        );
+    };
+    let not_asked = ris::usage_ask::Awaited::NotAsked;
+
+    // No threshold.
+    let p = phase_for("item-claim-no-threshold", &finch("codex", false));
+    start_finch(&p);
+    asked_at(&p, finchs_mark(&p) - 1);
+    let (awaited, takes) = claim_now(&p);
+    assert_eq!(awaited, not_asked, "with no threshold");
+    takes.expect("with no threshold nothing holds the seat back");
+
+    // A tool whose run output reports its usage, so it is not asked apart.
+    let p = phase_for("item-claim-not-asked-apart", &finch("claude", true));
+    start_finch(&p);
+    asked_at(&p, finchs_mark(&p) - 1);
+    let (awaited, takes) = claim_now(&p);
+    assert_eq!(awaited, not_asked, "on a tool not asked apart from a run");
+    held(takes, "on a tool not asked apart from a run");
+
+    // No run started.
+    let p = phase_for("item-claim-no-run", &finch("codex", true));
+    asked_at(&p, 0);
+    let (awaited, takes) = claim_now(&p);
+    assert_eq!(awaited, not_asked, "with no run started");
+    held(takes, "with no run started");
+
+    // A run whose process has gone: its lock is there and nobody holds it.
+    let p = phase_for("item-claim-run-gone", &finch("codex", true));
+    start_finch(&p);
+    asked_at(&p, finchs_mark(&p) - 1);
+    let lock = ris::status::run_lock_file(&p, "finch");
+    std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
+    std::fs::write(&lock, "").unwrap();
+    assert!(!ris::status::run_alive(&p, "finch"), "the run is gone");
+    let (awaited, takes) = claim_now(&p);
+    assert_eq!(awaited, not_asked, "with no run alive");
+    held(takes, "with no run alive");
+
+    // A seat the configuration does not name.
+    let p = phase_for("item-claim-unnamed", "");
+    assert_eq!(
+        claim_now(&p).0,
+        not_asked,
+        "for a seat the configuration does not name"
+    );
+}
+
 /// `ris item add` with `args` after it, as typed.
 fn item_add(args: &[&str]) -> crate::ItemAdd {
     match crate::tests::parsed(&[&["item", "add"][..], args].concat()) {
@@ -225,6 +517,30 @@ fn retiring_names_each_item_once_in_the_order_given() {
     let out = retire(&p, &Actor::Person, &items, "the client dropped it").unwrap();
     assert_eq!(out.text, "retired I-1, I-2");
     assert_eq!(out.json["items"], serde_json::json!(["I-1", "I-2"]));
+}
+
+/// In a repository of the test's own, retiring an item and superseding
+/// one each remove the branch of the item's checkpoint, and leave the
+/// branch of an item still in the work.
+#[test]
+fn retiring_and_superseding_remove_the_items_checkpoint_branches() {
+    let p = own::project("item-retire-checkpoint");
+    own::git_repo(&p);
+    std::fs::write(p.root.join("notes.txt"), "base line\n").unwrap();
+    own::commit(&p, &["notes.txt"], "base");
+    open(&p, "settle");
+    ["retired", "superseded", "its replacement"]
+        .into_iter()
+        .for_each(|goal| add(&p, goal));
+    let branches = [1, 2, 3].map(|n| ris::checkpoint::branch(ItemId(n)));
+    branches
+        .iter()
+        .for_each(|b| ris::git::git(&p.root, &["branch", b]).map(drop).unwrap());
+
+    retire(&p, &Actor::Person, &[ItemId(1)], "not needed").unwrap();
+    supersede(&p, &Actor::Person, ItemId(2), ItemId(3)).unwrap();
+    let there = branches.map(|b| ris::git::branch_exists(&p.root, &b));
+    assert_eq!(there, [false, false, true]);
 }
 
 /// In a repository of the test's own, `ris item changed` names the

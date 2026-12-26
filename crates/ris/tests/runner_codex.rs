@@ -419,7 +419,7 @@ fn a_seat_on_the_second_tool_runs_under_a_profile_of_its_limits() {
         .find(|s| s["seat"] == "rook")
         .unwrap()
         .clone();
-    assert_eq!(rook["stopped"]["reason"], "ended", "{rook}");
+    assert_eq!(rook["stopped"]["reason"], "no_result", "{rook}");
     fs::write(&config, was).unwrap();
 
     // An auditor never writes the tree: its directory is not writable,
@@ -525,5 +525,87 @@ fn up_says_what_holds_a_seat_it_starts_on_the_second_tool() {
     assert!(
         lines.iter().any(|l| l.contains("experimental")),
         "the hosts rest on an experimental feature: {said}"
+    );
+}
+
+/// The stand-in for the tool with an app server: run as `codex
+/// app-server`, it reads the `initialize` request and answers it, then
+/// reads the two lines ris writes after that answer and prints `answer`;
+/// run as an agent, it ends once ris has noted asking the app server, so
+/// that the run outlasts the asking, and fails at the tests' deadline
+/// where no note comes.
+fn install_app_server(bin: &Path, answer: &str) {
+    let noted = common::until_ready(
+        "[ -f \"$RIS_ROOT/.osiris/usage/$RIS_AGENT.asked.json\" ]",
+        "ris to note asking the app server",
+    );
+    common::stand_in(
+        &bin.join("codex"),
+        &format!(
+            "if [ \"$1\" = app-server ]; then read a; printf '%s\\n' '{{\"id\":0,\"result\":{{}}}}'; \
+             read b; read c; printf '%s\\n' '{answer}'; exit 0; fi\n{noted}"
+        ),
+    );
+}
+
+/// rook as `ris status --json` gives it in the world `w`.
+fn rook_status(w: &World) -> Value {
+    let json: Value = serde_json::from_str(&w.ok(&["--json", "status"])).unwrap();
+    json["data"]["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["seat"] == "rook")
+        .cloned()
+        .unwrap()
+}
+
+#[test]
+fn a_seat_on_the_second_tool_has_its_usage_asked_of_the_tools_app_server() {
+    let w = world("codex-app-server");
+    install_app_server(
+        &w.bin,
+        r#"{"id":1,"result":{"rateLimits":{"primary":{"usedPercent":42,"windowDurationMins":300,"resetsAt":1798143000},"secondary":{"usedPercent":7,"windowDurationMins":10080,"resetsAt":1798700000}}}}"#,
+    );
+    w.ok(&["worktree", "rook"]);
+    w.ok(&["seat", "start", "rook", "--quiet"]);
+    let rook = rook_status(&w);
+    let windows: Vec<(&str, f64, u64)> = rook["usage"]["windows"]
+        .as_array()
+        .unwrap_or_else(|| panic!("rook has a report: {rook}"))
+        .iter()
+        .map(|w| {
+            (
+                w["name"].as_str().unwrap(),
+                w["used"].as_f64().unwrap(),
+                w["length_mins"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        windows,
+        [("primary", 0.42, 300), ("secondary", 0.07, 10080)]
+    );
+    assert_eq!(rook["usage_unread"], Value::Null);
+}
+
+#[test]
+fn an_app_server_that_answers_with_an_error_leaves_no_report_and_status_says_so() {
+    let w = world("codex-app-server-error");
+    install_app_server(&w.bin, r#"{"id":1,"error":{"message":"not logged in"}}"#);
+    w.ok(&["worktree", "rook"]);
+    w.ok(&["seat", "start", "rook", "--quiet"]);
+    let rook = rook_status(&w);
+    assert_eq!(rook["usage"], Value::Null);
+    assert!(
+        rook["usage_unread"]
+            .as_str()
+            .is_some_and(|words| words.contains("not logged in")),
+        "{rook}"
+    );
+    assert!(
+        w.ok(&["status"])
+            .contains("usage could not be read from its tool: the tool answered with an error"),
+        "status says why there is no report"
     );
 }

@@ -129,12 +129,18 @@ fn the_document_carries_the_phase_its_items_seats_decisions_checks_and_events() 
             model: None,
             reasoning: None,
             process: None,
+            at_reset: false,
+            held_back_until: None,
         },
         Command::RunStop {
             seat: seat("wren"),
             actor: Actor::Person,
             status: Some(0),
             usage: None,
+            resets_at: None,
+            ended_at: None,
+            held_back_until: None,
+            unreachable: false,
         },
     ]);
 

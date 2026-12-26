@@ -412,11 +412,17 @@ struct UsageProject {
 
 impl UsageProject {
     fn new(tag: &str) -> UsageProject {
+        UsageProject::with_wren(tag, "")
+    }
+
+    /// The project, with `wren` given the further lines of its binding
+    /// in `wren_lines`.
+    fn with_wren(tag: &str, wren_lines: &str) -> UsageProject {
         let (repo, bin) = copied(
             tag,
             &format!(
                 "[runner]\nprogram = \"{AGENT_PROGRAM}\"\npreflight = false\n\
-             [agents.wren]\nrole = \"auditor\"\n\
+             [agents.wren]\nrole = \"auditor\"\n{wren_lines}\
              [agents.yew]\nrole = \"builder\"\n"
             ),
         );
@@ -692,4 +698,122 @@ fn a_runs_use_is_recorded_once_when_it_stops_and_shown_by_status_and_logs() {
     assert_eq!(events("run_used").len(), 1);
     assert_eq!(last_run(), Value::Null);
     assert!(!r(&["logs", "wren"]).contains("used:"));
+}
+
+#[test]
+fn a_seats_usage_windows_are_its_tools_latest_report_shown_by_status() {
+    let p = UsageProject::new("usage-windows");
+    let event = |windows: Value| {
+        serde_json::json!({
+            "type": "rate_limit_event",
+            "rate_limit_info": {"status": "allowed", "resetsAt": 1_798_143_000_u64,
+                                "rateLimitType": "five_hour", "unifiedWindows": windows}
+        })
+    };
+    let earlier = event(serde_json::json!({
+        "five_hour": {"utilization": 0.2, "resetsAt": 1_798_143_000_u64, "status": "allowed"}
+    }));
+    let later = event(serde_json::json!({
+        "five_hour": {"utilization": 0.37, "resetsAt": 1_798_143_000_u64, "status": "allowed"},
+        "seven_day": {"utilization": 0.33, "resetsAt": 1_798_574_400_u64, "status": "allowed"}
+    }));
+    // An event with no windows, after them, leaves the report as it was.
+    let bare = serde_json::json!({
+        "type": "rate_limit_event",
+        "rate_limit_info": {"status": "allowed", "rateLimitType": "five_hour"}
+    });
+    let result = serde_json::json!({"type": "result", "subtype": "success", "is_error": false});
+    fs::write(&p.output, format!("{earlier}\n{later}\n{bare}\n{result}\n")).unwrap();
+
+    let usage = |seat: &str| -> Value {
+        let json: Value = serde_json::from_str(&p.ris(&["--json", "status"])).unwrap();
+        json["data"]["seats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["seat"] == seat)
+            .unwrap()["usage"]
+            .clone()
+    };
+    assert_eq!(usage("wren"), Value::Null, "no run has reported");
+
+    p.ris(&["seat", "start", "wren"]);
+    let reported = usage("wren");
+    assert_eq!(
+        reported["windows"],
+        serde_json::json!([
+            {"name": "five_hour", "used": 0.37, "resets_at": 1_798_143_000_000_u64},
+            {"name": "seven_day", "used": 0.33, "resets_at": 1_798_574_400_000_u64}
+        ]),
+        "{reported}"
+    );
+    assert!(reported["read_at"].is_u64(), "{reported}");
+    let status = p.ris(&["status"]);
+    assert!(
+        status.contains(
+            "five_hour 37% used, resets 2026-12-24 20:10 UTC; \
+             seven_day 33% used, resets 2026-12-29 20:00 UTC"
+        ),
+        "{status}"
+    );
+    // A seat whose tool reported nothing shows none.
+    assert_eq!(usage("yew"), Value::Null);
+    // A seat with no threshold records no hold on its stop.
+    let stops = p.events("run_stopped");
+    assert!(
+        stops[0]["structure"].get("held_back_until").is_none(),
+        "{stops:?}"
+    );
+
+    // A later run that reports nothing leaves the seat's report.
+    fs::write(&p.output, format!("{result}\n")).unwrap();
+    p.ris(&["seat", "start", "wren"]);
+    assert_eq!(usage("wren"), reported);
+}
+
+/// A run whose tool reports a window at the seat's threshold stops with
+/// the time that window resets recorded on its stop, which the
+/// supervisor starts the seat again at, and `ris status` shows the seat
+/// held back, with the window, the share, the threshold and the reset.
+#[test]
+fn a_run_that_reports_a_window_at_its_seats_threshold_records_when_it_resets() {
+    let p = UsageProject::with_wren("held-back", "hold_back = { five_hour = \"90%\" }\n");
+    // 2100-01-01 00:00 UTC, in seconds, as the tool gives it: later
+    // than any machine's clock this test runs on.
+    let reset = 4_102_444_800_u64;
+    let windows = serde_json::json!({
+        "type": "rate_limit_event",
+        "rate_limit_info": {"status": "allowed_warning", "resetsAt": reset,
+                            "rateLimitType": "five_hour", "unifiedWindows": {
+            "five_hour": {"utilization": 0.95, "resetsAt": reset, "status": "allowed_warning"}
+        }}
+    });
+    let result = serde_json::json!({"type": "result", "subtype": "success", "is_error": false});
+    fs::write(&p.output, format!("{windows}\n{result}\n")).unwrap();
+
+    p.ris(&["seat", "start", "wren"]);
+    let stops = p.events("run_stopped");
+    assert_eq!(
+        stops[0]["structure"]["held_back_until"],
+        reset * 1000,
+        "{stops:?}"
+    );
+    let json: Value = serde_json::from_str(&p.ris(&["--json", "status"])).unwrap();
+    let wren = json["data"]["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["seat"] == "wren")
+        .unwrap()
+        .clone();
+    assert_eq!(wren["stopped"]["reason"], "held_back", "{wren}");
+    assert_eq!(wren["stopped"]["held_back"]["until"], reset * 1000);
+    let status = p.ris(&["status"]);
+    assert!(
+        status.contains(
+            "held back near its usage limit: five_hour 95% used, at its threshold of 90%, \
+             resets 2100-01-01 00:00 UTC"
+        ) && status.contains("holds back at five_hour at 90%"),
+        "{status}"
+    );
 }

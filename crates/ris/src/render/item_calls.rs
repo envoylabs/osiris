@@ -49,6 +49,46 @@ pub fn released_from(item: ItemId) -> String {
     format!("released {item};")
 }
 
+/// What `ris checkpoint take` prints of what it took in (`t`): that no
+/// checkpoint stands, that the worktree held its work already, or the
+/// checkpoints taken in, with what the seat does next where the last
+/// left files with conflicts and where more are still to take.
+pub fn checkpoint_taken(t: &crate::schema::CheckpointTaken) -> String {
+    let item = t.item;
+    if !t.stands {
+        return format!("{item} has no checkpoint: nothing to take in");
+    }
+    if t.taken.is_empty() {
+        return format!(
+            "{item}: the log says your worktree holds its checkpoint's work already; nothing \
+             taken in"
+        );
+    }
+    let commits = |of: &[String]| {
+        crate::render::comma_list(&of.iter().map(|c| crate::git::short(c)).collect::<Vec<_>>())
+    };
+    let again = if t.left.is_empty() {
+        String::new()
+    } else {
+        format!(
+            ", then run `ris checkpoint take {item}` again for {}",
+            commits(&t.left)
+        )
+    };
+    let next = if !t.conflicts.is_empty() {
+        format!(
+            "put right {}, which git could not merge and left with its conflict markers{again}",
+            crate::render::comma_list(&t.conflicts)
+        )
+    } else {
+        "carry the work on; the item still lands as one commit of yours".to_owned()
+    };
+    format!(
+        "{item}: took in checkpoint {}; its work is in your worktree, uncommitted\n  next: {next}",
+        commits(&t.taken)
+    )
+}
+
 /// The line `ris release` prints when it releases `item`.
 pub fn released(item: ItemId) -> String {
     format!("{} it is ready again", released_from(item))

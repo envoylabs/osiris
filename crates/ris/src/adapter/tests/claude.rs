@@ -23,13 +23,17 @@ fn a_run_s_end_is_read_from_its_last_result_record() {
     assert_eq!(
         run_end(&format!("{start}\n{limit}\n")),
         RunEnd::UsageLimit {
-            resets: Some("3:20am (UTC)".into())
+            resets: Some("3:20am (UTC)".into()),
+            resets_at: None,
         }
     );
     // Said without a time, it is still the limit.
     assert_eq!(
         run_end(&result(true, "Usage limit reached.")),
-        RunEnd::UsageLimit { resets: None }
+        RunEnd::UsageLimit {
+            resets: None,
+            resets_at: None,
+        }
     );
     assert_eq!(run_end(&result(true, "API Error: 500")), RunEnd::Error);
     // A finished run, though its text mentions a limit.
@@ -50,6 +54,162 @@ fn a_run_s_end_is_read_from_its_last_result_record() {
     // Cut off before any result, or a program that writes none.
     assert_eq!(run_end(&format!("{start}\n")), RunEnd::NoResult);
     assert_eq!(run_end("hello from rook\n"), RunEnd::NoResult);
+}
+
+/// An error result as Claude Code writes it with the kind of error the
+/// service gave or the tool met (`api_error`), with only the keys read.
+fn api_error(kind: &str, said: &str) -> String {
+    serde_json::json!({
+        "type": "result",
+        "subtype": "success",
+        "is_error": true,
+        "api_error_status": null,
+        "api_error": kind,
+        "result": said,
+    })
+    .to_string()
+}
+
+#[test]
+fn a_run_that_could_not_reach_its_service_is_told_apart_by_its_result_s_api_error() {
+    // The result as seen in this project's run files.
+    let said = "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)";
+    assert_eq!(
+        run_end(&api_error("connection_failed", said)),
+        RunEnd::Unreachable
+    );
+    // By the field, not the words: the same words under another kind of
+    // error, or with none named, are an error of another kind.
+    assert_eq!(run_end(&api_error("no_response", said)), RunEnd::Error);
+    assert_eq!(run_end(&result(true, said)), RunEnd::Error);
+    // A usage limit names its own kind, and stays a usage limit.
+    assert!(matches!(
+        run_end(&api_error(
+            "usage_limit_reached",
+            "You've hit your 5-hour limit · resets 3:20am (UTC)"
+        )),
+        RunEnd::UsageLimit { .. }
+    ));
+    // The last result counts: a run that went on after such a result and
+    // finished is finished.
+    let done = result(false, "nothing left");
+    assert_eq!(
+        run_end(&format!(
+            "{}\n{done}\n",
+            api_error("connection_failed", said)
+        )),
+        RunEnd::Finished
+    );
+}
+
+/// A rate-limit line as Claude Code writes it, with only the keys read.
+fn rate_limit(status: &str, resets_at: u64) -> String {
+    serde_json::json!({
+        "type": "rate_limit_event",
+        "rate_limit_info": {"status": status, "resetsAt": resets_at, "rateLimitType": "five_hour"},
+    })
+    .to_string()
+}
+
+#[test]
+fn a_usage_limit_s_reset_is_the_last_rejected_rate_limit_s_in_milliseconds() {
+    let limit = result(true, "You've hit your 5-hour limit · resets 3:20am (UTC)");
+    let run = [
+        rate_limit("allowed", 1_794_405_000),
+        rate_limit("allowed_warning", 1_794_508_800),
+        rate_limit("rejected", 1_794_530_000),
+        rate_limit("rejected", 1_794_540_000),
+        rate_limit("allowed", 1_794_600_000),
+        limit.clone(),
+    ]
+    .join("\n");
+    assert_eq!(
+        run_end(&run),
+        RunEnd::UsageLimit {
+            resets: Some("3:20am (UTC)".into()),
+            resets_at: Some(1_794_540_000_000),
+        }
+    );
+    // With no rejected line, the limit has no time to wait for.
+    let warned = [rate_limit("allowed_warning", 1_794_508_800), limit].join("\n");
+    assert_eq!(
+        run_end(&warned),
+        RunEnd::UsageLimit {
+            resets: Some("3:20am (UTC)".into()),
+            resets_at: None,
+        }
+    );
+}
+
+/// A rate-limit line whose `unifiedWindows` holds `windows`, each a
+/// name, a utilization and a `resetsAt` in seconds.
+fn windows_line(windows: &[(&str, f64, u64)]) -> String {
+    let unified: serde_json::Map<String, serde_json::Value> = windows
+        .iter()
+        .map(|(name, used, resets)| {
+            (
+                (*name).to_owned(),
+                serde_json::json!({"utilization": used, "resetsAt": resets, "status": "allowed"}),
+            )
+        })
+        .collect();
+    serde_json::json!({
+        "type": "rate_limit_event",
+        "rate_limit_info": {"status": "allowed", "resetsAt": 1_798_143_000,
+                            "rateLimitType": "five_hour", "unifiedWindows": unified},
+    })
+    .to_string()
+}
+
+#[test]
+fn an_accounts_usage_windows_are_read_by_the_tools_names_from_a_rate_limit_line() {
+    let window = |name: &str, used: f64, resets_at: Option<u64>| crate::usage_windows::Window {
+        name: name.to_owned(),
+        used,
+        resets_at,
+        length_mins: None,
+    };
+    // Two seats on one tool, on models whose accounts report different
+    // windows: each is read as its line gives it, by name.
+    let fable = windows_line(&[
+        ("seven_day_overage_included", 1.03, 1_798_574_400),
+        ("five_hour", 0.37, 1_798_143_000),
+        ("seven_day", 0.52, 1_798_574_400),
+    ]);
+    assert_eq!(
+        Claude.usage_windows(&fable),
+        Some(vec![
+            window("five_hour", 0.37, Some(1_798_143_000_000)),
+            window("seven_day", 0.52, Some(1_798_574_400_000)),
+            window("seven_day_overage_included", 1.03, Some(1_798_574_400_000)),
+        ])
+    );
+    let opus = windows_line(&[("five_hour", 0.02, 1_798_143_000)]);
+    assert_eq!(
+        Claude.usage_windows(&opus),
+        Some(vec![window("five_hour", 0.02, Some(1_798_143_000_000))])
+    );
+    // A window with no reset is kept without one; one with no share
+    // used is left out.
+    let partial = serde_json::json!({
+        "type": "rate_limit_event",
+        "rate_limit_info": {"unifiedWindows": {"five_hour": {"utilization": 0.5},
+                                               "seven_day": {"resetsAt": 1}}},
+    })
+    .to_string();
+    assert_eq!(
+        Claude.usage_windows(&partial),
+        Some(vec![window("five_hour", 0.5, None)])
+    );
+    // A rate-limit line with no windows, and every other line, report
+    // none.
+    assert_eq!(
+        Claude.usage_windows(&rate_limit("allowed", 1_794_405_000)),
+        None
+    );
+    assert_eq!(Claude.usage_windows(&windows_line(&[])), None);
+    assert_eq!(Claude.usage_windows(&result(false, "done")), None);
+    assert_eq!(Claude.usage_windows("plain text"), None);
 }
 
 #[test]

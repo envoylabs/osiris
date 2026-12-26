@@ -101,6 +101,25 @@ pub struct Seat {
     /// ran, as the log records it when a run stops. Null before a run
     /// has stopped, and for a run whose output reported no use.
     pub last_run: Option<RunUse>,
+    /// How much of each usage window the seat's account had used, as
+    /// its agent tool last reported it in a run, with when that was:
+    /// the tool's figures at that time, not a reading taken now. Each
+    /// window is under the tool's own name for it, and seats may report
+    /// different windows. Null where the seat's tool has reported none.
+    pub usage: Option<crate::usage_windows::Report>,
+    /// Where the seat's tool is asked for its usage apart from a run
+    /// (`crate::usage_ask`) and its latest asking gave no report: the
+    /// tool's words, or what went wrong in asking. Then `usage` is null
+    /// and nothing holds the seat back. Null otherwise.
+    pub usage_unread: Option<String>,
+    /// The usage windows at which the seat holds back
+    /// (`crate::hold_back`), each by its agent tool's name with the
+    /// share as a percentage (`"90%"`); empty where nothing holds it back.
+    pub hold_back: std::collections::BTreeMap<String, crate::hold_back::Percent>,
+    /// The windows `hold_back` names that `usage` does not give, in name
+    /// order: thresholds with nothing to be compared with, which hold
+    /// nothing back.
+    pub hold_back_unmatched: Vec<String>,
     /// The command that starts a seat that is not running, as `ris
     /// summary` gives it; `None` while it runs and for an attended seat,
     /// which `ris up` does not start.
@@ -130,6 +149,13 @@ pub struct Seat {
     /// The work of `ris done` or `ris merge` that the seat's commands
     /// left running apart from them; empty where none runs.
     pub work: Vec<crate::schema::SeatWork>,
+    /// The checkpoints that stand for the items it has in hand: work a
+    /// run left unfinished when it ended on a usage limit, which ris
+    /// committed to a branch named for the item. Empty where none does.
+    pub checkpoints: Vec<crate::schema::Checkpoint>,
+    /// The items it has in hand of which the latest attempt at a
+    /// checkpoint made none, each with why; empty where there is none.
+    pub checkpoints_refused: Vec<crate::schema::CheckpointRefused>,
 }
 
 /// What a running seat last did, read from its run's output file.
@@ -237,14 +263,39 @@ pub fn run_use(l: &Loaded, seat: &str, run: u64) -> Option<RunUse> {
 pub struct Stopped {
     /// `usage_limit`, `setup_fault`, `paused`, `work_ready`,
     /// `nothing_left`, `holding` (it finished with an item in hand: one
-    /// it claimed, or one it finished that has not merged), `ended`, or
-    /// `waiting` while the supervisor, which is alive, will start it
-    /// again once there is more for its role.
+    /// it claimed, or one it finished that has not merged), `no_result`
+    /// (its run was cut off before the agent tool reported a result:
+    /// killed, or the tool did not start), `unreachable` (the agent tool
+    /// could not reach its service), `error` (the agent tool reported an
+    /// error of another kind), `waiting` while the supervisor, which is
+    /// alive, will start it again once there is more for its role, or
+    /// `held_back` while a usage window is at the share the person set
+    /// for the seat (`held_back` gives the windows).
     #[schemars(with = "String")]
     pub reason: StopReason,
+    /// The reason in words, as `ris status`, `ris summary` and the
+    /// Progress view say it after `stopped: `, or, for `waiting`, in
+    /// place of it.
+    pub words: String,
     /// For `usage_limit`: when the limit resets, in the agent tool's
     /// own words; null when it did not say, and for any other reason.
     pub resets: Option<String>,
+    /// For `usage_limit`: when its run stopped on the limit, in
+    /// milliseconds since the Unix epoch, as the log's `run_stopped` of
+    /// that run records it (`stopped_at`): its `ended_at` for a stop
+    /// recorded after the run's process was gone, which is the last
+    /// change of the run's output, and otherwise the event's time, at
+    /// which the run ended. `resets` is the tool's words at that time,
+    /// not a reading taken now. Null where the log records no stop of
+    /// that run, and for any other reason.
+    pub said_at: Option<u64>,
+    /// For `usage_limit`, `held_back` and `unreachable`: when the
+    /// supervisor, which is alive, starts the seat again, in milliseconds
+    /// since the Unix epoch (`crate::supervise::restart`): for a usage
+    /// limit or a seat held back, when the limit resets, and for a
+    /// service not reached, when the seat's next run tries it again; null
+    /// where nothing starts it again by itself, and for any other reason.
+    pub restarts_at: Option<u64>,
     /// For `work_ready`: the open phase's items the seat could claim
     /// now, in id order; empty for any other reason.
     pub ready: Vec<String>,
@@ -253,6 +304,75 @@ pub struct Stopped {
     /// has the supervisor start it again; empty where it had none, and
     /// for any other reason.
     pub waits_on: Vec<String>,
+    /// For `held_back`: the usage windows that hold the seat back, each
+    /// with the share used, the threshold it reached and its reset, and
+    /// when the last of them resets (`crate::hold_back::Held`); null for
+    /// any other reason.
+    pub held_back: Option<crate::hold_back::Held>,
+    /// The last line of its latest run, leaving out the record that
+    /// ended it (`crate::runner::last_line`); null where the run said
+    /// and did nothing, or its file cannot be read.
+    pub last: Option<crate::runner::LastLine>,
+}
+
+impl Stopped {
+    /// A stop for `reason`, its words worked out from the rest.
+    pub fn new(
+        reason: StopReason,
+        resets: Option<String>,
+        ready: Vec<String>,
+        waits_on: Vec<String>,
+        last: Option<crate::runner::LastLine>,
+    ) -> Stopped {
+        Stopped {
+            words: reason_words(reason, resets.as_deref(), None, &ready),
+            reason,
+            resets,
+            said_at: None,
+            restarts_at: None,
+            ready,
+            waits_on,
+            held_back: None,
+            last,
+        }
+    }
+
+    /// This stop with when its tool said it (`at`), its words said
+    /// again with that time: kept for a usage limit, and for any other
+    /// reason the stop as it is, since only a limit is the tool's words.
+    pub fn said_at(self, at: Option<u64>) -> Stopped {
+        let said_at = at.filter(|_| self.reason == StopReason::UsageLimit);
+        Stopped {
+            words: reason_words(self.reason, self.resets.as_deref(), said_at, &self.ready),
+            said_at,
+            ..self
+        }
+    }
+
+    /// The stop of a seat that holds back near its usage limit (`held`),
+    /// in place of `self`: where its run stopped on its usage limit, on a
+    /// setup fault or paused, that stands, as what the person has to see
+    /// to first, and otherwise its holding back is why it is stopped,
+    /// with the last line of its run kept.
+    pub fn held_back(self, held: crate::hold_back::Held) -> Stopped {
+        let stands = matches!(
+            self.reason,
+            StopReason::UsageLimit | StopReason::SetupFault | StopReason::Paused
+        );
+        if stands {
+            return self;
+        }
+        Stopped {
+            words: crate::hold_back::said(&held),
+            reason: StopReason::HeldBack,
+            resets: None,
+            said_at: None,
+            ready: Vec::new(),
+            waits_on: Vec::new(),
+            held_back: Some(held),
+            ..self
+        }
+    }
 }
 
 /// Why a seat's run stopped. In JSON it is written as its variant's
@@ -273,10 +393,19 @@ pub enum StopReason {
     NothingLeft,
     /// It finished with an item in hand.
     Holding,
-    /// It was killed, or ended in an error.
-    Ended,
+    /// Its run was cut off before the agent tool reported a result:
+    /// killed, or the tool did not start.
+    NoResult,
+    /// The agent tool could not reach its service.
+    Unreachable,
+    /// The agent tool reported an error of another kind.
+    Error,
     /// The supervisor, which is alive, will start it again.
     Waiting,
+    /// It holds back near its usage limit (`crate::hold_back`): a usage
+    /// window is at the share the person set for the seat, and it takes
+    /// nothing new until that window resets.
+    HeldBack,
 }
 
 /// Why a seat stopped, the first that holds: the agent tool's usage
@@ -288,7 +417,10 @@ pub enum StopReason {
 /// how a seat stops once nothing is left for it; a run that finished
 /// normally with an item in hand (`State::in_hand`), which is `holding`,
 /// since that item is the seat's to carry to its merge; and otherwise
-/// `ended` (killed, or an error).
+/// as the run ended: `no_result` where the tool reported no result,
+/// `unreachable` where it could not reach its service, `error` where it
+/// reported an error of another kind. The stop has no last line;
+/// [`stop_of`] gives it one from the run's file.
 pub fn stopped(
     end: crate::runner::RunEnd,
     faulted: bool,
@@ -298,25 +430,22 @@ pub fn stopped(
 ) -> Stopped {
     use crate::runner::RunEnd;
     let (reason, resets) = match end {
-        RunEnd::UsageLimit { resets } => (StopReason::UsageLimit, resets),
+        RunEnd::UsageLimit { resets, .. } => (StopReason::UsageLimit, resets),
         _ if faulted => (StopReason::SetupFault, None),
         _ if paused => (StopReason::Paused, None),
         RunEnd::Finished if holds => (StopReason::Holding, None),
         RunEnd::Finished if !claimable.is_empty() => (StopReason::WorkReady, None),
         RunEnd::Finished => (StopReason::NothingLeft, None),
-        _ => (StopReason::Ended, None),
+        RunEnd::NoResult => (StopReason::NoResult, None),
+        RunEnd::Unreachable => (StopReason::Unreachable, None),
+        RunEnd::Error => (StopReason::Error, None),
     };
     let ready = if reason == StopReason::WorkReady {
         claimable
     } else {
         Vec::new()
     };
-    Stopped {
-        reason,
-        resets,
-        ready,
-        waits_on: Vec::new(),
-    }
+    Stopped::new(reason, resets, ready, Vec::new(), None)
 }
 
 /// The open phase's items a seat in `role` could claim now, in id
@@ -336,18 +465,42 @@ pub fn claimable(l: &Loaded, role: Role) -> Vec<String> {
         .collect()
 }
 
-/// A stop's reason in a few words, as the status line says it.
-pub fn stopped_words(s: &Stopped) -> String {
-    match (s.reason, &s.resets) {
-        (StopReason::UsageLimit, Some(at)) => format!("usage limit, resets {at}"),
-        (StopReason::UsageLimit, None) => "usage limit".into(),
-        (StopReason::SetupFault, _) => "setup fault".into(),
-        (StopReason::Paused, _) => "paused by the person".into(),
-        (StopReason::WorkReady, _) => format!("work ready for it: {}", s.ready.join(", ")),
-        (StopReason::NothingLeft, _) => "nothing left to claim".into(),
-        (StopReason::Holding, _) => "finished with an item in hand".into(),
-        (StopReason::Waiting, _) => "waiting for more".into(),
-        (StopReason::Ended, _) => "ended".into(),
+/// A stop's reason in a few words, as every view says it: `resets`,
+/// `said_at` and `ready` as the stop has them. A usage limit is said as
+/// the tool's words at the time it said them, where that is known.
+fn reason_words(
+    reason: StopReason,
+    resets: Option<&str>,
+    said_at: Option<u64>,
+    ready: &[String],
+) -> String {
+    match reason {
+        StopReason::UsageLimit => limit_words(resets, said_at),
+        StopReason::SetupFault => "setup fault".into(),
+        StopReason::Paused => "paused by the person".into(),
+        StopReason::WorkReady => format!("work ready for it: {}", ready.join(", ")),
+        StopReason::NothingLeft => "nothing left to claim".into(),
+        StopReason::Holding => "finished with an item in hand".into(),
+        StopReason::NoResult => "cut off before its agent tool reported a result".into(),
+        StopReason::Unreachable => "its agent tool could not reach its service".into(),
+        StopReason::Error => "its agent tool reported an error".into(),
+        StopReason::Waiting => "waiting for more".into(),
+        // Its words are worked out from the windows that hold it
+        // (`Stopped::held_back`), which a reason alone does not carry.
+        StopReason::HeldBack => "held back near its usage limit".into(),
+    }
+}
+
+/// A usage limit's stop in words: when its tool said so (`said_at`),
+/// where that is known, so that the words are read as the tool's at
+/// that time, then when the limit resets in the tool's words (`resets`).
+fn limit_words(resets: Option<&str>, said_at: Option<u64>) -> String {
+    let said = said_at.map(|at| format!("as its tool said at {}", clock(at)));
+    match (said, resets) {
+        (Some(said), Some(at)) => format!("usage limit, {said}: resets {at}"),
+        (Some(said), None) => format!("usage limit, {said}"),
+        (None, Some(at)) => format!("usage limit, resets {at}"),
+        (None, None) => "usage limit".into(),
     }
 }
 
@@ -364,13 +517,10 @@ fn stop_of(
 ) -> Option<Stopped> {
     let path = crate::runner::latest_run(runs, seat)?;
     let text = std::fs::read_to_string(path).ok()?;
-    Some(stopped(
-        reads.run_end(&text),
-        faulted,
-        paused,
-        holds,
-        claimable,
-    ))
+    Some(Stopped {
+        last: crate::runner::last_line(reads, &text, ACTIVITY_WIDTH),
+        ..stopped(reads.run_end(&text), faulted, paused, holds, claimable)
+    })
 }
 
 /// The adapter that reads `seat`'s latest run in `runs`: the one its
@@ -423,6 +573,18 @@ pub fn activity(
         quiet_seconds: quiet.as_secs(),
         stuck: quiet > Duration::from_secs(quiet_after),
     })
+}
+
+/// A time in milliseconds since the Unix epoch as people read it, in
+/// UTC to the minute: `2026-12-24 15:30 UTC`. Its milliseconds as they
+/// are where the time is past what a date can hold.
+pub fn clock(millis: u64) -> String {
+    let format = time::macros::format_description!("[year]-[month]-[day] [hour]:[minute] UTC");
+    i128::from(millis)
+        .checked_mul(1_000_000)
+        .and_then(|nanos| time::OffsetDateTime::from_unix_timestamp_nanos(nanos).ok())
+        .and_then(|at| at.format(&format).ok())
+        .unwrap_or_else(|| format!("{millis} ms after the epoch"))
 }
 
 /// A span of seconds as people say it: `45s`, `12m`, `3h`, `2d`.
@@ -498,34 +660,27 @@ pub struct Rebase {
     pub onto: String,
 }
 
-/// The rebase unfinished in the worktree at `dir`, if any, read from the
-/// state git keeps for it in the worktree's own git directory.
+/// The rebase unfinished in the worktree at `dir`, if any
+/// (`crate::git::unfinished_rebase`), with what it is onto named.
 pub fn rebase_in(dir: &Path) -> Option<Rebase> {
-    ["rebase-merge", "rebase-apply"].iter().find_map(|kind| {
-        let state = PathBuf::from(git(
-            dir,
-            &["rev-parse", "--path-format=absolute", "--git-path", kind],
-        )?);
-        let head = std::fs::read_to_string(state.join("head-name")).ok()?;
-        let onto = std::fs::read_to_string(state.join("onto")).ok()?;
-        let onto = onto.trim();
-        let named = git(
-            dir,
-            &[
-                "for-each-ref",
-                "--points-at",
-                onto,
-                "--format=%(refname:short)",
-                "refs/heads",
-            ],
-        )
-        .and_then(|b| b.lines().next().map(str::to_owned));
-        Some(Rebase {
-            branch: head.trim().trim_start_matches("refs/heads/").to_owned(),
-            onto: named
-                .or_else(|| git(dir, &["rev-parse", "--short", onto]))
-                .unwrap_or_else(|| onto.to_owned()),
-        })
+    let state = crate::git::unfinished_rebase(dir)?;
+    let onto = state.onto.as_str();
+    let named = git(
+        dir,
+        &[
+            "for-each-ref",
+            "--points-at",
+            onto,
+            "--format=%(refname:short)",
+            "refs/heads",
+        ],
+    )
+    .and_then(|b| b.lines().next().map(str::to_owned));
+    Some(Rebase {
+        branch: state.head_name.trim_start_matches("refs/heads/").to_owned(),
+        onto: named
+            .or_else(|| git(dir, &["rev-parse", "--short", onto]))
+            .unwrap_or_else(|| onto.to_owned()),
     })
 }
 
@@ -578,7 +733,6 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
         .agents
         .iter()
         .map(|(name, cfg)| {
-            // A run stays running here until its stop is recorded.
             let Position {
                 claim,
                 claim_state,
@@ -587,7 +741,7 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                 stopped,
                 next,
                 work,
-            } = position(p, l, &beside, name, cfg, &|_| true);
+            } = position(p, l, &beside, name, cfg);
             let adapter = crate::adapter::named(cfg.runner.as_deref());
             // Its own worktree if it writes and has one, whatever that
             // has checked out. Otherwise an auditor, an advisor, and a
@@ -646,6 +800,11 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                 .map(|at| l.text(*at, "what").to_owned())
                 .collect();
             let paused = l.state.paused.contains(&AgentName(name.clone()));
+            let usage = crate::usage_windows::latest(&p.root, name);
+            let hold_back_unmatched = crate::hold_back::unmatched(&cfg.hold_back, usage.as_ref())
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
             Seat {
                 seat: name.clone(),
                 role: cfg.role,
@@ -665,6 +824,10 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                 faults,
                 stopped,
                 last_run: last_run_use(l, name),
+                usage,
+                usage_unread: crate::usage_ask::note(&p.root, name).and_then(|n| n.unread),
+                hold_back: cfg.hold_back.clone(),
+                hold_back_unmatched,
                 next,
                 runner: adapter
                     .map(|a| a.name().to_owned())
@@ -680,6 +843,8 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                     .map(|line| (*line).to_owned())
                     .collect(),
                 work,
+                checkpoints: crate::checkpoint::standing_for(l, &AgentName(name.clone())),
+                checkpoints_refused: crate::checkpoint::refused_for(l, &AgentName(name.clone())),
             }
         })
         .collect()
@@ -731,19 +896,20 @@ struct Position {
 }
 
 /// The position of the seat `name`, bound as `cfg` says. It is running
-/// where the log has a run of its started and not stopped and `alive`
-/// says that run still has its process; a view that takes the log's
-/// word alone gives an `alive` that is always true.
+/// where the log has a run of its started and not stopped and that run
+/// still has its process ([`run_alive`]). A run whose process is gone
+/// stays in the log as running until a supervisor records its stop, and
+/// a machine cut off may have none; here it is a seat that stopped, with
+/// the reason its run file gives.
 fn position(
     p: &Project,
     l: &Loaded,
     beside: &Beside,
     name: &str,
     cfg: &crate::config::AgentConfig,
-    alive: &dyn Fn(&str) -> bool,
 ) -> Position {
     let (claim, claim_state) = in_hand_of(l, name).unzip();
-    let running = l.state.running.contains_key(&AgentName(name.to_owned())) && alive(name);
+    let running = l.state.running.contains_key(&AgentName(name.to_owned())) && run_alive(p, name);
     let activity = running
         .then(|| {
             activity(
@@ -767,7 +933,7 @@ fn position(
         running,
         activity,
         stopped,
-        next: next_of(name, running, cfg),
+        next: next_of(name, running, started(p, name)),
         work: work_of(
             &beside.work,
             beside.holder.as_ref(),
@@ -981,13 +1147,18 @@ pub fn supervisor_alive(p: &Project) -> bool {
 pub fn supervised(p: &Project) -> Vec<crate::supervise::Seat> {
     p.config
         .agents
-        .iter()
-        .filter(|(_, cfg)| cfg.start)
-        .map(|(name, cfg)| crate::supervise::Seat {
-            name: AgentName(name.clone()),
-            role: cfg.role,
-        })
+        .keys()
+        .filter_map(|name| supervised_seat(p, name))
         .collect()
+}
+
+/// `seat` as the supervisor starts it, where the configuration has
+/// `ris up` start it (`crate::config::started`).
+fn supervised_seat(p: &Project, seat: &str) -> Option<crate::supervise::Seat> {
+    crate::config::started(&p.config.agents, seat).map(|cfg| crate::supervise::Seat {
+        name: AgentName(seat.to_owned()),
+        role: cfg.role,
+    })
 }
 
 /// Whether `seat` waits for the supervisor to start it again, with the
@@ -1001,11 +1172,7 @@ pub fn waits(p: &Project, l: &Loaded, seat: &str) -> bool {
 /// supervisor's rule (`crate::supervise::waits`) under the project's
 /// configuration.
 fn wait_of(p: &Project, l: &Loaded, seat: &str) -> Option<crate::supervise::Waiting> {
-    let cfg = p.config.agents.get(seat).filter(|c| c.start)?;
-    let seat = crate::supervise::Seat {
-        name: AgentName(seat.to_owned()),
-        role: cfg.role,
-    };
+    let seat = supervised_seat(p, seat)?;
     crate::supervise::waits(
         l,
         &seat,
@@ -1064,7 +1231,9 @@ pub struct Queued {
 /// Where the project's supervisor stands, with the log as `l` holds it.
 pub fn supervisor(p: &Project, l: &Loaded) -> Supervisor {
     let seats = supervised(p);
-    let waiting = |s: &crate::supervise::Seat| waits(p, l, &s.name.0);
+    let waiting = |s: &crate::supervise::Seat| {
+        waits(p, l, &s.name.0) || restart_of(p, l, &s.name.0).is_some()
+    };
     let busy = |s: &crate::supervise::Seat| working(p, &s.name.0);
     let alive = supervisor_alive(p);
     Supervisor {
@@ -1165,8 +1334,15 @@ pub fn supervisor_line(s: &Supervisor) -> String {
 }
 
 /// A stopped seat's stop as shown: `waiting` while the supervisor is
-/// alive (`supervised`) and will start it again ([`wait_of`]), and
-/// otherwise as its run ended.
+/// alive (`supervised`) and will start it again ([`wait_of`]), with the
+/// last line of the run that stopped, and otherwise as its run ended,
+/// with when the supervisor starts it again by what its stop records
+/// ([`restart_of`]); either way `held_back` in its place while the seat
+/// holds back near its usage limit (`Stopped::held_back`) with no item in
+/// hand that waits for it, with when the supervisor starts it once the
+/// hold ends ([`held_restart`]): one with such an item is started to
+/// finish it as any seat (`crate::hold_back::finishes`), so what that
+/// item waits for is shown.
 fn shown_stop(
     p: &Project,
     l: &Loaded,
@@ -1174,23 +1350,80 @@ fn shown_stop(
     supervised: bool,
     stopped: Option<Stopped>,
 ) -> Option<Stopped> {
+    let restarts_at = || supervised.then(|| restart_of(p, l, seat)).flatten();
     stopped.map(|st| {
-        supervised
-            .then(|| wait_of(p, l, seat))
-            .flatten()
-            .map_or(st, |w| waiting_stop(&w, &AgentName(seat.to_owned())))
+        let shown = match supervised.then(|| wait_of(p, l, seat)).flatten() {
+            Some(w) => Stopped {
+                last: st.last,
+                ..waiting_stop(&w, &AgentName(seat.to_owned()))
+            },
+            None => Stopped {
+                restarts_at: restarts_at(),
+                ..st
+            },
+        };
+        let finishes = crate::hold_back::finishes(l, &AgentName(seat.to_owned()));
+        match crate::hold_back::now(p, seat).filter(|_| !finishes) {
+            Some(held) => Stopped {
+                restarts_at: supervised
+                    .then(|| {
+                        let seat = supervised_seat(p, seat)?;
+                        held_restart(l, &seat, p.config.runner.wait_for_work, held.until)
+                    })
+                    .flatten(),
+                ..shown
+            }
+            .held_back(held),
+            None => shown,
+        }
     })
+}
+
+/// When the supervisor starts `seat`, one it starts that holds back
+/// near its usage limit until `until` with no item in hand that waits
+/// for it, again, with the log as `l` holds it: while the hold lasts it
+/// starts the seat only to finish such an item
+/// (`crate::supervise::plan`). The look after the hold ends reads the
+/// log, and on such a look the supervisor asks first whether the person
+/// brought the seat up (`crate::supervise::brought_up`), so such a seat
+/// starts at `until` whatever its latest stop records; otherwise a start
+/// that stop records (`crate::supervise::restart`) comes at the later
+/// of its time and `until`. `None` where neither starts it, as for a
+/// seat that waits only for more work, which a hold's end does not
+/// bring.
+fn held_restart(
+    l: &Loaded,
+    seat: &crate::supervise::Seat,
+    wait_for_work: bool,
+    until: u64,
+) -> Option<u64> {
+    crate::supervise::brought_up(l, &seat.name)
+        .map(|_| until)
+        .or_else(|| {
+            crate::supervise::restart(l, &seat.name, wait_for_work).map(|r| r.at.max(until))
+        })
+}
+
+/// When the supervisor starts `seat` again by what its latest stop
+/// records (its usage limit's reset, or that its service was not
+/// reached), with the log as `l` holds it: where the seat is one the
+/// supervisor starts, by the supervisor's rules
+/// (`crate::supervise::restart`) under the project's configuration.
+fn restart_of(p: &Project, l: &Loaded, seat: &str) -> Option<u64> {
+    let seat = supervised_seat(p, seat)?;
+    crate::supervise::restart(l, &seat.name, p.config.runner.wait_for_work).map(|r| r.at)
 }
 
 /// The stop shown for `seat` while it waits (`w`): `waiting`, with what
 /// the items it had at its stop wait for (`crate::hand::waits_on`).
 pub fn waiting_stop(w: &crate::supervise::Waiting, seat: &AgentName) -> Stopped {
-    Stopped {
-        reason: StopReason::Waiting,
-        resets: None,
-        ready: Vec::new(),
-        waits_on: crate::hand::waits_on(&crate::supervise::hand_at_stop(w, seat), seat),
-    }
+    Stopped::new(
+        StopReason::Waiting,
+        None,
+        Vec::new(),
+        crate::hand::waits_on(&crate::supervise::hand_at_stop(w, seat), seat),
+        None,
+    )
 }
 
 /// Why `seat`'s latest run stopped, as its run file and the log `l` say,
@@ -1218,6 +1451,23 @@ fn run_stop(
         l.state.in_hand(&name).next().is_some(),
         claimable(l, cfg.role),
     )
+    .map(|st| st.said_at(stopped_at(l, &name)))
+}
+
+/// When `seat`'s latest run stopped, in milliseconds since the Unix
+/// epoch, as its `run_stopped` in the log `l` records it: the run's end
+/// (`ended_at`) for a stop recorded after the run's process was gone,
+/// and otherwise the event's own time, which for a stop recorded as the
+/// run ended is that end. `None` where the log records no stop since the
+/// seat's latest `run_started`, as for a run whose stop is not recorded
+/// yet, since an older stop is another run's.
+pub fn stopped_at(l: &Loaded, seat: &AgentName) -> Option<u64> {
+    let stop = crate::supervise::latest_stop(&l.log, seat)?;
+    let start = crate::supervise::latest_start(&l.log, seat);
+    let e = (start.is_none_or(|start| stop > start))
+        .then(|| l.event(stop))
+        .flatten()?;
+    e.run_ended().map(|(_, ended)| ended)
 }
 
 /// A stopped seat's state in words, for a seat in `role`: what it waits
@@ -1230,7 +1480,7 @@ pub fn stop_said(st: &Stopped, role: Role) -> String {
             .collect();
         format!("waiting for {}", all.join(", or "))
     } else {
-        format!("stopped: {}", stopped_words(st))
+        format!("stopped: {}", st.words)
     }
 }
 
@@ -1289,7 +1539,7 @@ pub fn reads(p: &Project, l: &Loaded) -> Reads {
         .filter(|seat| run_alive(p, &seat.0))
         .cloned()
         .collect();
-    let seats = summary_seats(p, l, &|seat| run_alive(p, seat));
+    let seats = summary_seats(p, l);
     // As the close reads it: the review stands at the tip now.
     let reviewed = crate::review::stands(l, crate::review::tip(p, l).as_ref());
     Reads {
@@ -1319,17 +1569,8 @@ pub fn in_hand_of(l: &Loaded, seat: &str) -> Option<(String, &'static str)> {
 /// the command that brings it back, and the work its commands left
 /// running apart from them. Read from the configuration, the log, the
 /// seats' run files and the workers' records under `.osiris`, with no
-/// call to git.
-///
-/// `alive` says whether a seat's run still has its process. A run
-/// whose process is gone stays in the log as running until `ris up`
-/// clears it; here it is a seat that stopped, with the reason its run
-/// file gives.
-pub fn summary_seats(
-    p: &Project,
-    l: &Loaded,
-    alive: &dyn Fn(&str) -> bool,
-) -> Vec<crate::schema::SummarySeat> {
+/// call to git. A seat is running as [`position`] says.
+pub fn summary_seats(p: &Project, l: &Loaded) -> Vec<crate::schema::SummarySeat> {
     let beside = beside(p, l);
     p.config
         .agents
@@ -1343,14 +1584,14 @@ pub fn summary_seats(
                 stopped,
                 next,
                 work,
-            } = position(p, l, &beside, name, cfg, alive);
+            } = position(p, l, &beside, name, cfg);
             crate::schema::SummarySeat {
                 seat: name.clone(),
                 role: cfg.role,
                 running,
                 activity,
                 stopped,
-                attended: !cfg.start,
+                attended: !started(p, name),
                 next,
                 merge_line: merge_waits(&p.root, &beside.line, name, beside.now_millis),
                 claim,
@@ -1370,11 +1611,16 @@ fn in_hand_words(item: &str, state: Option<&str>) -> String {
     }
 }
 
+/// Whether `ris up` starts the seat `name`, as `config::started` says.
+fn started(p: &Project, name: &str) -> bool {
+    crate::config::started(&p.config.agents, name).is_some()
+}
+
 /// The command that starts the seat `name` when it is not running;
-/// `None` while it runs, and for an attended seat, since `ris up`
-/// starts none: the person runs it.
-fn next_of(name: &str, running: bool, cfg: &crate::config::AgentConfig) -> Option<String> {
-    (!running && cfg.start).then(|| format!("ris up {name}"))
+/// `None` while it runs, and for an attended seat (`started` false),
+/// since `ris up` starts none: the person runs it.
+fn next_of(name: &str, running: bool, started: bool) -> Option<String> {
+    (!running && started).then(|| format!("ris up {name}"))
 }
 
 /// What to do for `seat`, stopped with work ready for it, `next` being
@@ -1409,28 +1655,71 @@ pub fn summary_line(s: &crate::schema::SummarySeat) -> String {
         None if s.attended => format!("attended, {doing}"),
         None => format!("not started, {doing}"),
     };
-    let then = s.next.as_ref().map_or(String::new(), |next| {
-        match s.stopped.as_ref().map(|st| st.reason) {
-            Some(StopReason::UsageLimit) => format!("; `{next}` once the limit resets"),
-            Some(StopReason::SetupFault) => {
-                format!("; `ris status` says what is missing: allow it in [runner], then `{next}`")
-            }
-            Some(StopReason::WorkReady) => format!("; {}", work_ready_next(&s.seat, next)),
-            Some(StopReason::NothingLeft) => format!("; `{next}` once there is more for it"),
-            Some(StopReason::Holding) => {
-                format!("; `{next}` starts it again to finish what it holds")
-            }
-            Some(StopReason::Waiting) => {
-                format!("; it starts again by itself, or `{next}` starts it now")
-            }
-            Some(StopReason::Ended) => format!(
-                "; `ris logs {}` shows how it ended, `{next}` starts it again",
-                s.seat
-            ),
-            Some(StopReason::Paused) | None => format!("; `{next}`"),
-        }
-    });
+    let then = s
+        .next
+        .as_ref()
+        .map_or(String::new(), |next| match s.stopped.as_ref() {
+            Some(st) => format!("; {}", next_said(&s.seat, st, next)),
+            None => format!("; `{next}`"),
+        });
     format!("{name}{state}{then}")
+}
+
+/// What starts `seat` again, stopped as `st` says, `next` being the
+/// command that starts it: for a seat that waits, that it starts again
+/// by itself, and for one stopped on its usage limit or for a service
+/// not reached that the supervisor starts again, when; for any other
+/// stop, that nothing does, since no
+/// process waits for it (`crate::wait::waits_after` and [`shown_stop`]),
+/// and what to do before `next` where something comes first.
+fn next_said(seat: &str, st: &Stopped, next: &str) -> String {
+    let then = match (st.reason, st.restarts_at) {
+        (StopReason::Waiting, _) => {
+            return format!("it starts again by itself, or `{next}` starts it now");
+        }
+        (StopReason::UsageLimit, Some(at)) => {
+            return format!(
+                "it starts again by itself once its limit resets, at {}, or `{next}` starts it now",
+                clock(at)
+            );
+        }
+        (StopReason::UsageLimit, None) => format!("`{next}` once the limit resets"),
+        (StopReason::HeldBack, Some(at)) => {
+            return format!(
+                "it starts again by itself once the window resets, at {}; its threshold is \
+                 changed with `ris seat set {seat} --hold-back` or `--clear-hold-back`",
+                clock(at)
+            );
+        }
+        (StopReason::HeldBack, None) => format!(
+            "it takes nothing new until the window resets; its threshold is changed with \
+             `ris seat set {seat} --hold-back` or `--clear-hold-back`, then `{next}`"
+        ),
+        (StopReason::SetupFault, _) => {
+            format!("`ris status` says what is missing: allow it in [runner], then `{next}`")
+        }
+        (StopReason::WorkReady, _) => work_ready_next(seat, next),
+        (StopReason::NothingLeft, _) => format!("`{next}` once there is more for it"),
+        (StopReason::Holding, _) => format!("`{next}` starts it again to finish what it holds"),
+        (StopReason::NoResult, _) => {
+            format!("`ris logs {seat}` shows where it was cut off, `{next}` starts it again")
+        }
+        (StopReason::Unreachable, Some(at)) => {
+            return format!(
+                "it starts again by itself at {}, to try its service again, or `{next}` starts \
+                 it now",
+                clock(at)
+            );
+        }
+        (StopReason::Unreachable, None) => {
+            format!("`{next}` once its agent tool's service can be reached")
+        }
+        (StopReason::Error, _) => {
+            format!("`ris logs {seat}` shows the error, `{next}` starts it again")
+        }
+        (StopReason::Paused, _) => format!("`{next}`"),
+    };
+    format!("nothing starts it again by itself: {then}")
 }
 
 fn role_word(r: Role) -> &'static str {
@@ -1555,9 +1844,10 @@ fn pause_said(stop_at: Option<StopAt>, finishing: bool, running: bool) -> &'stat
 
 /// A seat as text, `place` being its worktree as shown: everything
 /// about the seat on its first line; for a running seat its last
-/// activity beneath it; for one that stopped with work ready for it,
-/// what to do; its setup faults; then the agent tool that runs it and
-/// the model, and what holds it on that tool.
+/// activity beneath it; for one that stopped, the last line of its run
+/// and what starts it again; its setup faults; then the agent tool that runs it and
+/// the model, its account's usage windows as the tool last reported
+/// them, and what holds it on that tool.
 fn seat_lines(s: &Seat, place: &str) -> String {
     let first = format!("{:<10} {:<8} {}", s.seat, role_word(s.role), place);
     let apart = match (s.ahead, s.behind) {
@@ -1586,11 +1876,16 @@ fn seat_lines(s: &Seat, place: &str) -> String {
             a.last.as_deref().unwrap_or("(nothing said yet)")
         )
     });
-    let next = match (s.stopped.as_ref().map(|st| st.reason), &s.next) {
-        (Some(StopReason::WorkReady), Some(next)) => Some(format!(
+    let last = s
+        .stopped
+        .as_ref()
+        .and_then(|st| st.last.as_ref())
+        .map(|last| format!("\n{:<10} {}", "", last_said(last)));
+    let next = match (&s.stopped, &s.next) {
+        (Some(st), Some(next)) => Some(format!(
             "\n{:<10} next: {}",
             "",
-            work_ready_next(&s.seat, next)
+            next_said(&s.seat, st, next)
         )),
         _ => None,
     };
@@ -1606,7 +1901,35 @@ fn seat_lines(s: &Seat, place: &str) -> String {
         .faults
         .iter()
         .map(|f| format!("\n{:<10} setup fault: {f}", ""));
+    let checkpoints = s.checkpoints.iter().map(|c| {
+        format!(
+            "\n{:<10} checkpoint of {}: {}",
+            "",
+            c.item,
+            crate::checkpoint::said(c)
+        )
+    });
+    let no_checkpoints = s.checkpoints_refused.iter().map(|r| {
+        format!(
+            "\n{:<10} no checkpoint of {} was made: {}",
+            "", r.item, r.why
+        )
+    });
     let runs = format!("\n{:<10} {}", "", runs_on(s));
+    let usage = s
+        .usage
+        .as_ref()
+        .map(|report| format!("\n{:<10} {}", "", crate::usage_windows::said(report)))
+        .or_else(|| {
+            s.usage_unread.as_ref().map(|words| {
+                format!(
+                    "\n{:<10} usage could not be read from its tool: {words}",
+                    ""
+                )
+            })
+        });
+    let holds_back = crate::hold_back::thresholds_said(&s.hold_back, s.usage.as_ref())
+        .map(|said| format!("\n{:<10} {said}", ""));
     let held = s
         .held_by
         .iter()
@@ -1621,12 +1944,27 @@ fn seat_lines(s: &Seat, place: &str) -> String {
         .chain(stopped)
         .chain(stuck)
         .chain(activity)
+        .chain(last)
         .chain(next)
         .chain(work)
         .chain(faults)
+        .chain(checkpoints)
+        .chain(no_checkpoints)
         .chain([runs])
+        .chain(usage)
+        .chain(holds_back)
         .chain(held)
         .collect()
+}
+
+/// The last line of a stopped seat's run, as its status says it: what
+/// it said, in quotes and marked as its own words, or what it did.
+fn last_said(last: &crate::runner::LastLine) -> String {
+    if last.own_words {
+        format!("last it said: \"{}\"", last.text)
+    } else {
+        format!("last before it stopped: {}", last.text)
+    }
 }
 
 /// Where `seat` works, as its line in `ris status` names it: its

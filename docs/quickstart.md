@@ -138,6 +138,7 @@ check_stuck_multiple = 3               # or, while its handed-over checks run, o
 preflight = true                       # ris up checks the seats can run the checks first
 person_setup = true                    # seats load your own setup for their tool (the default)
 wait_for_work = true                   # a seat with nothing left starts again once there is more (the default)
+keep_awake = true                      # the machine does not sleep for want of input while the work goes (the default)
 
 [runner.allow]
 read = ["Bash(cat *)", "Bash(ls *)"]   # every seat may read with these
@@ -189,6 +190,52 @@ that lists the usual ones (`cat`, `ls`, `head`, `tail`, `wc`, `nl`,
 `sed -n`, `rg`, `grep`), and the other seats start. A listed command is
 allowed with any arguments, one that runs a program included (`rg
 --pre`): the lists are a guardrail, and the sandbox is the boundary.
+
+A seat can be held back near its usage limit, so that the limit does
+not fall in the middle of an item. Its binding's `hold_back` names
+usage windows, each by its agent tool's name for it, with a share
+written as a percentage:
+
+```sh
+ris seat set rook --hold-back five_hour=90% --hold-back seven_day=40%
+ris seat set rook --clear-hold-back seven_day
+```
+
+Once a window the seat's tool last reported is at its share or past it,
+the seat finishes what it holds and takes nothing new: `ris claim`,
+`ris decision follow` and an auditor's `ris audit` queue are refused to
+it, naming the window, the share used, the threshold and the reset, and
+done, merge, release, reviews, messages and decisions go on. It ends
+its session, and the supervisor starts it again once the window resets;
+`ris up` brings it up but does not start it before then, and says so.
+A seat that holds back with an item in hand, claimed or finished and
+not merged, is still started to finish it: when its merge is refused
+or a check of it fails, as when nothing holds it back.
+ris knows nothing of how large an item is, so past its threshold the
+seat takes no item at all. Nothing holds a seat back unless it is set:
+with no `hold_back` it claims until its tool stops it. The windows are
+named as the tool names them, and differ by tool and by model, so a
+threshold is a seat's own: `ris status` shows the windows each seat's
+tool last reported, with the names a threshold takes, and says of a
+threshold whose window the report does not give that it has nothing to
+be compared with. A value that is not a whole percentage from 0% to
+100% is refused when the configuration is read.
+
+Where the report comes from differs by tool. Claude Code writes its
+windows in a run's output (`five_hour` and `seven_day` among them), and
+ris keeps the latest as the run goes. The OpenAI agent CLI's output
+gives none, so ris asks that tool's app server (`codex app-server`) for
+them, from the process that follows the seat's run and outside the
+seat's sandbox: as the run starts, and each time the seat hands an item
+over, releases it or has it set aside. Its windows are `primary` and
+`secondary`, each with its length. A command by which such a seat takes
+new work waits up to 25 seconds for the answer that follows the item it
+put down, so that it is held to that answer and not to the one before;
+where none comes, the command goes through. Where the tool gives no
+report (an error, or a version with no app server), the report before
+is dropped, nothing holds the seat back, and `ris status` says that its
+usage could not be read, with the tool's words. Only the latest report
+of each seat is kept, under `.osiris/usage/`, and the log holds none.
 
 A seat checks for itself any fact it takes from documentation outside
 the repository, and a seat on Claude Code reads a web page only from a
@@ -626,8 +673,96 @@ claim, work ready for it (its run finished holding nothing while the
 open phase has items it could claim, which it names, with `ris logs
 <seat>` to see why and `ris up <seat>` to start it again), finished
 with an item in hand, paused by the person, a setup fault, the agent
-tool's usage limit (with the time it resets, when the tool says), or
-ended for any other ending, read from how its last run ended.
+tool's usage limit (with the time it resets, when the tool says), cut
+off before the agent tool reported a result (killed, or the tool did
+not start), a service its agent tool could not reach, or another error
+the agent tool reported, read from how its last run ended. Beneath that it shows the last line of the run: the start of
+what the seat last said, in quotes, or what it last did. It says too
+whether anything starts the seat again: a seat that waits for more
+starts again by itself while `ris up`'s supervisor runs; any other
+stopped seat is started again by nothing but the command it names.
+
+If a builder hits a usage limit, the claim and uncommitted edits stay
+with the builder. Where its agent tool says when the limit resets as a
+time that names one instant (Claude Code does; a reset given as a
+clock time with no date or no zone does not), the supervisor starts
+the seat again once that time comes, while `[runner] wait_for_work` is
+on and the phase it stopped in is open, and `ris status` and `ris
+summary` say when, in UTC. A pause, or a start of the seat that failed,
+since the stop leaves it to `ris up`. Otherwise
+they say to start it after the reset: run `ris up <seat>` then. On
+restart it reads `ris inbox` and continues from its worktree.
+
+If a seat's run ends because its agent tool could not reach its
+service (the network was down, or the machine woke without one), the
+claim and uncommitted edits stay with the seat as well, and `ris
+status` names that end. While `[runner] wait_for_work` is on, the
+supervisor starts the seat again a minute later. ris does not test the
+network itself: the new run is the attempt, since only the agent tool
+knows how its service is reached. A run that cannot reach it ends the
+same way, and the next start waits twice as long, up to thirty minutes
+between starts. After 25 such runs in a row, which is ten hours of
+waiting, nothing starts the seat by itself; `ris up <seat>` starts it,
+and its attempts begin again. `ris status` and `ris summary` say when
+the next start is, in UTC. Claude Code's runs are read this way; a run
+of the OpenAI CLI that could not reach its service is shown as an
+error, and is started again with `ris up <seat>`.
+
+The edits it had not committed are also kept where another seat can
+reach them. When the run ends on the limit with an item claimed, or
+with one the builder finished whose merge was refused, which it was
+rebasing or putting right, ris
+commits what the builder had committed and its worktree's changed and
+new files to a branch named for the item, `checkpoint/I-n`, and leaves
+the builder's own branch and worktree as they were. `ris status` names
+the branch under the seat, and so do `ris show I-n` and the brief of a
+seat that claims the item after a release (`ris release I-n`), which
+takes the work from it with `ris checkpoint take I-n`, run in its
+worktree: the work is put there uncommitted, and the log records that
+the worktree holds it. The
+commit is ris's and no item's, so it is never merged; the next
+checkpoint of the item replaces it, and the branch is removed when the
+item merges, is retired or is superseded. An item handed over with no merge refused since has no
+checkpoint: its commit stands on the builder's branch. A checkpoint is
+not made where its commit would fail the
+scan a merge runs, and `ris status` then says why. Where the limit fell
+in the middle of a rebase, the checkpoint holds the builder's branch as
+it was and says that the unfinished rebase is left in the worktree.
+
+By default the item waits for its builder, however long the limit
+takes to reset. To have another seat take it instead, set a length in
+`.osiris/config.toml`:
+
+```toml
+[runner]
+pass_on_after = "2h"   # or "30m"; "off", the default, never passes an item on
+```
+
+With a length set, when a builder's run ends on its usage limit and the
+limit resets further off than that, or its tool gave no time, ris
+returns the item to ready. Any seat of the item's role can then claim
+it, as it claims any item; a seat that was waiting for work is started
+again by the supervisor. Since a limit belongs to an account with a
+tool and not to a seat, the seat that takes it is in practice one on
+another tool. Its brief names the checkpoint and gives a note of where
+the work stood, made by ris and by no agent: the check runs recorded
+for the item, the files the checkpoint changes, and the last of the
+builder's own words in its run. It says to start from the checkpoint
+with `ris checkpoint take I-n`, which squashes the checkpoint's work
+into the seat's worktree, so the item still lands as one commit, and
+records that the seat took it in. A checkpoint ris later makes of that
+worktree then holds the earlier work in its own tree; one made of a
+worktree that never took the earlier checkpoint in keeps it as a
+second parent instead, and the command takes that one in as well. The
+builder the item was taken from has its worktree put
+back on the phase branch, its unfinished work being in the checkpoint,
+and finds a handoff in its inbox at its next start saying so. ris
+passes an item on only where it can do all of that without loss: where
+the checkpoint at this stop holds the whole worktree (not one left with
+an unfinished rebase), where every item the builder holds is a claimed
+item that can go (not one done and waiting to merge, whose commit is
+on the builder's branch), and with phase branches on. Otherwise the
+item stays with the builder, as with the key off.
 
 A seat has in hand the items it claimed and the items it finished that
 have not merged. `ris status` shows a seat on a done item as holding
@@ -683,9 +818,26 @@ until one of those comes. The wait ends when the phase closes,
 when the seat is paused, when a start of it fails before its run (a
 setup fault, which `ris status` shows), or with `ris down`, and only
 `ris up` starts the seat again; a run that ends on a usage
-limit, a setup fault or a pause is not followed by a wait. Set
+limit, a setup fault or a pause is not followed by this wait for work
+(what starts a seat again after a usage limit, or after a service it
+could not reach, is said above). Set
 `[runner] wait_for_work = false` for one run per `ris up`. `ris seat
 start` is one run, in the foreground.
+
+A machine left alone sleeps for want of input, and a sleep cuts the
+work in the middle. So while a seat's run goes, and while ris runs the
+checks and the merge of an item handed over or the checks after a
+merge, ris holds the system's own guard against idle sleep: on macOS
+the `caffeinate` tool, started for the process doing the work and
+ending with it. `ris up` says that it does, and on a system ris has no
+guard for it says that the machine is not kept awake; `[runner]
+keep_awake_with` names a program to run as the guard there, with the
+arguments `caffeinate` takes (`-i -w` and a process id). Set `[runner]
+keep_awake = false` to leave the machine to sleep. The guard is against
+idle sleep and nothing else: a sleep the system begins for another
+cause, a closed lid among them (the system's power log names it
+Clamshell Sleep), is outside it. Seats stopped that way are started
+again with `ris up`.
 
 The supervisor keeps nothing of its own: killed and started again with
 `ris up`, it carries on from the log. It exits when it has no action
@@ -825,6 +977,39 @@ seconds, a spend in dollars, and the exact number in the cell's
 tooltip. What `ris` cannot measure reads "not known", with why. The
 page's address keeps the phase shown, and a redraw keeps it and where
 you scrolled to.
+
+How many seats to run is read from two tables there, which `ris metrics
+P-n` gives as `by seats running` and `waiting to merge`. The first has a
+row for each number of writing seats (the lead and the builders) that
+had a run going at once: the time the phase spent at that number, the
+items that merged in it, and so the items merged an hour. Read down it:
+the number of seats past which items merged an hour stops rising is the
+number to run, since a seat more than that added runs and spend and no
+merges. The second has, for each seat, the time it ran and the share of
+it spent with its item done and waiting to merge: a seat with a large
+share was waiting for the merge and not building. `ris` gives the
+figures and no advice. Three things to know when reading them: a row
+needs hours behind it before its rate means much; a merge is counted at
+the number of seats running at the moment it landed, and `ris` merges a
+handed-over item after its seat's session has ended, so some merges land
+in the row of a lower number, or of 0, than the seats that built them;
+and a seat counts as a writing seat once it has claimed an item.
+
+`ris metrics P-n` gives two more parts. The first is in the terminal
+and the JSON alone, and the window does not draw it; the second the
+window draws too. `usage limits` counts what the agent
+tools' limits came to while the phase was open: the seats started again
+at a limit's reset (`restarts`), the checkpoints made and refused, the
+items passed on, for each item a seat held when its run ended on a
+limit how long it was held and what ended that (`held`), and by seat
+how often and for how long it held back near its limit (`held back`).
+`where time went` gives where the time of the phase's items went
+between adding and merge: the median and the total from adding to the
+first claim, from a claim or a failure to the hand-over, from the
+hand-over to the checks passed, from a merge asked for to its turn and
+over the turn; each check's median by stage; and how much of the
+building time the line of merges was busy. `docs/json.md` says how each
+is counted.
 
 The window is yours alone, and stays until you close it. It needs a `ris`
 built with its `window` feature (section 5 says how); one built

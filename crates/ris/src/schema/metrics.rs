@@ -2,14 +2,14 @@
 
 use std::collections::BTreeMap;
 
-use ris_core::ids::{AgentName, ItemId, PhaseId};
-use ris_core::primitives::{ModelTokens, PushSource};
+use ris_core::ids::{AgentName, CheckId, ItemId, PhaseId};
+use ris_core::primitives::{CheckStage, ModelTokens, PushSource};
 use schemars::JsonSchema;
 use serde::Serialize;
 
 use super::{ItemTokens, KindReview, RaisedByReview};
 
-#[derive(Clone, Debug, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(untagged)]
 pub enum Measure<T> {
     Known(T),
@@ -124,6 +124,191 @@ pub struct PhaseMetrics {
     pub decisions_written: BTreeMap<AgentName, DecisionsWritten>,
     pub steps: BTreeMap<String, u64>,
     pub answers: BTreeMap<String, u64>,
+    pub usage_limits: UsageLimits,
+    pub where_time_went: WhereTimeWent,
+    /// What the phase did at each number of writing seats with a run
+    /// going, the fewest first (`crate::seats_running`): a number at
+    /// which no time was spent and nothing merged is absent.
+    pub by_seats_running: Vec<AtSeats>,
+    /// For each writing seat that had a run going while the phase was
+    /// open, how much of that time it had an item done and waiting to
+    /// merge.
+    pub waiting_to_merge: BTreeMap<AgentName, SeatWaiting>,
+}
+
+/// Where the time of a phase's items went between their adding and
+/// their merge, step by step, and how full the line of merges was,
+/// worked out from the events the log records for them.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+pub struct WhereTimeWent {
+    /// The hand-overs of the phase's items (`item_handed_over`), each
+    /// counted.
+    pub hand_overs: usize,
+    /// The phase's items handed over at least once.
+    pub items_handed_over: usize,
+    /// Those of them handed over more than once.
+    pub items_handed_over_again: usize,
+    /// From an item's adding to its first claim, one for each item.
+    pub added_to_claimed: StepTimes,
+    /// From the claim, or from the failure of the hand-over before, to
+    /// a hand-over, one for each hand-over.
+    pub claimed_to_handed_over: StepTimes,
+    /// From a hand-over to its checks passed on the commit handed over
+    /// (`item_done`), one for each hand-over.
+    pub handed_over_to_checks_passed: StepTimes,
+    /// From a merge's asking to the start of its turn, one for each
+    /// turn.
+    pub asked_to_turn: StepTimes,
+    /// From the start of a turn to its end, one for each turn.
+    pub turn: StepTimes,
+    /// The turns of the phase's items' merges that have ended: the
+    /// merge at the head of the line, from when it came to the head to
+    /// when it left the line, made, refused or gone.
+    pub turns: usize,
+    pub turns_merged: usize,
+    /// The turns that ended refused, by the reason of the refusal.
+    pub turns_refused: BTreeMap<String, usize>,
+    /// The turns whose merge left the line neither made nor refused.
+    pub turns_left: usize,
+    /// The turns in which a check ran on the rebased tree.
+    pub turns_rechecked: Measure<usize>,
+    /// The time of each check at each stage, over the phase's items.
+    pub checks: Measure<Vec<CheckTimes>>,
+    /// How much of the phase's building window a turn was running in.
+    pub line: Measure<LineUse>,
+}
+
+/// One step of an item's way to its merge, over each time a phase's
+/// items took it.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+pub struct StepTimes {
+    /// How many times the step is measured, and so summed.
+    pub measured: usize,
+    pub median_ms: Measure<f64>,
+    pub total_ms: Measure<u64>,
+    /// The times the step is left out of the sum, by reason:
+    /// `not_claimed`, `no_claim_or_failure_before_it`, `check_failed`,
+    /// `no_item_done`, or `no_time` where no event time measures it. A
+    /// reason nothing has is not listed.
+    pub left_out: BTreeMap<String, usize>,
+}
+
+/// How long one check took at one stage, from its `check_started` to
+/// its `check_ran`.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+pub struct CheckTimes {
+    pub check: CheckId,
+    pub stage: CheckStage,
+    pub runs: usize,
+    pub median_ms: f64,
+}
+
+/// How full the line of merges was in a phase's building window, from
+/// its opening to its last merge.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+pub struct LineUse {
+    pub window_ms: u64,
+    /// The part of the window in which a turn of any item was running.
+    pub busy_ms: u64,
+    /// `busy_ms` over `window_ms`.
+    pub busy_share: f64,
+}
+
+/// What the agent tools' usage limits came to while a phase was open,
+/// counted from the events written in it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct UsageLimits {
+    /// The runs the supervisor started because the time a seat's
+    /// previous run, stopped on its usage limit, recorded for the limit
+    /// to reset had come (`at_reset` on `run_started`, after a
+    /// `run_stopped` with `resets_at`). A start once a hold near the
+    /// limit ends is not among them.
+    pub restarts: usize,
+    /// The checkpoints made of work a seat left unfinished when its run
+    /// ended on a usage limit (`checkpoint_made`).
+    pub checkpoints: usize,
+    /// The attempts at one that made none (`checkpoint_refused`).
+    pub checkpoints_refused: usize,
+    /// The items taken from a seat stopped on a usage limit for another
+    /// seat to take (`item_passed_on`).
+    pub passed_on: usize,
+    /// Each item a seat held when its run ended on a usage limit (an
+    /// item a checkpoint was due for), a row for each such stop.
+    pub held: Vec<HeldAtLimit>,
+    /// How often each seat held back near its usage limit while the
+    /// phase was open, and for how long, by seat; a seat that did not
+    /// hold back is absent, so a phase in which none did gives none.
+    pub held_back: BTreeMap<AgentName, HeldBack>,
+}
+
+/// An item a seat held when its run ended on a usage limit, and for how
+/// long it held it stopped.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct HeldAtLimit {
+    pub item: ItemId,
+    pub seat: AgentName,
+    /// From the run's end to what `until` names; 0 for an item passed
+    /// on, which ris takes from the seat before it records the stop.
+    pub held_ms: Measure<u64>,
+    pub until: HeldUntil,
+}
+
+/// What ended a stopped seat's hold on an item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HeldUntil {
+    /// The seat's next run started.
+    Restarted,
+    /// ris passed the item on to another seat.
+    PassedOn,
+    /// The item left the seat otherwise: returned to ready, set aside,
+    /// merged or retired.
+    Left,
+    /// Nothing yet: the seat still holds it stopped, or its run's stop
+    /// is not recorded yet.
+    StillHeld,
+}
+
+/// How often one seat held back near its usage limit in a phase, and
+/// for how long.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct HeldBack {
+    /// The holds that began while the phase was open (`hold_began`).
+    pub times: usize,
+    /// The time from the beginning of each of them to its end
+    /// (`hold_ended`), summed; not known while one of them has not
+    /// ended.
+    pub held_ms: Measure<u64>,
+}
+
+/// What a phase did while one number of writing seats had a run going.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+pub struct AtSeats {
+    /// The number of writing seats with a run going; 0 is the time no
+    /// such seat ran.
+    pub seats: usize,
+    /// The time the phase spent at that number, in milliseconds.
+    pub ms: u64,
+    /// The items that merged while that number of seats ran.
+    pub merged: usize,
+    /// `merged` for each hour of `ms`, to a hundredth; not known where
+    /// no time was spent at the number.
+    pub merged_per_hour: Measure<f64>,
+}
+
+/// How much of a seat's running time in a phase it spent with an item
+/// done and waiting to merge.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+pub struct SeatWaiting {
+    /// The time the seat had a run going while the phase was open, in
+    /// milliseconds.
+    pub running_ms: u64,
+    /// The part of `running_ms` in which an item the seat held was done
+    /// and not yet merged or refused, in milliseconds.
+    pub waiting_ms: u64,
+    /// `waiting_ms` as a share of `running_ms`, to a hundredth: 0.5 is
+    /// half.
+    pub share: f64,
 }
 
 /// How the substantive decisions seats raised for the person were

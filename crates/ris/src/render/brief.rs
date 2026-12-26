@@ -72,9 +72,21 @@ pub fn brief(
         Some(path) => format!("rules:   {path} ({rules_hash}), loaded by your rules file\n"),
         None => format!("rules:   `ris rules` ({rules_hash}); no rules file in this project\n"),
     };
+    // Work another run left unfinished on the item, to build on.
+    let checkpoint = crate::checkpoint::standing(l, item);
+    let checkpoint_line = checkpoint
+        .as_ref()
+        .map_or_else(String::new, super::checkpoint_line);
+    // Where that work stood when ris took the item from a seat stopped
+    // on a usage limit.
+    let passed_on = crate::pass_on::standing(l, item);
+    let passed_on_lines = passed_on.as_ref().map_or_else(String::new, |p| {
+        let earlier = super::earlier_to_take(l, item, reader);
+        super::passed_on_lines(p, earlier, i, super::Note::Brief)
+    });
     let head = format!(
         "{rules_line}project: {} {phase_goal}\n         you are {role}\n\
-         item:    {item} {goal}\n{}",
+         item:    {item} {goal}\n{}{checkpoint_line}{passed_on_lines}",
         phase.id,
         super::checks_line(i)
     );
@@ -210,6 +222,8 @@ pub fn brief(
             })
             .collect(),
         messages_left_out: about.len() - listed.len(),
+        checkpoint,
+        passed_on,
     };
     (text.trim_end().to_owned(), data)
 }

@@ -1940,6 +1940,142 @@ fn the_metrics_view_writes_each_unit_and_counts_nothing() {
     );
 }
 
+/// The Metrics view draws where the items' time went: each step's
+/// median, total and what it leaves out, each check's time, and how full
+/// the line of merges was, with what is not known said so.
+#[test]
+fn the_metrics_view_draws_where_the_items_time_went() {
+    let address = format!("{}&metrics_phase=P-1", at("metrics"));
+    let page = open(&progress("show the work"), &first_map(), &address);
+    let s = metrics_state(&page);
+    assert_eq!(sum_line(&s, "hand-overs"), "hand-overs: 0");
+    // I-1 was claimed 100 ms after its adding; I-2 never was.
+    assert_eq!(
+        sum_line(&s, "added to claimed, median"),
+        "added to claimed, median: 100 ms"
+    );
+    assert_eq!(
+        sum_line(&s, "added to claimed, left out"),
+        "added to claimed, left out: not claimed 1"
+    );
+    assert_eq!(
+        sum_line(&s, "the turn, total"),
+        "the turn, total: not known (no merge of the phase's items has had its turn)"
+    );
+    assert_eq!(
+        sum_line(&s, "time of each check"),
+        "time of each check: not known (the log records no check_started for the checks \
+         that ran on the phase's items)"
+    );
+    // From the opening at 100 ms to the merge at 700 ms, with no turn.
+    assert_eq!(sum_line(&s, "building window"), "building window: 600 ms");
+    assert_eq!(
+        sum_line(&s, "share of the window a turn ran in"),
+        "share of the window a turn ran in: 0%"
+    );
+
+    // A check's time, where the document has one, is a row of its own.
+    let doc = set(
+        &metrics(),
+        "/phases/1/metrics/where_time_went/checks",
+        json!([{"check": "test", "stage": "merge", "runs": 2, "median_ms": 8_600.0}]),
+    );
+    let docs = Docs {
+        metrics: doc,
+        ..Docs::of(&progress("show the work"), &first_map())
+    };
+    let s = metrics_state(&open_all(&docs, &address, View::Progress));
+    let titles: Vec<(String, String)> = serde_json::from_value(s["titles"].clone()).unwrap();
+    assert!(
+        titles.contains(&("8s".to_owned(), "8600".to_owned())),
+        "{titles:?}"
+    );
+}
+
+/// The Metrics view draws what the phase did at each number of writing
+/// seats running and each seat's time waiting to merge as the document
+/// gives them: a time in hours, minutes and seconds, a rate as so many
+/// an hour or as not known with why, and a share as a percentage. A
+/// phase with no time recorded says so.
+#[test]
+fn the_metrics_view_draws_the_figures_by_seats_running() {
+    let doc = set(
+        &metrics(),
+        "/phases/1/metrics/by_seats_running",
+        json!([
+            {"seats": 0, "ms": 0, "merged": 1,
+             "merged_per_hour": {"unknown": "no time was spent at this number of seats"}},
+            {"seats": 2, "ms": 7_200_000, "merged": 3, "merged_per_hour": 1.5}
+        ]),
+    );
+    let doc = set(
+        &doc,
+        "/phases/1/metrics/waiting_to_merge",
+        json!({"finch": {"running_ms": 7_200_000, "waiting_ms": 3_600_000, "share": 0.5}}),
+    );
+    let docs = Docs {
+        metrics: doc,
+        ..Docs::of(&progress("show the work"), &first_map())
+    };
+    let address = format!("{}&metrics_phase=P-1", at("metrics"));
+    let page = open_all(&docs, &address, View::Progress);
+    let lines: Vec<String> = serde_json::from_value(metrics_state(&page)["sums"].clone()).unwrap();
+    let from = |head: &str, cells: usize| {
+        let start = lines
+            .iter()
+            .position(|l| l == head)
+            .unwrap_or_else(|| panic!("no cell {head}: {lines:?}"));
+        lines[start..start + cells].to_vec()
+    };
+    assert_eq!(
+        from("seats running", 12),
+        [
+            "seats running",
+            "time",
+            "merged",
+            "merged an hour",
+            "0",
+            "0 ms",
+            "1",
+            "not known (no time was spent at this number of seats)",
+            "2",
+            "2h 0m 0s",
+            "3",
+            "1.5 an hour",
+        ]
+    );
+    assert_eq!(
+        from("seat", 8),
+        [
+            "seat",
+            "running",
+            "done and waiting to merge",
+            "share of running",
+            "finch",
+            "2h 0m 0s",
+            "1h 0m 0s",
+            "50%",
+        ]
+    );
+
+    // P-2 of the same document, whose log gives its events no hours.
+    let empty = set(
+        &docs.metrics,
+        "/phases/0/metrics/by_seats_running",
+        json!([]),
+    );
+    let docs = Docs {
+        metrics: empty,
+        ..Docs::of(&progress("show the work"), &first_map())
+    };
+    let page = open_all(&docs, &at("metrics"), View::Progress);
+    let lines: Vec<String> = serde_json::from_value(metrics_state(&page)["sums"].clone()).unwrap();
+    assert!(
+        lines.contains(&"no time recorded for the phase".to_owned()),
+        "{lines:?}"
+    );
+}
+
 /// The page written to open on the Metrics view, as `ris ui --view
 /// metrics` writes it, opens on it where its address names no view.
 #[test]

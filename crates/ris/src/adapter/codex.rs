@@ -138,6 +138,7 @@ use crate::drill::ToolUse;
 use crate::hook::Limits;
 use crate::runner::RunEnd;
 
+pub mod app_server;
 pub mod events;
 
 /// The OpenAI agent CLI.
@@ -200,6 +201,10 @@ impl Adapter for Codex {
         events::render_line(line)
     }
 
+    fn record(&self, line: &str) -> super::Record {
+        events::record(line)
+    }
+
     fn run_end(&self, text: &str) -> RunEnd {
         events::run_end(text)
     }
@@ -210,6 +215,12 @@ impl Adapter for Codex {
 
     fn run_usage(&self, text: &str, holding: &BTreeSet<ItemId>) -> Option<super::Used> {
         events::run_usage(text, holding)
+    }
+
+    /// Its run output carries no share of a usage window, so the tool's
+    /// app server is asked (`app_server`).
+    fn usage_asker(&self) -> Option<super::UsageAsker> {
+        Some(app_server::ask)
     }
 
     fn held_by(&self) -> &'static [&'static str] {

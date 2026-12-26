@@ -374,3 +374,35 @@ fn the_audit_queue_is_the_open_phases_unless_all_is_asked_for() {
     assert!(text.contains("spot check due for P-2"), "{text}");
     std::fs::remove_dir_all(&p.root).unwrap();
 }
+
+/// The queue is how an auditor takes new work, so an auditor at its
+/// threshold is refused it, and shown every phase's with `--all`, which
+/// takes nothing; the person is never held back.
+#[test]
+fn an_auditor_at_its_threshold_is_refused_its_queue() {
+    let p = own::seated(
+        &own::project("audit-held-back"),
+        "[agents.wren]\nrole = \"auditor\"\nhold_back = { seven_day = \"40%\" }\n",
+    );
+    open(&p, "the phase goal");
+    ris::usage_windows::keep(
+        &p.root,
+        "wren",
+        &ris::usage_windows::Report {
+            read_at: ris::project::now_millis(),
+            windows: vec![ris::usage_windows::Window {
+                name: "seven_day".to_owned(),
+                used: 0.4,
+                resets_at: Some(ris::project::now_millis() + 3_600_000),
+                length_mins: None,
+            }],
+        },
+    );
+    let wren = seat("wren");
+    assert!(matches!(
+        own::error(queue(&p, &wren, false, Styling::PLAIN)),
+        CliError::HeldBack { .. }
+    ));
+    assert!(queue(&p, &wren, true, Styling::PLAIN).is_ok());
+    assert!(queue(&p, &Actor::Person, false, Styling::PLAIN).is_ok());
+}

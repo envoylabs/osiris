@@ -299,6 +299,104 @@ pub struct RunnerConfig {
     /// Unset: on.
     #[serde(default = "default_true")]
     pub wait_for_work: bool,
+    /// Whether ris keeps the machine from sleeping for want of input
+    /// while a seat's run, its handed-over work or the checks after a
+    /// merge go (`crate::awake`). Unset: on.
+    #[serde(default = "default_true")]
+    pub keep_awake: bool,
+    /// The program that keeps the machine awake, in place of the
+    /// system's own: it is run as macOS's `caffeinate` is, with `-i -w`
+    /// and a process id, and is to end once that process is gone. Unset:
+    /// the system's own, where ris has one for the system.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_awake_with: Option<String>,
+    /// How long a seat's usage limit may take to reset before ris passes
+    /// the item the seat holds on to another seat (`crate::pass_on`):
+    /// `off`, or a length such as `30m` or `2h`. Unset: off, and the
+    /// item stays with the seat until it starts again.
+    #[serde(default)]
+    pub pass_on_after: PassOnAfter,
+}
+
+/// `[runner] pass_on_after`: whether an item held by a seat whose run
+/// ended on its agent tool's usage limit is passed on to another seat,
+/// and past how long a wait for the reset. Written as `off`, or as a
+/// whole number of minutes or hours (`30m`, `2h`).
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(try_from = "String", into = "String")]
+pub enum PassOnAfter {
+    /// Never: the item stays with the seat.
+    #[default]
+    Off,
+    /// Where the reset is further off than this many milliseconds, or
+    /// not known.
+    After(u64),
+}
+
+impl PassOnAfter {
+    /// The key's words: `off`, or a number and a unit, `m` for minutes
+    /// and `h` for hours. Anything else is refused, with what it takes.
+    pub fn parse(words: &str) -> Result<Self, String> {
+        let refused = || {
+            format!(
+                "[runner] pass_on_after is `{words}`; it takes `off`, or a whole number of \
+                 minutes or hours, such as `30m` or `2h`"
+            )
+        };
+        if words == "off" {
+            return Ok(Self::Off);
+        }
+        let unit = match words.chars().last() {
+            Some('m') => 60_000,
+            Some('h') => 3_600_000,
+            _ => return Err(refused()),
+        };
+        let number = &words[..words.len() - 1];
+        if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(refused());
+        }
+        number
+            .parse::<u64>()
+            .ok()
+            .and_then(|n| n.checked_mul(unit))
+            .map(Self::After)
+            .ok_or_else(refused)
+    }
+
+    /// The key as it is written: `off`, or the length in the largest unit
+    /// that gives a whole number.
+    pub fn words(self) -> String {
+        match self {
+            Self::Off => "off".to_owned(),
+            Self::After(ms) if ms % 3_600_000 == 0 => format!("{}h", ms / 3_600_000),
+            Self::After(ms) => format!("{}m", ms / 60_000),
+        }
+    }
+
+    /// Whether an item is passed on, its seat's limit resetting at
+    /// `resets_at` (milliseconds since the Unix epoch, `None` where not
+    /// known) and the run having stopped at `now`: never while off;
+    /// otherwise where the reset is not known or further off than the
+    /// length.
+    pub fn passes_on(self, resets_at: Option<u64>, now: u64) -> bool {
+        match self {
+            Self::Off => false,
+            Self::After(ms) => resets_at.is_none_or(|at| at.saturating_sub(now) > ms),
+        }
+    }
+}
+
+impl TryFrom<String> for PassOnAfter {
+    type Error = String;
+    fn try_from(words: String) -> Result<Self, String> {
+        Self::parse(&words)
+    }
+}
+
+impl From<PassOnAfter> for String {
+    fn from(after: PassOnAfter) -> Self {
+        after.words()
+    }
 }
 
 fn default_quiet_after_seconds() -> u64 {
@@ -374,6 +472,9 @@ impl Default for RunnerConfig {
             preflight: true,
             person_setup: None,
             wait_for_work: true,
+            keep_awake: true,
+            keep_awake_with: None,
+            pass_on_after: PassOnAfter::Off,
         }
     }
 }
@@ -449,6 +550,14 @@ pub struct AgentConfig {
     /// worktree if it has none, and otherwise up and down leave it alone.
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     pub start: bool,
+    /// The usage windows at which the seat holds back
+    /// (`crate::hold_back`): each by its agent tool's name for it, as
+    /// the seat's report gives it, with the share at which the seat
+    /// finishes what it holds and takes nothing new, written as a
+    /// percentage (`hold_back = { five_hour = "90%" }`). Empty: the seat
+    /// claims until its tool stops it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub hold_back: BTreeMap<String, crate::hold_back::Percent>,
 }
 
 fn is_true(b: &bool) -> bool {
@@ -534,6 +643,17 @@ impl std::fmt::Display for Role {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.as_str())
     }
+}
+
+/// `seat`'s configuration in `agents` where it is a seat `ris up`
+/// starts, and none for a seat it leaves to the person (`start` false)
+/// or one `agents` does not name. Every place that asks which seats
+/// `ris up` and its supervisor start asks it here.
+pub fn started<'a>(
+    agents: &'a BTreeMap<String, AgentConfig>,
+    seat: &str,
+) -> Option<&'a AgentConfig> {
+    agents.get(seat).filter(|cfg| cfg.start)
 }
 
 impl Config {
@@ -721,10 +841,18 @@ impl Config {
         .into_iter()
         .filter(|(_, list, _)| !list.is_empty())
         .map(|(key, list, now)| (key, list_value(list.applied(now))));
+        let thresholds =
+            (!change.hold_back.is_empty() || !change.clear_hold_back.is_empty()).then(|| {
+                (
+                    "hold_back",
+                    thresholds_value(&change.thresholds(&seat.hold_back)),
+                )
+            });
         let out = keys
             .into_iter()
             .flatten()
             .chain(lists)
+            .chain(thresholds)
             .try_fold(text.to_owned(), |out, (key, value)| {
                 with_key(&out, name, key, value)
             })?;
@@ -833,12 +961,23 @@ worktrees = \"../{repo}-{seat}\"
 # build needs none of that. A seat ris up starts whose run ends with
 # nothing left for it waits, while the phase is open, and starts again
 # in a fresh session once there is something for its role; set
-# wait_for_work = false for one run per ris up.
+# wait_for_work = false for one run per ris up. While a seat's run, its
+# handed-over checks and merge or the checks after a merge go, ris keeps
+# the machine from sleeping for want of input, with the system's own
+# tool (caffeinate on macOS; ris up says where it has none); a closed lid
+# still sleeps it. Set keep_awake = false to leave the machine to sleep.
+# A seat whose run ends on its agent tool's usage limit while it holds an
+# item keeps the item until it starts again. Set pass_on_after to a length
+# (30m, 2h) and ris returns the item to ready, for another seat to build
+# on its checkpoint, where the limit resets further off than that or at a
+# time not known; off, the default, never does.
 [runner]
 quiet_after_seconds = 600
 check_stuck_multiple = 3
 preflight = true
 wait_for_work = true
+keep_awake = true
+pass_on_after = \"off\"
 
 # What seats may use beyond their role's built-in list and the project's
 # checks, in Claude Code's syntax: Bash(command *) for a command, a tool's
@@ -921,7 +1060,13 @@ record = \"off\"
 # the syntax of [runner.allow]:
 #   allow_read = [\"Bash(cat *)\", \"Bash(rg *)\"]
 #   allow_write = [\"Bash(make *)\"]
-# (allow_write on a writing seat only). `ris seat add` writes a seat's
+# (allow_write on a writing seat only). hold_back, where given, has the
+# seat finish what it holds and take nothing new once a usage window of
+# its account reaches a share, until that window resets; each window is
+# named as the seat's tool reports it, which `ris status` shows:
+#   hold_back = { five_hour = \"90%\", seven_day = \"40%\" }
+# Without it, nothing holds the seat back: it claims until its tool
+# stops it. `ris seat add` writes a seat's
 # binding and `ris seat set` changes it, leaving the rest of this file as
 # it is.
 [agents.heron]
@@ -966,17 +1111,53 @@ pub struct Change<'a> {
     pub read: ListChange<'a>,
     /// Entries added to and taken from its own write list.
     pub write: ListChange<'a>,
+    /// Thresholds set, each a window by its tool's name and the share
+    /// at which the seat holds back, in place of any it had.
+    pub hold_back: Vec<(&'a str, crate::hold_back::Percent)>,
+    /// Windows whose threshold is taken out.
+    pub clear_hold_back: Vec<&'a str>,
 }
 
 impl Change<'_> {
     /// Whether it changes nothing.
     pub fn is_empty(&self) -> bool {
-        self.runner.is_none()
-            && self.model.is_none()
-            && self.reasoning.is_none()
-            && self.person_setup.is_none()
-            && self.read.is_empty()
-            && self.write.is_empty()
+        !self.changes_run() && !self.changes_thresholds()
+    }
+
+    /// Whether it changes what reaches the agent only when a run starts:
+    /// the runner, the model, the reasoning level, the person's setup or
+    /// its own read and write lists.
+    pub fn changes_run(&self) -> bool {
+        self.runner.is_some()
+            || self.model.is_some()
+            || self.reasoning.is_some()
+            || self.person_setup.is_some()
+            || !self.read.is_empty()
+            || !self.write.is_empty()
+    }
+
+    /// Whether it changes the seat's thresholds, which are read from the
+    /// configuration at each claim ([`crate::hold_back::at`]), so a
+    /// running seat is held to them from its next claim.
+    pub fn changes_thresholds(&self) -> bool {
+        !self.hold_back.is_empty() || !self.clear_hold_back.is_empty()
+    }
+
+    /// `now`, a seat's thresholds, with this change made: those cleared
+    /// taken out, then those set put in, in place of any they replace.
+    pub fn thresholds(
+        &self,
+        now: &BTreeMap<String, crate::hold_back::Percent>,
+    ) -> BTreeMap<String, crate::hold_back::Percent> {
+        now.iter()
+            .filter(|(window, _)| !self.clear_hold_back.contains(&window.as_str()))
+            .map(|(window, share)| (window.clone(), *share))
+            .chain(
+                self.hold_back
+                    .iter()
+                    .map(|(window, share)| ((*window).to_owned(), *share)),
+            )
+            .collect()
     }
 }
 
@@ -1018,6 +1199,22 @@ impl ListChange<'_> {
 fn list_value(list: Vec<String>) -> Option<toml::Value> {
     (!list.is_empty())
         .then(|| toml::Value::Array(list.into_iter().map(toml::Value::String).collect()))
+}
+
+/// A seat's thresholds as the value of its `hold_back` key, an inline
+/// table of window to percentage: `None`, which takes the key out, where
+/// there are none.
+fn thresholds_value(
+    thresholds: &BTreeMap<String, crate::hold_back::Percent>,
+) -> Option<toml::Value> {
+    (!thresholds.is_empty()).then(|| {
+        toml::Value::Table(
+            thresholds
+                .iter()
+                .map(|(window, share)| (window.clone(), toml::Value::String(share.to_string())))
+                .collect(),
+        )
+    })
 }
 
 /// Refused unless a runner adapter has the name `runner`, naming the

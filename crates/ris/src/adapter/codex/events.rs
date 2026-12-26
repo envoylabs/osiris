@@ -64,7 +64,7 @@ use ris_core::ids::ItemId;
 use ris_core::primitives::{ModelTokens, RunUsage, Share, ShareTo};
 use serde_json::{Value, json};
 
-use crate::adapter::{ItemCall, item_calls, json_lines, once_by_id, tool_line};
+use crate::adapter::{ItemCall, Record, item_calls, json_lines, once_by_id, tool_line};
 
 use crate::drill::{COMMAND_TOOL, EDIT_TOOL, ToolUse, WEB_SEARCH_TOOL};
 use crate::runner::RunEnd;
@@ -97,6 +97,23 @@ pub fn render_line(line: &str) -> Option<String> {
         Shown::Text(text) => Some(text),
         Shown::Hidden => None,
         Shown::AsPrinted => Some(line.to_owned()),
+    }
+}
+
+/// What one line of the tool's events is: a completed `agent_message`
+/// item is what the agent said, its `text`; the end of a turn, completed
+/// or failed, ends the run; anything else is other.
+pub fn record(line: &str) -> Record {
+    let Ok(v) = serde_json::from_str::<Value>(line) else {
+        return Record::Other;
+    };
+    match v["type"].as_str() {
+        Some("turn.completed" | "turn.failed") => Record::End,
+        Some("item.completed") if v["item"]["type"] == "agent_message" => v["item"]["text"]
+            .as_str()
+            .filter(|t| !t.trim().is_empty())
+            .map_or(Record::Other, |t| Record::Said(t.to_owned())),
+        _ => Record::Other,
     }
 }
 
@@ -273,7 +290,11 @@ pub fn script(line: &str) -> String {
 /// Unknown: whether a usage limit arrives in `turn.failed` or in
 /// `error`, so both are read; how TIME is written, so it is kept as the
 /// tool wrote it; and whether one run is one turn, so the run's ending
-/// is its last turn's.
+/// is its last turn's. And what the tool prints when it cannot reach its
+/// service: no such run has been seen, and the documentation read for
+/// this module gives no sample of one, so such a run is read as an error
+/// of another kind (`RunEnd::Error`) and never as `RunEnd::Unreachable`,
+/// until its words are seen and recorded here.
 pub fn run_end(text: &str) -> RunEnd {
     let records: Vec<Value> = json_lines(text).collect();
     let Some(last) = records.iter().rev().find(|v| ends(v)) else {
@@ -291,9 +312,13 @@ pub fn run_end(text: &str) -> RunEnd {
         .filter_map(failure)
         .collect();
     match failures.iter().find(|said| names_a_limit(said)) {
-        Some(said) => RunEnd::UsageLimit {
-            resets: resets(said),
-        },
+        Some(said) => {
+            let resets = resets(said);
+            RunEnd::UsageLimit {
+                resets_at: resets.as_deref().and_then(reset_time),
+                resets,
+            }
+        }
         None => RunEnd::Error,
     }
 }
@@ -333,6 +358,55 @@ fn resets(said: &str) -> Option<String> {
         .map(|from| said[from..].trim().trim_end_matches('.').trim())
         .filter(|r| !r.is_empty())
         .map(str::to_owned)
+}
+
+/// A reset in the tool's words (`resets`) as a time, in milliseconds
+/// since the Unix epoch, where the words name one instant: a date, a
+/// clock time and a zone, as "Dec 12th, 2026 9:00 AM UTC", the day with
+/// or without its ordinal ending, the zone `UTC` or `GMT`, bare or in
+/// brackets, or an offset such as `+01:00`. A clock time with no date,
+/// or a date and time with no zone, names no instant and gives `None`,
+/// as do words in any other form (D-341).
+///
+/// Unknown: how TIME is written (see the module's notes). The forms
+/// read here are the date and clock time of the forms on record with a
+/// zone after them; whether the tool ever writes a zone is not
+/// established.
+pub fn reset_time(resets: &str) -> Option<u64> {
+    let (when, zone) = resets.trim().rsplit_once(' ')?;
+    let offset = zone_offset(zone)?;
+    let format = time::macros::format_description!(
+        "[month repr:short case_sensitive:false] [day padding:none], [year] \
+         [hour repr:12 padding:none]:[minute] [period case_sensitive:false]"
+    );
+    let at = time::PrimitiveDateTime::parse(&without_ordinal(when), &format)
+        .ok()?
+        .assume_offset(offset);
+    u64::try_from(at.unix_timestamp_nanos() / 1_000_000).ok()
+}
+
+/// The zone at the end of a reset's words as an offset from UTC: `UTC`
+/// or `GMT`, bare or in brackets, or `+HH:MM` and `-HH:MM`.
+fn zone_offset(zone: &str) -> Option<time::UtcOffset> {
+    let bare = zone.trim_start_matches('(').trim_end_matches(')');
+    if bare.eq_ignore_ascii_case("utc") || bare.eq_ignore_ascii_case("gmt") {
+        return Some(time::UtcOffset::UTC);
+    }
+    let format = time::macros::format_description!("[offset_hour sign:mandatory]:[offset_minute]");
+    time::UtcOffset::parse(bare, &format).ok()
+}
+
+/// A date's words with the ordinal ending of its day taken off ("Dec
+/// 12th, 2026" to "Dec 12, 2026"): the letters that follow the digits of
+/// the word before the first comma.
+fn without_ordinal(when: &str) -> String {
+    match when.split_once(',') {
+        Some((date, rest)) => format!(
+            "{},{rest}",
+            date.trim_end_matches(|c: char| c.is_ascii_alphabetic())
+        ),
+        None => when.to_owned(),
+    }
 }
 
 /// Every tool use in a run's output, in order, in the drill's terms:

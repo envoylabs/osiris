@@ -38,6 +38,8 @@ fn start(name: &str) -> Command {
         model: None,
         reasoning: None,
         process: None,
+        at_reset: false,
+        held_back_until: None,
     }
 }
 
@@ -47,6 +49,10 @@ fn stop(name: &str) -> Command {
         actor: Actor::Person,
         status: Some(0),
         usage: None,
+        resets_at: None,
+        ended_at: None,
+        held_back_until: None,
+        unreachable: false,
     }
 }
 
@@ -322,6 +328,7 @@ fn a_run_started_counts_only_where_it_names_the_person() {
         by: Some(actor),
         holding: vec![],
         process: None,
+        at_reset: false,
     };
     assert_eq!(step(&by(Actor::Person), false), Some(StepKind::Process));
     assert_eq!(step(&by(Actor::Person), true), Some(StepKind::Unsticking));

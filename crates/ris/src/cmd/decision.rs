@@ -250,7 +250,9 @@ pub(crate) fn read(p: &Project, actor: &Actor, r: &DecisionRead) -> Result<Outpu
 
 /// What a failed reading of `decision` sends its raiser: the points it
 /// fails, as the skill's checklist states them, then the auditor's
-/// `finding`, then what the raiser does next.
+/// `finding`. What the raiser does next is not written into it: it
+/// depends on the decision's state when the message is read, and the
+/// inbox works it out from `Decision::awaits_case_for`.
 fn finding_body(decision: DecisionId, fails: &[ReaderPoint], finding: &str) -> String {
     let points = fails
         .iter()
@@ -259,9 +261,7 @@ fn finding_body(decision: DecisionId, fails: &[ReaderPoint], finding: &str) -> S
         .join("\n");
     format!(
         "{decision}, as the person will read it, fails the checklist of `ris skill {}`:\n\
-         {points}\n{finding}\n\
-         next: attach its case again with `ris decision explain {decision}`, opening with the \
-         question and each option restated in plain words; it is read again then",
+         {points}\n{finding}",
         ris_core::standard::SKILL
     )
 }
@@ -274,6 +274,7 @@ pub(crate) fn follow_ups(p: &Project) -> Result<Output, CliError> {
 
 /// `ris decision follow`: take a decision's follow-up.
 pub(crate) fn follow(p: &Project, actor: &Actor, decision: DecisionId) -> Result<Output, CliError> {
+    ris::hold_back::takes_new_work(p, actor)?;
     let (l, _) = p.run(&Command::FollowUpTake {
         decision,
         by: actor.clone(),

@@ -168,6 +168,20 @@ fn a_repository_of_a_test_names_its_own_excludes_file() {
 #[path = "../../tests/git_identity.rs"]
 mod identity;
 
+/// Give the repository of `p` the tests' fixed identity, and have its
+/// commits unsigned, for a test whose commits ris makes itself, by the
+/// identity git has in the repository, as it makes a checkpoint's.
+pub(crate) fn identified(p: &Project) {
+    for (key, value) in [
+        ("user.name", identity::NAME),
+        ("user.email", identity::EMAIL),
+        ("commit.gpgsign", "false"),
+    ] {
+        ris::git::git(&p.root, &["config", key, value])
+            .unwrap_or_else(|e| panic!("git config {key}: {e}"));
+    }
+}
+
 /// Commit `files` in `p`'s worktree, which is its main checkout unless
 /// the test opened it in another, with `message`, by the tests' fixed
 /// identity, which the command names, and unsigned: the commit's full
@@ -178,23 +192,20 @@ pub(crate) fn commit(p: &Project, files: &[&str], message: &str) -> String {
         ris::git::git(&p.work, args).unwrap_or_else(|e| panic!("git {args:?}: {e}"))
     };
     git(&[&["add", "--"][..], files].concat());
+    as_tests(p, &["commit", "-q", "-m", message]).unwrap_or_else(|e| panic!("git commit: {e}"));
+    git(&["rev-parse", "HEAD"])
+}
+
+/// Run git with `args` in `p`'s worktree by the tests' fixed identity,
+/// and unsigned, for a command that writes a commit: what git prints,
+/// or what it said where it failed.
+pub(crate) fn as_tests(p: &Project, args: &[&str]) -> Result<String, String> {
     let (name, email) = (
         format!("user.name={}", identity::NAME),
         format!("user.email={}", identity::EMAIL),
     );
-    git(&[
-        "-c",
-        &name,
-        "-c",
-        &email,
-        "-c",
-        "commit.gpgsign=false",
-        "commit",
-        "-q",
-        "-m",
-        message,
-    ]);
-    git(&["rev-parse", "HEAD"])
+    let fixed = ["-c", &name, "-c", &email, "-c", "commit.gpgsign=false"];
+    ris::git::git(&p.work, &[&fixed[..], args].concat())
 }
 
 /// I-<item> claimed by heron, done and merged at `commit`, as the

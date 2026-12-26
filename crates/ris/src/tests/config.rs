@@ -92,6 +92,65 @@ fn recording_a_push_is_off_unless_set_and_names_its_branch_whole() {
     assert!(Config::parse("[push]\nrecord = \"on\"\n").is_err());
 }
 
+/// Passing an item on is off unless set; the key takes `off` or a whole
+/// number of minutes or hours, and any other word is refused as the
+/// configuration is read, saying what it takes.
+#[test]
+fn passing_an_item_on_is_off_unless_set_and_takes_a_length_in_words() {
+    let read = |words: &str| {
+        Config::parse(&format!("[runner]\npass_on_after = \"{words}\"\n"))
+            .map(|c| c.runner.pass_on_after)
+    };
+    assert_eq!(
+        Config::parse("").unwrap().runner.pass_on_after,
+        PassOnAfter::Off
+    );
+    assert_eq!(
+        Config::parse(Config::TEMPLATE)
+            .unwrap()
+            .runner
+            .pass_on_after,
+        PassOnAfter::Off,
+        "written as off"
+    );
+    assert_eq!(read("off"), Ok(PassOnAfter::Off));
+    assert_eq!(read("30m"), Ok(PassOnAfter::After(30 * 60_000)));
+    assert_eq!(read("2h"), Ok(PassOnAfter::After(2 * 3_600_000)));
+    for refused in [
+        "",
+        "on",
+        "2",
+        "h",
+        "2 h",
+        "-2h",
+        "1.5h",
+        "2d",
+        "30M",
+        "99999999999999999h",
+    ] {
+        let e = read(refused).expect_err(refused);
+        assert!(
+            e.contains("it takes `off`, or a whole number of minutes or hours"),
+            "{refused}: {e}"
+        );
+    }
+    assert_eq!(PassOnAfter::After(90 * 60_000).words(), "90m");
+    assert_eq!(PassOnAfter::After(2 * 3_600_000).words(), "2h");
+}
+
+/// Under a length, an item is passed on where the reset is further off
+/// than it or not known, and never while off.
+#[test]
+fn an_item_is_passed_on_past_the_length_or_with_no_reset_known() {
+    let hour = 3_600_000;
+    let after = PassOnAfter::After(hour);
+    assert!(!PassOnAfter::Off.passes_on(None, 0));
+    assert!(after.passes_on(None, 0));
+    assert!(!after.passes_on(Some(hour), 0));
+    assert!(after.passes_on(Some(hour + 1), 0));
+    assert!(!after.passes_on(Some(5), 10), "a reset already past");
+}
+
 #[test]
 fn a_key_in_the_wrong_table_is_an_error() {
     let misplaced = "[agents.wren]\nrole = \"auditor\"\ndenylist = [\"acme\"]\n";
@@ -720,4 +779,91 @@ fn the_default_test_patterns_cover_each_languages_convention() {
     ] {
         assert!(!is_test(path), "{path} is source");
     }
+}
+
+#[test]
+fn a_seat_is_started_where_the_configuration_has_ris_up_start_it() {
+    let c = Config::parse(
+        "[agents.kite]\nrole = \"builder\"\n\n[agents.wren]\nrole = \"auditor\"\nstart = false\n",
+    )
+    .unwrap();
+    assert_eq!(
+        started(&c.agents, "kite").map(|cfg| cfg.role),
+        Some(Role::Builder),
+        "start is on unless the seat's table turns it off"
+    );
+    assert_eq!(
+        started(&c.agents, "wren"),
+        None,
+        "start = false is the person's"
+    );
+    assert_eq!(started(&c.agents, "heron"), None, "no such seat");
+}
+
+#[test]
+fn a_threshold_that_is_no_percentage_is_refused_when_the_configuration_is_read() {
+    let seat = |value: &str| {
+        Config::parse(&format!(
+            "[agents.kite]\nrole = \"builder\"\nhold_back = {{ five_hour = {value} }}\n"
+        ))
+    };
+    let read = seat("\"90%\"").unwrap();
+    assert_eq!(read.agents["kite"].hold_back["five_hour"].get(), 90);
+    for not in ["90", "\"90\"", "\"101%\"", "0.9"] {
+        let refused = seat(not).unwrap_err();
+        assert!(
+            refused.starts_with(CONFIG_FILE) && refused.contains("hold_back"),
+            "{not}: {refused}"
+        );
+    }
+    assert!(
+        seat("\"ninety%\"")
+            .unwrap_err()
+            .contains("is not a percentage")
+    );
+    assert!(
+        Config::parse("[agents.kite]\nrole = \"builder\"\n")
+            .unwrap()
+            .agents["kite"]
+            .hold_back
+            .is_empty(),
+        "with none set, nothing holds the seat back"
+    );
+}
+
+#[test]
+fn a_seats_thresholds_are_set_and_cleared_on_its_lines_alone() {
+    let with_rook =
+        Config::with_seat(Config::TEMPLATE, "rook", &on_claude(Role::Builder), &[]).unwrap();
+    let ninety = crate::hold_back::Percent::parse("90%").unwrap();
+    let forty = crate::hold_back::Percent::parse("40%").unwrap();
+    let set = Change {
+        hold_back: vec![("five_hour", ninety), ("seven_day", forty)],
+        ..Change::default()
+    };
+    let out = Config::with_binding(&with_rook, "rook", &set).unwrap();
+    // The template's comments show the key too, so the seat's own line
+    // is looked for at the start of a line.
+    assert!(
+        out.contains("\nhold_back = { five_hour = \"90%\", seven_day = \"40%\" }\n"),
+        "{out}"
+    );
+    let c = Config::parse(&out).unwrap();
+    assert_eq!(c.agents["rook"].hold_back.len(), 2);
+    assert!(
+        c.agents["heron"].hold_back.is_empty(),
+        "another seat's lines stay"
+    );
+    // One cleared, the other kept; the last cleared takes the key out.
+    let clear = |window: &'static str| Change {
+        clear_hold_back: vec![window],
+        ..Change::default()
+    };
+    let one = Config::with_binding(&out, "rook", &clear("seven_day")).unwrap();
+    assert!(
+        one.contains("\nhold_back = { five_hour = \"90%\" }\n"),
+        "{one}"
+    );
+    let none = Config::with_binding(&one, "rook", &clear("five_hour")).unwrap();
+    assert_eq!(none, with_rook);
 }

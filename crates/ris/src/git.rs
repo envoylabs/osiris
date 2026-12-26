@@ -7,8 +7,14 @@ use std::process::{Command, Stdio};
 /// Run git with `args` in `dir`, reading nothing from ris's own input:
 /// its stdout as it printed it, or its trimmed stderr as the error.
 pub fn git_bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    git_bytes_given(dir, args, &[])
+}
+
+/// [`git_bytes`], with each of `given` set in git's environment.
+fn git_bytes_given(dir: &Path, args: &[&str], given: &[(&str, &Path)]) -> Result<Vec<u8>, String> {
     let out = Command::new("git")
         .args(args)
+        .envs(given.iter().copied())
         .current_dir(dir)
         .stdin(Stdio::null())
         .output()
@@ -50,7 +56,70 @@ pub fn git_fed(dir: &Path, args: &[&str], input: Vec<u8>) -> std::io::Result<Vec
 /// Run git with `args` in `dir`: its trimmed stdout, or its trimmed
 /// stderr as the error.
 pub fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    git_bytes(dir, args).map(|out| String::from_utf8_lossy(&out).trim().to_owned())
+    git_given(dir, args, &[])
+}
+
+/// [`git`], with each of `given` set in git's environment: the one
+/// place git's stdout becomes text, trimmed, with what is not UTF-8
+/// replaced.
+fn git_given(dir: &Path, args: &[&str], given: &[(&str, &Path)]) -> Result<String, String> {
+    git_bytes_given(dir, args, given).map(|out| String::from_utf8_lossy(&out).trim().to_owned())
+}
+
+/// What merging two commits as trees gave ([`merge_trees`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TreesMerged {
+    /// The tree of the merge. Where files conflict, it holds them with
+    /// git's conflict markers.
+    pub tree: String,
+    /// The files that conflict, or `None` where the merge is clean.
+    pub conflicts: Option<Vec<String>>,
+}
+
+/// The merge of the commits `ours` and `theirs` as trees, from where
+/// their histories part, worked out in the object store alone, so
+/// neither the worktree nor the index of `dir` is touched. `None` where
+/// git could not say: one older than 2.38 has no `merge-tree
+/// --write-tree`.
+pub fn merge_trees(dir: &Path, ours: &str, theirs: &str) -> Option<TreesMerged> {
+    // Git is run here and not through `git_bytes`: an exit of one is an
+    // answer (the trees conflict), with the tree and the conflicting
+    // files on stdout, where `git_bytes` gives back only stderr for any
+    // failure.
+    let out = Command::new("git")
+        .args(["merge-tree", "--write-tree", "--name-only", "--no-messages"])
+        .args([ours, theirs])
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let lines: Vec<&str> = text.lines().collect();
+    let (tree, files) = lines.split_first()?;
+    let conflicts = match out.status.code() {
+        Some(0) => None,
+        Some(1) => Some(
+            files
+                .iter()
+                .take_while(|l| !l.is_empty())
+                .map(|l| (*l).to_owned())
+                .collect(),
+        ),
+        _ => return None,
+    };
+    Some(TreesMerged {
+        tree: (*tree).to_owned(),
+        conflicts,
+    })
+}
+
+/// [`git`], with `index` as the index git reads and writes in place of
+/// the worktree's own, which it leaves as it is. git(1) of Git 2.50.1,
+/// under `GIT_INDEX_FILE`, read 2026-12-24: "This environment variable
+/// specifies an alternate index file. If not specified, the default of
+/// $GIT_DIR/index is used."
+pub fn git_with_index(dir: &Path, index: &Path, args: &[&str]) -> Result<String, String> {
+    git_given(dir, args, &[("GIT_INDEX_FILE", index)])
 }
 
 /// The full hash of the commit `name` names in the repository at `dir`
@@ -98,6 +167,43 @@ pub fn is_repository(dir: &Path) -> bool {
 /// does not know makes it false.
 pub fn is_ancestor(dir: &Path, older: &str, newer: &str) -> bool {
     git_bytes(dir, &["merge-base", "--is-ancestor", older, newer]).is_ok()
+}
+
+/// A rebase git has left unfinished in a worktree, as git keeps it in
+/// the worktree's own git directory: the branch it is of (`head-name`),
+/// the commit it started from (`orig-head`) and the commit it rebases
+/// onto (`onto`), each as git wrote it, trimmed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RebaseState {
+    pub head_name: String,
+    pub orig_head: String,
+    pub onto: String,
+}
+
+/// The rebase left unfinished in the worktree at `dir`, if there is
+/// one: its state in `rebase-merge` (the backend git rebases with by
+/// default) or in `rebase-apply` (the one it used before).
+/// `crate::cmd::tests::merge` holds that a rebase git stopped at a
+/// conflict is read as the commit it started from and the one it
+/// rebases onto.
+pub fn unfinished_rebase(dir: &Path) -> Option<RebaseState> {
+    ["rebase-merge", "rebase-apply"].iter().find_map(|kind| {
+        let state = git(
+            dir,
+            &["rev-parse", "--path-format=absolute", "--git-path", kind],
+        )
+        .ok()?;
+        let read = |name: &str| {
+            std::fs::read_to_string(Path::new(&state).join(name))
+                .ok()
+                .map(|s| s.trim().to_owned())
+        };
+        Some(RebaseState {
+            head_name: read("head-name")?,
+            orig_head: read("orig-head")?,
+            onto: read("onto")?,
+        })
+    })
 }
 
 /// The records of what git printed with `-z`: each ended by a NUL, the

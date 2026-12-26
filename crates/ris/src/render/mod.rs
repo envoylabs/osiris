@@ -198,6 +198,8 @@ fn item_json(l: &Loaded, i: &Item) -> schema::Item {
         messages: None,
         tokens: None,
         metrics: None,
+        checkpoint: None,
+        passed_on: None,
     }
 }
 
@@ -348,6 +350,83 @@ fn checks_line(i: &Item) -> String {
         } else {
             comma_list(&i.checks)
         }
+    )
+}
+
+/// The line of a brief and of `ris show` that says where the work
+/// another run left unfinished on an item (`c`) is kept.
+fn checkpoint_line(c: &schema::Checkpoint) -> String {
+    format!("  checkpoint: {}\n", crate::checkpoint::said(c))
+}
+
+/// How many of the files a passed-on item's checkpoint changes its brief
+/// names; `ris show` names them all.
+const PASSED_ON_FILES: usize = 8;
+
+/// How much of a passed-on item's note to give: the brief's, within its
+/// size, or the whole, as `ris show` gives it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Note {
+    Brief,
+    Whole,
+}
+
+/// How many checkpoints of `item` that the standing one keeps, in turn,
+/// `ris checkpoint take` puts in the worktree of `reader` after the
+/// standing one: those of its list (`crate::checkpoint::to_take`) other
+/// than the standing one. For the person, who has no worktree, those of
+/// the whole run (`crate::checkpoint::chain`), as a seat new to the item
+/// has them to take in.
+fn earlier_to_take(l: &Loaded, item: ItemId, reader: &Actor) -> usize {
+    let chain = crate::checkpoint::chain(l, item).unwrap_or_default();
+    let list = match reader {
+        Actor::Agent(seat) => crate::checkpoint::to_take(l, item, seat).unwrap_or_default(),
+        Actor::Person => chain.clone(),
+    };
+    list.iter().filter(|c| chain.first() != Some(*c)).count()
+}
+
+/// The lines that say where the work on item `i` stood when ris passed
+/// it on (`passed`): from which seat and when, the reset of its limit,
+/// the check runs recorded for it until then, the files its checkpoint
+/// changes, the last of the seat's own words, and how to build on the
+/// checkpoint that stands for it, which keeps `earlier` more for the
+/// reader to take in ([`earlier_to_take`]). For `Note::Brief`, at most
+/// [`PASSED_ON_FILES`] files and the start of the words, with where to
+/// read the rest.
+fn passed_on_lines(passed: &schema::PassedOn, earlier: usize, i: &Item, note: Note) -> String {
+    let in_full = format!(" (in full: ris show {})", i.id);
+    let files = match &passed.files {
+        None => "not recorded".to_owned(),
+        Some(files) if files.is_empty() => "none".to_owned(),
+        Some(files) if note == Note::Brief && files.len() > PASSED_ON_FILES => format!(
+            "{}, and {} more{in_full}",
+            files[..PASSED_ON_FILES].join(", "),
+            files.len() - PASSED_ON_FILES
+        ),
+        Some(files) => files.join(", "),
+    };
+    let words = match &passed.words {
+        None => "none kept".to_owned(),
+        Some(words) if note == Note::Whole => words.clone(),
+        Some(words) => {
+            let start = progress::goal_start(words);
+            if start == *words {
+                start
+            } else {
+                format!("{start}{in_full}")
+            }
+        }
+    };
+    format!(
+        "  passed on: from {} at {}, whose usage limit {}\n    \
+         checks run: {}\n    files changed: {files}\n    its last words: {words}\n    \
+         to build on it: {}\n",
+        passed.from,
+        crate::status::clock(passed.at),
+        crate::pass_on::reset_said(passed),
+        crate::pass_on::checks_said(passed, &i.check_runs),
+        crate::pass_on::build_on(i.id, earlier),
     )
 }
 
@@ -1144,6 +1223,37 @@ fn sent_back_lines(l: &Loaded, d: &Decision) -> String {
     )
 }
 
+/// Where `m` carried an auditor's failed reading of a decision, and the
+/// decision is in the person's queue with that reading of the case it
+/// has now (`Decision::awaits_case_for`): the decision, with what its
+/// raiser does next, the command that attaches its case again. None
+/// once the case is attached again or the decision has left the queue,
+/// and none for any other message. The text and the JSON of a seat's
+/// inbox both give what this gives.
+fn case_again(l: &Loaded, m: &Message) -> Option<schema::CaseAgain> {
+    l.state
+        .decisions
+        .values()
+        .find(|d| d.awaits_case_for(m.id))
+        .map(|d| schema::CaseAgain {
+            decision: d.id,
+            finding: m.id,
+            next: format!(
+                "attach its case again with `ris decision explain {}`, opening with the \
+                 question and each option restated in plain words; it is read again then",
+                d.id
+            ),
+        })
+}
+
+/// What a seat's inbox text says under `m`: the next line of
+/// [`case_again`], where it gives one.
+fn case_again_line(l: &Loaded, m: &Message) -> String {
+    case_again(l, m)
+        .map(|c| format!("next: {}\n", c.next))
+        .unwrap_or_default()
+}
+
 /// A seat's inbox: the items it has in hand (`State::in_hand`), each
 /// with what it needs next, the decisions the person sent back to it,
 /// each with the person's line, then its current messages, newest first,
@@ -1198,12 +1308,13 @@ fn agent_inbox(
     };
     let line = |m: &&Message| {
         format!(
-            "{} {:?} from {}{}: {}\n",
+            "{} {:?} from {}{}: {}\n{}",
             m.id,
             m.kind,
             m.from,
             about_words(m.about),
-            l.text(m.at, "body")
+            l.text(m.at, "body"),
+            case_again_line(l, m)
         )
     };
     let which = match l.state.open_phase() {
@@ -1244,6 +1355,7 @@ fn agent_inbox(
                 })
                 .collect(),
             sent_back: sent_back.iter().map(|d| decision_json(l, d)).collect(),
+            case_again: messages.iter().filter_map(|m| case_again(l, m)).collect(),
             messages: messages.iter().map(|m| message_json(l, m)).collect(),
             current: current.iter().map(|m| m.id).collect(),
             earlier: earlier.len(),

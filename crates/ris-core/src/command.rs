@@ -69,6 +69,23 @@ pub enum ModelName {
     LeftOut,
 }
 
+/// What became of the work a seat left unfinished when its run ended on
+/// a usage limit, as [`Command::Checkpoint`] records it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Checkpointed {
+    /// ris made `commit` of it; `left_unmerged` where the worktree held
+    /// an unfinished rebase or unmerged paths, which the commit leaves
+    /// there; `keeps` is the checkpoint of the item made before it,
+    /// where the commit has that one as its second parent.
+    Made {
+        commit: CommitHash,
+        left_unmerged: bool,
+        keeps: Option<CommitHash>,
+    },
+    /// ris made none, and `why`.
+    Refused { why: Text },
+}
+
 /// What a new item says of the merged work it corrects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rework {
@@ -244,6 +261,13 @@ pub enum Command {
         item: ItemId,
         commit: CommitHash,
     },
+    /// Record that a merge is about to rebase `commit` onto `onto` in
+    /// the seat's worktree. A done item only.
+    MergeRebasing {
+        item: ItemId,
+        commit: CommitHash,
+        onto: CommitHash,
+    },
     /// Record that the merge of a done item was asked for by `seat`,
     /// which holds it: the item's place in the line of merges, which
     /// are made one at a time in the order they were asked for. A done
@@ -374,7 +398,13 @@ pub enum Command {
     /// text records the runner, and the model and the reasoning level
     /// the run was given where it was given them.
     /// `process` is the process that runs the agent, as it named
-    /// itself.
+    /// itself. `at_reset` is true where the supervisor starts the seat
+    /// because the time its previous stop recorded for its usage limit
+    /// to reset has come. `held_back_until` is when the windows its seat
+    /// holds back for reset, in milliseconds since the Unix epoch, where
+    /// the seat holds back as the run starts, as on `RunStop`: the start
+    /// records the hold's beginning or end where it changes it
+    /// (`HoldBegan`, `HoldEnded`).
     RunStart {
         seat: AgentName,
         actor: Actor,
@@ -382,14 +412,31 @@ pub enum Command {
         model: Option<Text>,
         reasoning: Option<Text>,
         process: Option<Process>,
+        at_reset: bool,
+        held_back_until: Option<u64>,
     },
     /// The seat's agent stopped. `usage` is what the run used, where its
-    /// output reports any.
+    /// output reports any; `resets_at` when its tool's usage limit
+    /// resets, in milliseconds since the Unix epoch, where the run
+    /// stopped on that limit and the tool gave the time. `ended_at` is
+    /// when the run ended, in milliseconds since the Unix epoch, for a
+    /// stop recorded after the run's process was gone, so later than its
+    /// end; `None` for a stop recorded as the run ended, whose event's
+    /// time is its end. `held_back_until` is when the windows its seat
+    /// held back for reset, in the same unit, where the seat held back as
+    /// the run stopped; the stop records the hold's beginning or end
+    /// where it changes it (`HoldBegan`, `HoldEnded`). `unreachable` says
+    /// that the run ended because its agent tool could not reach its
+    /// service.
     RunStop {
         seat: AgentName,
         actor: Actor,
         status: Option<i32>,
         usage: Option<RunUsed>,
+        resets_at: Option<u64>,
+        ended_at: Option<u64>,
+        held_back_until: Option<u64>,
+        unreachable: bool,
     },
     /// A seat reports a fault in its setup (a path it cannot write, a
     /// host it cannot reach, a command it may not run). Not a decision:
@@ -398,6 +445,41 @@ pub enum Command {
     SetupFault {
         seat: AgentName,
         what: Text,
+    },
+    /// Recording what became of the work `seat` left unfinished on
+    /// `item` when its run ended on a usage limit: the checkpoint ris
+    /// made of it, or why it made none. Whoever starts the seats records
+    /// it.
+    Checkpoint {
+        item: ItemId,
+        seat: AgentName,
+        actor: Actor,
+        outcome: Checkpointed,
+    },
+    /// Recording that `seat`, which has `item` claimed, put the work of
+    /// the item's checkpoint `commit` in its worktree. A squash leaves no
+    /// trace in git, so this is how a checkpoint made of that worktree
+    /// afterwards is known to hold that work. The holder's only.
+    CheckpointTake {
+        item: ItemId,
+        seat: AgentName,
+        commit: CommitHash,
+    },
+    /// Returning `item`, which `seat` has claimed, to ready, so that
+    /// another seat can take it: the seat's run ended on its agent
+    /// tool's usage limit, and the limit resets further off than the
+    /// project waits for, or at a time not known (`resets_at`, in
+    /// milliseconds since the Unix epoch, where known). `files` are the
+    /// files the item's checkpoint changes, a line each, and `words` the
+    /// last of the seat's own words in that run, each where it is
+    /// recorded. Whoever starts the seats records it.
+    PassOn {
+        item: ItemId,
+        seat: AgentName,
+        actor: Actor,
+        resets_at: Option<u64>,
+        files: Option<Text>,
+        words: Option<Text>,
     },
     /// A command of the person's changed the harness's configuration (a
     /// seat's binding, an allow list). Recorded by its name alone, so the
@@ -558,6 +640,7 @@ impl Command {
             Self::PhaseCheckRan { .. } => CommandKind::PhaseCheckRan,
             Self::MergeRefused { .. } => CommandKind::MergeRefused,
             Self::MergeChecked { .. } => CommandKind::MergeChecked,
+            Self::MergeRebasing { .. } => CommandKind::MergeRebasing,
             Self::MergeAsked { .. } => CommandKind::MergeAsked,
             Self::MergeLeft { .. } => CommandKind::MergeLeft,
             Self::SupervisorStarted => CommandKind::SupervisorStarted,
@@ -577,6 +660,9 @@ impl Command {
             Self::RunStart { .. } => CommandKind::RunStart,
             Self::RunStop { .. } => CommandKind::RunStop,
             Self::SetupFault { .. } => CommandKind::SetupFault,
+            Self::Checkpoint { .. } => CommandKind::Checkpoint,
+            Self::CheckpointTake { .. } => CommandKind::CheckpointTake,
+            Self::PassOn { .. } => CommandKind::PassOn,
             Self::ConfigChange { .. } => CommandKind::ConfigChange,
             Self::JudgeRisk { .. } => CommandKind::JudgeRisk,
             Self::SpotPick { .. } => CommandKind::SpotPick,
@@ -958,6 +1044,15 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             })])
         }
 
+        Command::MergeRebasing { item, commit, onto } => {
+            item_move(state, *item, kind)?;
+            Ok(vec![Effect::new(Structure::MergeRebasing {
+                item: *item,
+                commit: commit.clone(),
+                onto: onto.clone(),
+            })])
+        }
+
         Command::MergeAsked { item, seat } => {
             item_move(state, *item, kind)?;
             Ok(vec![Effect::new(Structure::MergeAsked {
@@ -1046,25 +1141,100 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             model,
             reasoning,
             process,
+            at_reset,
+            held_back_until,
         } => run_start(
             state,
             seat,
             actor,
             *process,
+            *at_reset,
             runner,
             [("model", model), ("reasoning", reasoning)],
-        ),
+        )
+        .map(|started| {
+            std::iter::once(started)
+                .chain(hold_moved(state, seat, *held_back_until))
+                .collect()
+        }),
 
         Command::RunStop {
             seat,
             actor,
             status,
             usage,
-        } => run_stop(state, seat, actor, *status, usage.as_ref()),
+            resets_at,
+            ended_at,
+            held_back_until,
+            unreachable,
+        } => run_stop(
+            state,
+            seat,
+            actor,
+            usage.as_ref(),
+            Structure::RunStopped {
+                seat: seat.clone(),
+                status: *status,
+                resets_at: *resets_at,
+                ended_at: *ended_at,
+                held_back_until: *held_back_until,
+                unreachable: *unreachable,
+            },
+            *held_back_until,
+        ),
 
         Command::SetupFault { seat, what } => Ok(vec![
             Effect::new(Structure::SetupFault { seat: seat.clone() }).with("what", what),
         ]),
+
+        Command::Checkpoint {
+            item,
+            seat,
+            actor,
+            outcome,
+        } => {
+            require_seat_control(actor)?;
+            if !state.items.contains_key(item) {
+                return Err(Refusal::UnknownItem(*item));
+            }
+            Ok(vec![checkpoint_effect(*item, seat, outcome)])
+        }
+
+        Command::CheckpointTake { item, seat, commit } => {
+            item_move(state, *item, kind)?;
+            require_claimant(state, *item, &Actor::Agent(seat.clone()))?;
+            Ok(vec![Effect::new(Structure::CheckpointTaken {
+                item: *item,
+                seat: seat.clone(),
+                commit: commit.clone(),
+            })])
+        }
+
+        Command::PassOn {
+            item,
+            seat,
+            actor,
+            resets_at,
+            files,
+            words,
+        } => {
+            item_move(state, *item, kind)?;
+            require_seat_control(actor)?;
+            require_claimant(state, *item, &Actor::Agent(seat.clone()))?;
+            Ok(vec![
+                Effect::new(Structure::ItemPassedOn {
+                    item: *item,
+                    seat: seat.clone(),
+                    resets_at: *resets_at,
+                })
+                .with_some("files", files.as_ref())
+                .with_some("words", words.as_ref()),
+                Effect::new(Structure::ItemReady {
+                    item: *item,
+                    by: Some(actor.clone()),
+                }),
+            ])
+        }
 
         Command::ConfigChange { command, actor } => {
             require_seat_control(actor)?;
@@ -1771,22 +1941,24 @@ fn read_decision(
     if d.explained.is_none() {
         return Err(Refusal::NoCaseToRead(decision));
     }
-    let read = |failed: &[ReaderPoint]| {
+    let read = |failed: &[ReaderPoint], finding: Option<MessageId>| {
         Effect::new(Structure::DecisionRead {
             decision,
             by: by.clone(),
             failed: failed.to_vec(),
+            finding,
         })
     };
+    let message = state.next_message_id();
     match verdict {
-        Verdict::Passed => Ok(vec![read(&[])]),
+        Verdict::Passed => Ok(vec![read(&[], None)]),
         Verdict::Failed { points, .. } if points.is_empty() => {
             Err(Refusal::FailedReadingNamesNoPoint(decision))
         }
         Verdict::Failed { points, finding } => Ok(vec![
-            read(points),
+            read(points, Some(message)),
             Effect::new(Structure::MessageSent {
-                message: state.next_message_id(),
+                message,
                 from: Actor::Agent(by.clone()),
                 to: raiser.clone(),
                 kind: MessageKind::Finding,
@@ -2042,15 +2214,17 @@ fn audit(
 
 /// A run's start, naming the items its seat holds as it starts and the
 /// `process` that runs it, its text the runner and each of `given` (the
-/// model and the reasoning level) that the run was given.
+/// model and the reasoning level) that the run was given. What the start
+/// changes of its seat's hold ([`hold_moved`]) the caller adds after it.
 fn run_start(
     state: &State,
     seat: &AgentName,
     actor: &Actor,
     process: Option<Process>,
+    at_reset: bool,
     runner: &Text,
     given: [(&'static str, &Option<Text>); 2],
-) -> Result<Vec<Effect>, Refusal> {
+) -> Result<Effect, Refusal> {
     require_seat_control(actor)?;
     require_active_seat(state, seat)?;
     if let Some(at) = state.running.get(seat) {
@@ -2064,35 +2238,81 @@ fn run_start(
         by: Some(actor.clone()),
         holding: state.held_by(seat),
         process,
+        at_reset,
     })
     .with("runner", runner);
-    let e = given.into_iter().fold(started, |e, (field, text)| {
+    Ok(given.into_iter().fold(started, |e, (field, text)| {
         e.with_some(field, text.as_ref())
-    });
-    Ok(vec![e])
+    }))
+}
+
+/// What a run's start or stop that finds `seat` holding back until
+/// `held_back_until` (or, with `None`, not holding back) records of the
+/// hold, by what the log last recorded of it (`State::holding_back`):
+/// that a hold began, where the log has none standing; that it ended,
+/// where the log has one standing and the seat no longer holds back;
+/// and nothing where neither changes, so that each hold is recorded
+/// once, however many runs start and stop during it.
+fn hold_moved(state: &State, seat: &AgentName, held_back_until: Option<u64>) -> Option<Effect> {
+    let standing = state.holding_back.contains_key(seat);
+    match held_back_until {
+        Some(until) if !standing => Some(Effect::new(Structure::HoldBegan {
+            seat: seat.clone(),
+            until,
+        })),
+        None if standing => Some(Effect::new(Structure::HoldEnded { seat: seat.clone() })),
+        _ => None,
+    }
 }
 
 /// A run's stop, and what it used where its output reports any: the
 /// use as an event of its own beside the stop, naming the run by the
 /// event that started it, with each model's name in its text and the
-/// position of each name left out in its `left_out`.
+/// position of each name left out in its `left_out`. `stopped` is the
+/// stop's event, with what the command gave of it kept as given, and
+/// after it comes the change the stop makes to its seat's hold, where
+/// `held_back_until` makes one ([`hold_moved`]).
 fn run_stop(
     state: &State,
     seat: &AgentName,
     actor: &Actor,
-    status: Option<i32>,
     used: Option<&RunUsed>,
+    stopped: Structure,
+    held_back_until: Option<u64>,
 ) -> Result<Vec<Effect>, Refusal> {
     require_seat_control(actor)?;
     let Some(run) = state.running.get(seat) else {
         return Err(Refusal::NotRunning(seat.clone()));
     };
-    let stopped = Effect::new(Structure::RunStopped {
-        seat: seat.clone(),
-        status,
-    });
+    let stopped = Effect::new(stopped);
     let used = used.map(|used| run_used_effect(seat, *run, used));
-    Ok(std::iter::once(stopped).chain(used).collect())
+    Ok(std::iter::once(stopped)
+        .chain(used)
+        .chain(hold_moved(state, seat, held_back_until))
+        .collect())
+}
+
+/// The event that records what became of `seat`'s unfinished work on
+/// `item`: the checkpoint made, or that none was, with why in its text.
+fn checkpoint_effect(item: ItemId, seat: &AgentName, outcome: &Checkpointed) -> Effect {
+    match outcome {
+        Checkpointed::Made {
+            commit,
+            left_unmerged,
+            keeps,
+        } => Effect::new(Structure::CheckpointMade {
+            item,
+            seat: seat.clone(),
+            commit: commit.clone(),
+            left_unmerged: *left_unmerged,
+            keeps: keeps.clone(),
+        }),
+        Checkpointed::Refused { why } => Effect::new(Structure::CheckpointRefused {
+            item,
+            seat: seat.clone(),
+        })
+        .with("why", why),
+    }
 }
 
 /// The `run_used` event of a run: `left_out` and the text part both

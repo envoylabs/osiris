@@ -100,6 +100,76 @@ pub struct Item {
     pub tokens: Option<Vec<ItemTokens>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metrics: Option<metrics::ItemMetrics>,
+    /// The checkpoint that stands for it; absent when none does. In
+    /// `ris show I-n` only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checkpoint: Option<Checkpoint>,
+    /// Where the work stood when ris passed the item on from a seat
+    /// stopped on a usage limit; absent when it was not passed on. In
+    /// `ris show I-n` only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub passed_on: Option<PassedOn>,
+}
+
+/// A checkpoint: the work a seat left unfinished on an item when its run
+/// ended on its agent tool's usage limit, which ris committed to a branch
+/// named for the item. The commit is ris's and no item's: `ris merge`
+/// does not take it. The latest for an item stands until the item
+/// merges, is retired or is superseded, when the branch is removed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct Checkpoint {
+    pub item: ItemId,
+    /// The branch the commit is the tip of.
+    pub branch: String,
+    /// The seat whose work it is.
+    pub seat: AgentName,
+    pub commit: CommitHash,
+    /// The seat's worktree held an unfinished rebase or unmerged paths,
+    /// which stay there: the commit holds what the seat's branch held
+    /// and nothing of the worktree. False where it holds the worktree's
+    /// changed and new files.
+    pub left_unmerged: bool,
+    /// The checkpoint of the item made before this one, where the commit
+    /// keeps it as its second parent: the commit's own tree holds that
+    /// one's work only where the seat had taken it in. Left out where it
+    /// keeps none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keeps: Option<CommitHash>,
+}
+
+/// An item ris took from a seat whose run ended on its agent tool's
+/// usage limit and returned to ready, for another seat to build on its
+/// checkpoint (`[runner] pass_on_after`): the latest such, until the
+/// item merges, is retired or is superseded. A note of where the work stood, made by rule and by no
+/// agent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct PassedOn {
+    /// The seat it was taken from.
+    pub from: AgentName,
+    /// When, in milliseconds since the Unix epoch.
+    pub at: u64,
+    /// When the seat's limit resets, in milliseconds since the Unix
+    /// epoch; absent where its tool gave no time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resets_at: Option<u64>,
+    /// The files its checkpoint changes from where the seat's branch left
+    /// the phase's work; absent where they were not recorded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub files: Option<Vec<String>>,
+    /// The last of the seat's own words in the run that stopped; absent
+    /// where it said nothing or the words did not pass the text checks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub words: Option<String>,
+}
+
+/// An attempt at a checkpoint of an item that made none, with no later
+/// one that made it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct CheckpointRefused {
+    pub item: ItemId,
+    /// Why none was made: where its commit failed the scan a commit must
+    /// pass, by place and kind, or what git said.
+    pub why: String,
 }
 
 /// The tokens one seat's runs on one model used on an item.
@@ -320,6 +390,12 @@ pub enum Inbox {
         /// it as unclear, in the order raised, each to be written again
         /// with `ris decision rewrite`.
         sent_back: Vec<Decision>,
+        /// The decisions whose case the seat is to attach again for an
+        /// auditor's failed reading, in the order of `messages`: those
+        /// in the person's queue whose reading is of the case they have
+        /// now. Left out where there is none.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        case_again: Vec<CaseAgain>,
         /// Every message sent to the seat, oldest first.
         messages: Vec<Message>,
         /// The ids of the current messages, newest first: those about
@@ -342,6 +418,18 @@ pub struct HeldNext {
     /// after its commit where the seat's branch has none, or its fix
     /// where its hand-over failed; while it is handed over, the end of
     /// the session.
+    pub next: String,
+}
+
+/// A decision whose case its raiser is to attach again, for the failed
+/// reading whose finding is `finding`.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct CaseAgain {
+    pub decision: DecisionId,
+    /// The message that carried the reading's finding.
+    pub finding: MessageId,
+    /// In words, holding the command that attaches the case again,
+    /// as the text gives it under the finding.
     pub next: String,
 }
 
@@ -712,6 +800,12 @@ pub struct Brief {
     /// Older messages about the item the brief left out; `ris show I-n`
     /// lists them all.
     pub messages_left_out: usize,
+    /// The checkpoint that stands for the item, to build on; null when
+    /// none does.
+    pub checkpoint: Option<Checkpoint>,
+    /// Where the work stood when ris passed the item on from a seat
+    /// stopped on a usage limit; null when it was not passed on.
+    pub passed_on: Option<PassedOn>,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -759,6 +853,29 @@ pub struct BriefDecision {
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct ItemRef {
     pub item: ItemId,
+}
+
+/// `ris checkpoint take`: what the run put in the seat's worktree of the
+/// checkpoint that stands for `item`.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct CheckpointTaken {
+    pub item: ItemId,
+    /// Whether a checkpoint stands for the item. With none, nothing was
+    /// taken in.
+    pub stands: bool,
+    /// The checkpoints whose work this run put in the worktree, as
+    /// commits, in order: each is recorded as taken in
+    /// (`checkpoint_taken`). Empty where the log says the worktree held
+    /// the standing checkpoint's work already.
+    pub taken: Vec<String>,
+    /// The files the last of `taken` left holding git's conflict
+    /// markers, for the seat to put right: its work and the worktree's
+    /// changed the same lines. The index holds them as it holds the
+    /// rest, so `git status` does not show them as unmerged.
+    pub conflicts: Vec<String>,
+    /// The checkpoints still to take in, as commits, which the command
+    /// takes when it is run again: those after one that left conflicts.
+    pub left: Vec<String>,
 }
 
 /// `ris item add`.
@@ -1222,6 +1339,10 @@ pub struct SeatBound {
     pub allow_read: Vec<String>,
     /// What it alone may use to write.
     pub allow_write: Vec<String>,
+    /// The usage windows at which it holds back, each by its agent
+    /// tool's name with the share as a percentage (`"90%"`); empty where
+    /// nothing holds it back (`crate::hold_back`).
+    pub hold_back: std::collections::BTreeMap<String, crate::hold_back::Percent>,
 }
 
 /// `ris seat allow`: the project-wide allow lists as they now stand.
@@ -2022,6 +2143,7 @@ pub fn commands(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
         ("ready", g.subschema_for::<Ready>()),
         ("claim", g.subschema_for::<Brief>()),
         ("release", g.subschema_for::<ItemRef>()),
+        ("checkpoint take", g.subschema_for::<CheckpointTaken>()),
         ("audit", g.subschema_for::<Audit>()),
         ("action raise", g.subschema_for::<ActionRaised>()),
         ("action check", g.subschema_for::<ActionChecked>()),

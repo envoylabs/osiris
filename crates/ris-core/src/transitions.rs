@@ -34,6 +34,8 @@ pub enum CommandKind {
     MergeRefused,
     /// Recording that a merge vetted and checked an item's commit.
     MergeChecked,
+    /// Recording that a merge is about to rebase an item's commit.
+    MergeRebasing,
     /// Recording that a done item's merge was asked for: its place in
     /// the line of merges.
     MergeAsked,
@@ -95,6 +97,15 @@ pub enum CommandKind {
     RunStop,
     /// A seat reporting a fault in its setup.
     SetupFault,
+    /// Recording what became of the work a seat left unfinished when its
+    /// run ended on a usage limit: a checkpoint, or why none was made.
+    Checkpoint,
+    /// The holder of an item recording that it put the work of the
+    /// item's checkpoint in its worktree.
+    CheckpointTake,
+    /// Returning to ready, for another seat, an item claimed by a seat
+    /// whose run ended on a usage limit too far off to wait for.
+    PassOn,
     /// The person recording that a command of theirs changed the
     /// harness's configuration.
     ConfigChange,
@@ -138,6 +149,7 @@ impl CommandKind {
         Self::PhaseCheckRan,
         Self::MergeRefused,
         Self::MergeChecked,
+        Self::MergeRebasing,
         Self::MergeAsked,
         Self::MergeLeft,
         Self::SupervisorStarted,
@@ -168,6 +180,9 @@ impl CommandKind {
         Self::RunStart,
         Self::RunStop,
         Self::SetupFault,
+        Self::Checkpoint,
+        Self::CheckpointTake,
+        Self::PassOn,
         Self::ConfigChange,
         Self::JudgeRisk,
         Self::SpotPick,
@@ -257,6 +272,12 @@ pub const ITEM: &[(ItemStateKind, CommandKind, Move<ItemStateKind>)] = {
         // Until leases arrive with the daemon, a stuck claim is released
         // by hand.
         (S::Claimed, C::Release, Move::To(S::Ready)),
+        // A claim whose seat stopped on a usage limit too far off to
+        // wait for is passed on by ris, for another seat to take.
+        (S::Claimed, C::PassOn, Move::To(S::Ready)),
+        // The seat that holds an item takes the work of its checkpoint
+        // into its worktree, and the log records that it did.
+        (S::Claimed, C::CheckpointTake, Move::Stay),
         // The last blocker clearing returns the item to Ready; while
         // blockers remain, the decision is logged and the item stays.
         (S::Blocked, C::Decide, Move::To(S::Ready)),
@@ -268,6 +289,9 @@ pub const ITEM: &[(ItemStateKind, CommandKind, Move<ItemStateKind>)] = {
         // puts it on the branch; the item is merged by the record of
         // the merge, after.
         (S::Done, C::MergeChecked, Move::Stay),
+        // A merge records the rebase it is about to start, so one it
+        // leaves unfinished is told from the seat's own.
+        (S::Done, C::MergeRebasing, Move::Stay),
         // A merge is asked for before it is made, and waits its turn in
         // the line; asking changes nothing of the item.
         (S::Done, C::MergeAsked, Move::Stay),

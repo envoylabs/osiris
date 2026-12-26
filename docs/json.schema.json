@@ -343,6 +343,40 @@
       ],
       "type": "object"
     },
+    "AtSeats": {
+      "description": "What a phase did while one number of writing seats had a run going.",
+      "properties": {
+        "merged": {
+          "description": "The items that merged while that number of seats ran.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "merged_per_hour": {
+          "$ref": "#/$defs/Measure2",
+          "description": "`merged` for each hour of `ms`, to a hundredth; not known where\nno time was spent at the number."
+        },
+        "ms": {
+          "description": "The time the phase spent at that number, in milliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "seats": {
+          "description": "The number of writing seats with a run going; 0 is the time no\nsuch seat ran.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "seats",
+        "ms",
+        "merged",
+        "merged_per_hour"
+      ],
+      "type": "object"
+    },
     "Audit": {
       "anyOf": [
         {
@@ -686,6 +720,17 @@
           },
           "type": "array"
         },
+        "checkpoint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Checkpoint"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The checkpoint that stands for the item, to build on; null when\nnone does."
+        },
         "checks": {
           "items": {
             "$ref": "#/$defs/CheckId"
@@ -729,6 +774,17 @@
           "minimum": 0,
           "type": "integer"
         },
+        "passed_on": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PassedOn"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where the work stood when ris passed the item on from a seat\nstopped on a usage limit; null when it was not passed on."
+        },
         "project": {
           "$ref": "#/$defs/BriefProject"
         },
@@ -747,7 +803,9 @@
         "decisions",
         "decisions_left_out",
         "messages",
-        "messages_left_out"
+        "messages_left_out",
+        "checkpoint",
+        "passed_on"
       ],
       "type": "object"
     },
@@ -1043,6 +1101,28 @@
       ],
       "type": "object"
     },
+    "CaseAgain": {
+      "description": "A decision whose case its raiser is to attach again, for the failed\nreading whose finding is `finding`.",
+      "properties": {
+        "decision": {
+          "$ref": "#/$defs/DecisionId"
+        },
+        "finding": {
+          "$ref": "#/$defs/MessageId",
+          "description": "The message that carried the reading's finding."
+        },
+        "next": {
+          "description": "In words, holding the command that attaches the case again,\nas the text gives it under the finding.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "decision",
+        "finding",
+        "next"
+      ],
+      "type": "object"
+    },
     "Category": {
       "description": "What the scan found.",
       "oneOf": [
@@ -1203,6 +1283,133 @@
       ],
       "type": "string"
     },
+    "CheckTimes": {
+      "description": "How long one check took at one stage, from its `check_started` to\nits `check_ran`.",
+      "properties": {
+        "check": {
+          "$ref": "#/$defs/CheckId"
+        },
+        "median_ms": {
+          "format": "double",
+          "type": "number"
+        },
+        "runs": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stage": {
+          "$ref": "#/$defs/CheckStage"
+        }
+      },
+      "required": [
+        "check",
+        "stage",
+        "runs",
+        "median_ms"
+      ],
+      "type": "object"
+    },
+    "Checkpoint": {
+      "description": "A checkpoint: the work a seat left unfinished on an item when its run\nended on its agent tool's usage limit, which ris committed to a branch\nnamed for the item. The commit is ris's and no item's: `ris merge`\ndoes not take it. The latest for an item stands until the item\nmerges, is retired or is superseded, when the branch is removed.",
+      "properties": {
+        "branch": {
+          "description": "The branch the commit is the tip of.",
+          "type": "string"
+        },
+        "commit": {
+          "$ref": "#/$defs/CommitHash"
+        },
+        "item": {
+          "$ref": "#/$defs/ItemId"
+        },
+        "keeps": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitHash"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The checkpoint of the item made before this one, where the commit\nkeeps it as its second parent: the commit's own tree holds that\none's work only where the seat had taken it in. Left out where it\nkeeps none."
+        },
+        "left_unmerged": {
+          "description": "The seat's worktree held an unfinished rebase or unmerged paths,\nwhich stay there: the commit holds what the seat's branch held\nand nothing of the worktree. False where it holds the worktree's\nchanged and new files.",
+          "type": "boolean"
+        },
+        "seat": {
+          "$ref": "#/$defs/AgentName",
+          "description": "The seat whose work it is."
+        }
+      },
+      "required": [
+        "item",
+        "branch",
+        "seat",
+        "commit",
+        "left_unmerged"
+      ],
+      "type": "object"
+    },
+    "CheckpointRefused": {
+      "description": "An attempt at a checkpoint of an item that made none, with no later\none that made it.",
+      "properties": {
+        "item": {
+          "$ref": "#/$defs/ItemId"
+        },
+        "why": {
+          "description": "Why none was made: where its commit failed the scan a commit must\npass, by place and kind, or what git said.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "item",
+        "why"
+      ],
+      "type": "object"
+    },
+    "CheckpointTaken": {
+      "description": "`ris checkpoint take`: what the run put in the seat's worktree of the\ncheckpoint that stands for `item`.",
+      "properties": {
+        "conflicts": {
+          "description": "The files the last of `taken` left holding git's conflict\nmarkers, for the seat to put right: its work and the worktree's\nchanged the same lines. The index holds them as it holds the\nrest, so `git status` does not show them as unmerged.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "item": {
+          "$ref": "#/$defs/ItemId"
+        },
+        "left": {
+          "description": "The checkpoints still to take in, as commits, which the command\ntakes when it is run again: those after one that left conflicts.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "stands": {
+          "description": "Whether a checkpoint stands for the item. With none, nothing was\ntaken in.",
+          "type": "boolean"
+        },
+        "taken": {
+          "description": "The checkpoints whose work this run put in the worktree, as\ncommits, in order: each is recorded as taken in\n(`checkpoint_taken`). Empty where the log says the worktree held\nthe standing checkpoint's work already.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "item",
+        "stands",
+        "taken",
+        "conflicts",
+        "left"
+      ],
+      "type": "object"
+    },
     "Checks": {
       "description": "`ris check`.",
       "properties": {
@@ -1272,6 +1479,11 @@
         {
           "const": "MergeChecked",
           "description": "Recording that a merge vetted and checked an item's commit.",
+          "type": "string"
+        },
+        {
+          "const": "MergeRebasing",
+          "description": "Recording that a merge is about to rebase an item's commit.",
           "type": "string"
         },
         {
@@ -1382,6 +1594,21 @@
         {
           "const": "SetupFault",
           "description": "A seat reporting a fault in its setup.",
+          "type": "string"
+        },
+        {
+          "const": "Checkpoint",
+          "description": "Recording what became of the work a seat left unfinished when its\nrun ended on a usage limit: a checkpoint, or why none was made.",
+          "type": "string"
+        },
+        {
+          "const": "CheckpointTake",
+          "description": "The holder of an item recording that it put the work of the\nitem's checkpoint in its worktree.",
+          "type": "string"
+        },
+        {
+          "const": "PassOn",
+          "description": "Returning to ready, for another seat, an item claimed by a seat\nwhose run ended on a usage limit too far off to wait for.",
           "type": "string"
         },
         {
@@ -2460,6 +2687,72 @@
       "pattern": "^[0-9a-f]{64}$",
       "type": "string"
     },
+    "Held": {
+      "description": "Why a seat holds back: the windows that hold it, in its report's\norder, and when the last of them resets (`until`), in milliseconds\nsince the Unix epoch, at which it no longer holds back.",
+      "properties": {
+        "until": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "windows": {
+          "items": {
+            "$ref": "#/$defs/Holding"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "windows",
+        "until"
+      ],
+      "type": "object"
+    },
+    "HeldAtLimit": {
+      "description": "An item a seat held when its run ended on a usage limit, and for how\nlong it held it stopped.",
+      "properties": {
+        "held_ms": {
+          "$ref": "#/$defs/Measure",
+          "description": "From the run's end to what `until` names; 0 for an item passed\non, which ris takes from the seat before it records the stop."
+        },
+        "item": {
+          "$ref": "#/$defs/ItemId"
+        },
+        "seat": {
+          "$ref": "#/$defs/AgentName"
+        },
+        "until": {
+          "$ref": "#/$defs/HeldUntil"
+        }
+      },
+      "required": [
+        "item",
+        "seat",
+        "held_ms",
+        "until"
+      ],
+      "type": "object"
+    },
+    "HeldBack": {
+      "description": "How often one seat held back near its usage limit in a phase, and\nfor how long.",
+      "properties": {
+        "held_ms": {
+          "$ref": "#/$defs/Measure",
+          "description": "The time from the beginning of each of them to its end\n(`hold_ended`), summed; not known while one of them has not\nended."
+        },
+        "times": {
+          "description": "The holds that began while the phase was open (`hold_began`).",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "times",
+        "held_ms"
+      ],
+      "type": "object"
+    },
     "HeldNext": {
       "description": "What an item a seat has in hand needs next.",
       "properties": {
@@ -2476,6 +2769,31 @@
         "next"
       ],
       "type": "object"
+    },
+    "HeldUntil": {
+      "description": "What ended a stopped seat's hold on an item.",
+      "oneOf": [
+        {
+          "const": "restarted",
+          "description": "The seat's next run started.",
+          "type": "string"
+        },
+        {
+          "const": "passed_on",
+          "description": "ris passed the item on to another seat.",
+          "type": "string"
+        },
+        {
+          "const": "left",
+          "description": "The item left the seat otherwise: returned to ready, set aside,\nmerged or retired.",
+          "type": "string"
+        },
+        {
+          "const": "still_held",
+          "description": "Nothing yet: the seat still holds it stopped, or its run's stop\nis not recorded yet.",
+          "type": "string"
+        }
+      ]
     },
     "Hit": {
       "properties": {
@@ -2500,6 +2818,34 @@
         "file",
         "line",
         "category"
+      ],
+      "type": "object"
+    },
+    "Holding": {
+      "description": "One window that holds a seat back: its name, the share of it used as\na whole percentage (the report's share, rounded), the threshold it\nhas reached, and when it resets, in milliseconds since the Unix\nepoch.",
+      "properties": {
+        "resets_at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "threshold": {
+          "$ref": "#/$defs/Percent"
+        },
+        "used": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "window": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "window",
+        "used",
+        "threshold",
+        "resets_at"
       ],
       "type": "object"
     },
@@ -2592,6 +2938,13 @@
         },
         {
           "properties": {
+            "case_again": {
+              "description": "The decisions whose case the seat is to attach again for an\nauditor's failed reading, in the order of `messages`: those\nin the person's queue whose reading is of the case they have\nnow. Left out where there is none.",
+              "items": {
+                "$ref": "#/$defs/CaseAgain"
+              },
+              "type": "array"
+            },
             "checks": {
               "items": {
                 "type": "string"
@@ -2739,6 +3092,17 @@
             "null"
           ]
         },
+        "checkpoint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Checkpoint"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The checkpoint that stands for it; absent when none does. In\n`ris show I-n` only."
+        },
         "checks": {
           "items": {
             "$ref": "#/$defs/CheckId"
@@ -2807,6 +3171,17 @@
               "type": "null"
             }
           ]
+        },
+        "passed_on": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PassedOn"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where the work stood when ris passed the item on from a seat\nstopped on a usage limit; absent when it was not passed on. In\n`ris show I-n` only."
         },
         "phase": {
           "anyOf": [
@@ -3162,6 +3537,24 @@
       ],
       "type": "object"
     },
+    "LastLine": {
+      "description": "The last line of a run that stopped, as a stopped seat's line shows\nit.",
+      "properties": {
+        "own_words": {
+          "description": "Whether it is the seat's own words: the start of what it last\nsaid. Otherwise it is the last line of what it last did, a tool\nit ran, an error or a line not understood, as a running seat's\nlast activity shows it.",
+          "type": "boolean"
+        },
+        "text": {
+          "description": "The line, on one line and cut to the width of a running seat's\nlast activity.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "own_words"
+      ],
+      "type": "object"
+    },
     "LineChanged": {
       "description": "`ris item changed`: what last changed one line of a file.",
       "properties": {
@@ -3266,6 +3659,33 @@
       "required": [
         "old",
         "new"
+      ],
+      "type": "object"
+    },
+    "LineUse": {
+      "description": "How full the line of merges was in a phase's building window, from\nits opening to its last merge.",
+      "properties": {
+        "busy_ms": {
+          "description": "The part of the window in which a turn of any item was running.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "busy_share": {
+          "description": "`busy_ms` over `window_ms`.",
+          "format": "double",
+          "type": "number"
+        },
+        "window_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "window_ms",
+        "busy_ms",
+        "busy_share"
       ],
       "type": "object"
     },
@@ -3714,6 +4134,65 @@
         }
       ]
     },
+    "Measure4": {
+      "anyOf": [
+        {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "properties": {
+            "unknown": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "unknown"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Measure5": {
+      "anyOf": [
+        {
+          "items": {
+            "$ref": "#/$defs/CheckTimes"
+          },
+          "type": "array"
+        },
+        {
+          "properties": {
+            "unknown": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "unknown"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Measure6": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LineUse"
+        },
+        {
+          "properties": {
+            "unknown": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "unknown"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "MergeAsked": {
       "anyOf": [
         {
@@ -3923,7 +4402,7 @@
       "description": "One thing a writing seat would lack. In `--json` output it is an\nobject whose `kind` is `program`, `write` or `network`.",
       "oneOf": [
         {
-          "description": "A check's program is not on the PATH a seat inherits.",
+          "description": "A check's program is not found: a bare name on the PATH a seat\ninherits, a path where it says.",
           "properties": {
             "check": {
               "type": "string"
@@ -4214,6 +4693,56 @@
       ],
       "type": "string"
     },
+    "PassedOn": {
+      "description": "An item ris took from a seat whose run ended on its agent tool's\nusage limit and returned to ready, for another seat to build on its\ncheckpoint (`[runner] pass_on_after`): the latest such, until the\nitem merges, is retired or is superseded. A note of where the work stood, made by rule and by no\nagent.",
+      "properties": {
+        "at": {
+          "description": "When, in milliseconds since the Unix epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "files": {
+          "description": "The files its checkpoint changes from where the seat's branch left\nthe phase's work; absent where they were not recorded.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "from": {
+          "$ref": "#/$defs/AgentName",
+          "description": "The seat it was taken from."
+        },
+        "resets_at": {
+          "description": "When the seat's limit resets, in milliseconds since the Unix\nepoch; absent where its tool gave no time.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "words": {
+          "description": "The last of the seat's own words in the run that stopped; absent\nwhere it said nothing or the words did not pass the text checks.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "from",
+        "at"
+      ],
+      "type": "object"
+    },
+    "Percent": {
+      "description": "A whole percentage from 0 to 100 with its sign, as \"90%\".",
+      "type": "string"
+    },
     "Phase": {
       "properties": {
         "goal": {
@@ -4351,6 +4880,13 @@
           },
           "type": "object"
         },
+        "by_seats_running": {
+          "description": "What the phase did at each number of writing seats with a run\ngoing, the fewest first (`crate::seats_running`): a number at\nwhich no time was spent and nothing merged is absent.",
+          "items": {
+            "$ref": "#/$defs/AtSeats"
+          },
+          "type": "array"
+        },
         "close_to_push_ms": {
           "$ref": "#/$defs/Measure",
           "description": "From the phase's close to its push, where one is recorded."
@@ -4447,11 +4983,24 @@
         "turns": {
           "$ref": "#/$defs/RunSizes"
         },
+        "usage_limits": {
+          "$ref": "#/$defs/UsageLimits"
+        },
         "usage_notes": {
           "items": {
             "type": "string"
           },
           "type": "array"
+        },
+        "waiting_to_merge": {
+          "additionalProperties": {
+            "$ref": "#/$defs/SeatWaiting"
+          },
+          "description": "For each writing seat that had a run going while the phase was\nopen, how much of that time it had an item done and waiting to\nmerge.",
+          "type": "object"
+        },
+        "where_time_went": {
+          "$ref": "#/$defs/WhereTimeWent"
         }
       },
       "required": [
@@ -4475,7 +5024,11 @@
         "decisions_taken",
         "decisions_written",
         "steps",
-        "answers"
+        "answers",
+        "usage_limits",
+        "where_time_went",
+        "by_seats_running",
+        "waiting_to_merge"
       ],
       "type": "object"
     },
@@ -6869,6 +7422,13 @@
           },
           "type": "array"
         },
+        "hold_back": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Percent"
+          },
+          "description": "The usage windows at which it holds back, each by its agent\ntool's name with the share as a percentage (`\"90%\"`); empty where\nnothing holds it back (`crate::hold_back`).",
+          "type": "object"
+        },
         "model": {
           "description": "The model it names; null where it names none and runs on the\ntool's default.",
           "type": [
@@ -6899,7 +7459,8 @@
         "reasoning",
         "person_setup",
         "allow_read",
-        "allow_write"
+        "allow_write",
+        "hold_back"
       ],
       "type": "object"
     },
@@ -7039,6 +7600,20 @@
             "null"
           ]
         },
+        "checkpoints": {
+          "description": "The checkpoints that stand for the items it has in hand: work a\nrun left unfinished when it ended on a usage limit, which ris\ncommitted to a branch named for the item. Empty where none does.",
+          "items": {
+            "$ref": "#/$defs/Checkpoint"
+          },
+          "type": "array"
+        },
+        "checkpoints_refused": {
+          "description": "The items it has in hand of which the latest attempt at a\ncheckpoint made none, each with why; empty where there is none.",
+          "items": {
+            "$ref": "#/$defs/CheckpointRefused"
+          },
+          "type": "array"
+        },
         "claim": {
           "description": "The item it has in hand: one it claimed, or one it finished\n(done) that has not merged; null when it is idle.",
           "type": [
@@ -7065,6 +7640,20 @@
         },
         "held_by": {
           "description": "What holds the seat on that agent tool, a line each, where that\nis not the per-role list of commands; empty where it is.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "hold_back": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Percent"
+          },
+          "description": "The usage windows at which the seat holds back\n(`crate::hold_back`), each by its agent tool's name with the\nshare as a percentage (`\"90%\"`); empty where nothing holds it back.",
+          "type": "object"
+        },
+        "hold_back_unmatched": {
+          "description": "The windows `hold_back` names that `usage` does not give, in name\norder: thresholds with nothing to be compared with, which hold\nnothing back.",
           "items": {
             "type": "string"
           },
@@ -7153,6 +7742,24 @@
             "null"
           ]
         },
+        "usage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UsageReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How much of each usage window the seat's account had used, as\nits agent tool last reported it in a run, with when that was:\nthe tool's figures at that time, not a reading taken now. Each\nwindow is under the tool's own name for it, and seats may report\ndifferent windows. Null where the seat's tool has reported none."
+        },
+        "usage_unread": {
+          "description": "Where the seat's tool is asked for its usage apart from a run\n(`crate::usage_ask`) and its latest asking gave no report: the\ntool's words, or what went wrong in asking. Then `usage` is null\nand nothing holds the seat back. Null otherwise.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "work": {
           "description": "The work of `ris done` or `ris merge` that the seat's commands\nleft running apart from them; empty where none runs.",
           "items": {
@@ -7186,12 +7793,18 @@
         "faults",
         "stopped",
         "last_run",
+        "usage",
+        "usage_unread",
+        "hold_back",
+        "hold_back_unmatched",
         "runner",
         "model",
         "reasoning",
         "person_setup",
         "held_by",
-        "work"
+        "work",
+        "checkpoints",
+        "checkpoints_refused"
       ],
       "type": "object"
     },
@@ -7217,6 +7830,34 @@
         "seat",
         "status",
         "log"
+      ],
+      "type": "object"
+    },
+    "SeatWaiting": {
+      "description": "How much of a seat's running time in a phase it spent with an item\ndone and waiting to merge.",
+      "properties": {
+        "running_ms": {
+          "description": "The time the seat had a run going while the phase was open, in\nmilliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "share": {
+          "description": "`waiting_ms` as a share of `running_ms`, to a hundredth: 0.5 is\nhalf.",
+          "format": "double",
+          "type": "number"
+        },
+        "waiting_ms": {
+          "description": "The part of `running_ms` in which an item the seat held was done\nand not yet merged or refused, in milliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "running_ms",
+        "waiting_ms",
+        "share"
       ],
       "type": "object"
     },
@@ -7870,6 +8511,39 @@
       ],
       "type": "object"
     },
+    "StepTimes": {
+      "description": "One step of an item's way to its merge, over each time a phase's\nitems took it.",
+      "properties": {
+        "left_out": {
+          "additionalProperties": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": "The times the step is left out of the sum, by reason:\n`not_claimed`, `no_claim_or_failure_before_it`, `check_failed`,\n`no_item_done`, or `no_time` where no event time measures it. A\nreason nothing has is not listed.",
+          "type": "object"
+        },
+        "measured": {
+          "description": "How many times the step is measured, and so summed.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "median_ms": {
+          "$ref": "#/$defs/Measure2"
+        },
+        "total_ms": {
+          "$ref": "#/$defs/Measure"
+        }
+      },
+      "required": [
+        "measured",
+        "median_ms",
+        "total_ms",
+        "left_out"
+      ],
+      "type": "object"
+    },
     "StopAt": {
       "description": "How far a seat the person pauses goes before it stops (`ris down`).",
       "oneOf": [
@@ -7893,6 +8567,28 @@
     "Stopped": {
       "description": "Why a seat that is not running stopped, read from how its latest\nrun ended and from the log.",
       "properties": {
+        "held_back": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Held"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For `held_back`: the usage windows that hold the seat back, each\nwith the share used, the threshold it reached and its reset, and\nwhen the last of them resets (`crate::hold_back::Held`); null for\nany other reason."
+        },
+        "last": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LastLine"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last line of its latest run, leaving out the record that\nended it (`crate::runner::last_line`); null where the run said\nand did nothing, or its file cannot be read."
+        },
         "ready": {
           "description": "For `work_ready`: the open phase's items the seat could claim\nnow, in id order; empty for any other reason.",
           "items": {
@@ -7901,7 +8597,7 @@
           "type": "array"
         },
         "reason": {
-          "description": "`usage_limit`, `setup_fault`, `paused`, `work_ready`,\n`nothing_left`, `holding` (it finished with an item in hand: one\nit claimed, or one it finished that has not merged), `ended`, or\n`waiting` while the supervisor, which is alive, will start it\nagain once there is more for its role.",
+          "description": "`usage_limit`, `setup_fault`, `paused`, `work_ready`,\n`nothing_left`, `holding` (it finished with an item in hand: one\nit claimed, or one it finished that has not merged), `no_result`\n(its run was cut off before the agent tool reported a result:\nkilled, or the tool did not start), `unreachable` (the agent tool\ncould not reach its service), `error` (the agent tool reported an\nerror of another kind), `waiting` while the supervisor, which is\nalive, will start it again once there is more for its role, or\n`held_back` while a usage window is at the share the person set\nfor the seat (`held_back` gives the windows).",
           "type": "string"
         },
         "resets": {
@@ -7911,19 +8607,46 @@
             "null"
           ]
         },
+        "restarts_at": {
+          "description": "For `usage_limit`, `held_back` and `unreachable`: when the\nsupervisor, which is alive, starts the seat again, in milliseconds\nsince the Unix epoch (`crate::supervise::restart`): for a usage\nlimit or a seat held back, when the limit resets, and for a\nservice not reached, when the seat's next run tries it again; null\nwhere nothing starts it again by itself, and for any other reason.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "said_at": {
+          "description": "For `usage_limit`: when its run stopped on the limit, in\nmilliseconds since the Unix epoch, as the log's `run_stopped` of\nthat run records it (`stopped_at`): its `ended_at` for a stop\nrecorded after the run's process was gone, which is the last\nchange of the run's output, and otherwise the event's time, at\nwhich the run ended. `resets` is the tool's words at that time,\nnot a reading taken now. Null where the log records no stop of\nthat run, and for any other reason.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "waits_on": {
           "description": "For `waiting`: what the items the seat had when its run stopped,\nin hand or set aside, wait for, each in a few words, any of which\nhas the supervisor start it again; empty where it had none, and\nfor any other reason.",
           "items": {
             "type": "string"
           },
           "type": "array"
+        },
+        "words": {
+          "description": "The reason in words, as `ris status`, `ris summary` and the\nProgress view say it after `stopped: `, or, for `waiting`, in\nplace of it.",
+          "type": "string"
         }
       },
       "required": [
         "reason",
+        "words",
         "resets",
+        "said_at",
+        "restarts_at",
         "ready",
-        "waits_on"
+        "waits_on",
+        "held_back",
+        "last"
       ],
       "type": "object"
     },
@@ -8287,6 +9010,32 @@
         },
         {
           "additionalProperties": false,
+          "description": "A merge is about to rebase the seat's `commit` onto `onto`, the\ntip of the branch merges land on, in the seat's worktree. Written\nbefore the rebase starts, so a rebase left unfinished by a merge\nthat was cut is told from one the seat started itself.",
+          "properties": {
+            "commit": {
+              "$ref": "#/$defs/CommitHash"
+            },
+            "event": {
+              "const": "merge_rebasing",
+              "type": "string"
+            },
+            "item": {
+              "$ref": "#/$defs/ItemId"
+            },
+            "onto": {
+              "$ref": "#/$defs/CommitHash"
+            }
+          },
+          "required": [
+            "event",
+            "item",
+            "commit",
+            "onto"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "properties": {
             "commit": {
               "$ref": "#/$defs/CommitHash"
@@ -8567,8 +9316,11 @@
         },
         {
           "additionalProperties": false,
-          "description": "The runner started a seat's agent. The text part carries\n`runner` and, when configured, `model`: the binding behind the\nseat's name for this run. `by` is who started it; absent on\nevents written before it existed, which keep their hash.\n`holding` is the items the seat held as the run started\n(`State::held_by`), which the run's token split counts as worked\nfrom its first message; left out where it held none, and read as\nnone on events written before it existed, which keep their hash.\n`process` is the process that runs the agent and waits for it,\nas it named itself, a record that nothing signals by; absent on\nevents written before it existed, which keep their hash.",
+          "description": "The runner started a seat's agent. The text part carries\n`runner` and, when configured, `model`: the binding behind the\nseat's name for this run. `by` is who started it; absent on\nevents written before it existed, which keep their hash.\n`holding` is the items the seat held as the run started\n(`State::held_by`), which the run's token split counts as worked\nfrom its first message; left out where it held none, and read as\nnone on events written before it existed, which keep their hash.\n`process` is the process that runs the agent and waits for it,\nas it named itself, a record that nothing signals by; absent on\nevents written before it existed, which keep their hash.\n`at_reset` is true for a run the supervisor started because the\ntime the seat's previous stop recorded for its usage limit to\nreset (`resets_at`, or `held_back_until`) had come; absent where\nfalse, and on events written before it existed, which keep their\nhash.",
           "properties": {
+            "at_reset": {
+              "type": "boolean"
+            },
             "by": {
               "anyOf": [
                 {
@@ -8611,11 +9363,35 @@
         },
         {
           "additionalProperties": false,
-          "description": "The seat's agent stopped, with its exit status when it had one.",
+          "description": "The seat's agent stopped, with its exit status when it had one.\n`resets_at` is when the agent tool's usage limit resets, in\nmilliseconds since the Unix epoch, for a run that stopped on that\nlimit where the tool gave a time that names one instant; absent\notherwise, and on events written before it existed, which keep\ntheir hash. `ended_at` is when the run ended, in milliseconds\nsince the Unix epoch, for a stop recorded after the run's process\nwas gone, where the event's own time is when it was recorded;\nabsent for a stop recorded as the run ended, whose event's time is\nits end, and on events written before it existed, which keep their\nhash. `held_back_until` is, for a run that stopped while its\nseat held back near its usage limit (a share of a usage window at\nthe threshold the person set for the seat), when the last window\nthat held it resets, in the same unit; absent otherwise, and on\nevents written before it existed, which keep their hash.\n`unreachable` says that the run ended because its agent tool\ncould not reach its service, as the tool's adapter read the run's\nresult; left out where it did not, and read as not so on events\nwritten before it existed, which keep their hash.",
           "properties": {
+            "ended_at": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "event": {
               "const": "run_stopped",
               "type": "string"
+            },
+            "held_back_until": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "resets_at": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "seat": {
               "$ref": "#/$defs/AgentName"
@@ -8626,12 +9402,57 @@
                 "integer",
                 "null"
               ]
+            },
+            "unreachable": {
+              "type": "boolean"
             }
           },
           "required": [
             "event",
             "seat",
             "status"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "`seat` began to hold back near its usage limit: a run of it\nstarted or stopped holding back where the log had it holding back\nno longer, or never. `until` is when the last window that held it\nresets, as that start or stop gave it, in milliseconds since the\nUnix epoch. Written once for each hold, with the `RunStarted` or\n`RunStopped` that found it, and not again while the hold lasts.",
+          "properties": {
+            "event": {
+              "const": "hold_began",
+              "type": "string"
+            },
+            "seat": {
+              "$ref": "#/$defs/AgentName"
+            },
+            "until": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "event",
+            "seat",
+            "until"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "`seat`, which the log had holding back (`HoldBegan`), no longer\nholds back: a run of it started, or stopped, with no window\nholding it. Written once, with that `RunStarted` or `RunStopped`.",
+          "properties": {
+            "event": {
+              "const": "hold_ended",
+              "type": "string"
+            },
+            "seat": {
+              "$ref": "#/$defs/AgentName"
+            }
+          },
+          "required": [
+            "event",
+            "seat"
           ],
           "type": "object"
         },
@@ -8685,6 +9506,124 @@
           },
           "required": [
             "event",
+            "seat"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "ris kept the work `seat` left unfinished when its run ended on its\nagent tool's usage limit while it held `item`: `commit`, which ris\nmade and which is no item's commit, at the tip of the branch\nnamed for the item. It holds what the seat had committed and the\nchanged and new files of its worktree; with `left_unmerged`, the\nworktree held an unfinished rebase or unmerged paths, which stay\nthere, and the commit holds only what the seat's branch held. The\nlatest for an item stands, until the item merges, is retired or is\nsuperseded. `keeps` is the checkpoint of the item made before it,\nwhere `commit` has that one as its second parent: the commit's own\ntree holds that one's work only where `seat` had taken it in. It\nis left out where the commit keeps none, as an event written\nbefore the key existed has none.",
+          "properties": {
+            "commit": {
+              "$ref": "#/$defs/CommitHash"
+            },
+            "event": {
+              "const": "checkpoint_made",
+              "type": "string"
+            },
+            "item": {
+              "$ref": "#/$defs/ItemId"
+            },
+            "keeps": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CommitHash"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "left_unmerged": {
+              "type": "boolean"
+            },
+            "seat": {
+              "$ref": "#/$defs/AgentName"
+            }
+          },
+          "required": [
+            "event",
+            "item",
+            "seat",
+            "commit",
+            "left_unmerged"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "ris made no checkpoint of the work `seat` left unfinished on\n`item` when its run ended on a usage limit: the text part carries\n`why`. A checkpoint made before it still stands.",
+          "properties": {
+            "event": {
+              "const": "checkpoint_refused",
+              "type": "string"
+            },
+            "item": {
+              "$ref": "#/$defs/ItemId"
+            },
+            "seat": {
+              "$ref": "#/$defs/AgentName"
+            }
+          },
+          "required": [
+            "event",
+            "item",
+            "seat"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "`seat`, holding `item`, put the work of the item's checkpoint\n`commit` in its worktree, uncommitted, with that of the checkpoint\n`commit` keeps where it keeps one. A checkpoint made of that\nworktree afterwards holds that work in its own tree, and keeps\nnothing of `commit`.",
+          "properties": {
+            "commit": {
+              "$ref": "#/$defs/CommitHash"
+            },
+            "event": {
+              "const": "checkpoint_taken",
+              "type": "string"
+            },
+            "item": {
+              "$ref": "#/$defs/ItemId"
+            },
+            "seat": {
+              "$ref": "#/$defs/AgentName"
+            }
+          },
+          "required": [
+            "event",
+            "item",
+            "seat",
+            "commit"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "ris took `item` from `seat`, which had it claimed, for another\nseat to take: the seat's run ended on its agent tool's usage\nlimit, which resets further off than the project waits for, or at\na time not known (`resets_at`, milliseconds since the Unix epoch,\nleft out where not known). The text part carries `files`, the\nfiles the item's checkpoint changes, a line each, and `words`, the\nlast of the seat's own words in that run, each where recorded. An\n`item_ready` follows it, which returns the item to ready.",
+          "properties": {
+            "event": {
+              "const": "item_passed_on",
+              "type": "string"
+            },
+            "item": {
+              "$ref": "#/$defs/ItemId"
+            },
+            "resets_at": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "seat": {
+              "$ref": "#/$defs/AgentName"
+            }
+          },
+          "required": [
+            "event",
+            "item",
             "seat"
           ],
           "type": "object"
@@ -9246,7 +10185,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "An auditor read an open decision, as worded and with the case it\nthen had, against the points of the standard that only a reader\nchecks. `failed` is the points it fails; with none, it passed.\nThe finding for a failed one is the `MessageSent` written with\nthis. A case attached after it is not read by it.",
+          "description": "An auditor read an open decision, as worded and with the case it\nthen had, against the points of the standard that only a reader\nchecks. `failed` is the points it fails; with none, it passed.\nThe finding for a failed one is the `MessageSent` written with\nthis, whose id is `finding`: absent on a passed reading, and on\nevents written before it existed, which keep their hash. A case\nattached after it is not read by it.",
           "properties": {
             "by": {
               "$ref": "#/$defs/AgentName"
@@ -9263,6 +10202,16 @@
                 "$ref": "#/$defs/ReaderPoint"
               },
               "type": "array"
+            },
+            "finding": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MessageId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -10075,6 +11024,119 @@
       ],
       "type": "object"
     },
+    "UsageLimits": {
+      "description": "What the agent tools' usage limits came to while a phase was open,\ncounted from the events written in it.",
+      "properties": {
+        "checkpoints": {
+          "description": "The checkpoints made of work a seat left unfinished when its run\nended on a usage limit (`checkpoint_made`).",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "checkpoints_refused": {
+          "description": "The attempts at one that made none (`checkpoint_refused`).",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "held": {
+          "description": "Each item a seat held when its run ended on a usage limit (an\nitem a checkpoint was due for), a row for each such stop.",
+          "items": {
+            "$ref": "#/$defs/HeldAtLimit"
+          },
+          "type": "array"
+        },
+        "held_back": {
+          "additionalProperties": {
+            "$ref": "#/$defs/HeldBack"
+          },
+          "description": "How often each seat held back near its usage limit while the\nphase was open, and for how long, by seat; a seat that did not\nhold back is absent, so a phase in which none did gives none.",
+          "type": "object"
+        },
+        "passed_on": {
+          "description": "The items taken from a seat stopped on a usage limit for another\nseat to take (`item_passed_on`).",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "restarts": {
+          "description": "The runs the supervisor started because the time a seat's\nprevious run, stopped on its usage limit, recorded for the limit\nto reset had come (`at_reset` on `run_started`, after a\n`run_stopped` with `resets_at`). A start once a hold near the\nlimit ends is not among them.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "restarts",
+        "checkpoints",
+        "checkpoints_refused",
+        "passed_on",
+        "held",
+        "held_back"
+      ],
+      "type": "object"
+    },
+    "UsageReport": {
+      "description": "A seat's latest report of its account's usage windows.",
+      "properties": {
+        "read_at": {
+          "description": "When the process that followed the seat's run read the report,\nfrom the run's output or from the tool's answer when asked\n(`crate::usage_ask`), in milliseconds since the Unix epoch: the\nfigures are the tool's at that time, not a reading taken now.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "windows": {
+          "description": "The windows, in the order their adapter gives them.",
+          "items": {
+            "$ref": "#/$defs/UsageWindow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "read_at",
+        "windows"
+      ],
+      "type": "object"
+    },
+    "UsageWindow": {
+      "description": "One usage window of an account, as the agent tool reported it.",
+      "properties": {
+        "length_mins": {
+          "description": "How long the window is, in minutes, where the tool says; absent\nwhere it does not (Claude Code's report names its windows by\ntheir length and gives none).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "The window, by the agent tool's own name for it.",
+          "type": "string"
+        },
+        "resets_at": {
+          "description": "When the window resets, in milliseconds since the Unix epoch;\nnull where the tool gave no time.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "used": {
+          "description": "The share of the window used, as a fraction: 0.37 is 37%. It\nmay pass 1 where the tool lets a run go past its limit.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "name",
+        "used",
+        "resets_at"
+      ],
+      "type": "object"
+    },
     "Verified": {
       "description": "`ris verify`.",
       "properties": {
@@ -10100,6 +11162,105 @@
         "len",
         "head",
         "missing_text"
+      ],
+      "type": "object"
+    },
+    "WhereTimeWent": {
+      "description": "Where the time of a phase's items went between their adding and\ntheir merge, step by step, and how full the line of merges was,\nworked out from the events the log records for them.",
+      "properties": {
+        "added_to_claimed": {
+          "$ref": "#/$defs/StepTimes",
+          "description": "From an item's adding to its first claim, one for each item."
+        },
+        "asked_to_turn": {
+          "$ref": "#/$defs/StepTimes",
+          "description": "From a merge's asking to the start of its turn, one for each\nturn."
+        },
+        "checks": {
+          "$ref": "#/$defs/Measure5",
+          "description": "The time of each check at each stage, over the phase's items."
+        },
+        "claimed_to_handed_over": {
+          "$ref": "#/$defs/StepTimes",
+          "description": "From the claim, or from the failure of the hand-over before, to\na hand-over, one for each hand-over."
+        },
+        "hand_overs": {
+          "description": "The hand-overs of the phase's items (`item_handed_over`), each\ncounted.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "handed_over_to_checks_passed": {
+          "$ref": "#/$defs/StepTimes",
+          "description": "From a hand-over to its checks passed on the commit handed over\n(`item_done`), one for each hand-over."
+        },
+        "items_handed_over": {
+          "description": "The phase's items handed over at least once.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "items_handed_over_again": {
+          "description": "Those of them handed over more than once.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "line": {
+          "$ref": "#/$defs/Measure6",
+          "description": "How much of the phase's building window a turn was running in."
+        },
+        "turn": {
+          "$ref": "#/$defs/StepTimes",
+          "description": "From the start of a turn to its end, one for each turn."
+        },
+        "turns": {
+          "description": "The turns of the phase's items' merges that have ended: the\nmerge at the head of the line, from when it came to the head to\nwhen it left the line, made, refused or gone.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "turns_left": {
+          "description": "The turns whose merge left the line neither made nor refused.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "turns_merged": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "turns_rechecked": {
+          "$ref": "#/$defs/Measure4",
+          "description": "The turns in which a check ran on the rebased tree."
+        },
+        "turns_refused": {
+          "additionalProperties": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": "The turns that ended refused, by the reason of the refusal.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "hand_overs",
+        "items_handed_over",
+        "items_handed_over_again",
+        "added_to_claimed",
+        "claimed_to_handed_over",
+        "handed_over_to_checks_passed",
+        "asked_to_turn",
+        "turn",
+        "turns",
+        "turns_merged",
+        "turns_refused",
+        "turns_left",
+        "turns_rechecked",
+        "checks",
+        "line"
       ],
       "type": "object"
     },
@@ -10153,6 +11314,9 @@
     },
     "data.check": {
       "$ref": "#/$defs/Checks"
+    },
+    "data.checkpoint_take": {
+      "$ref": "#/$defs/CheckpointTaken"
     },
     "data.claim": {
       "$ref": "#/$defs/Brief"
@@ -10458,6 +11622,9 @@
             },
             {
               "$ref": "#/$defs/data.release"
+            },
+            {
+              "$ref": "#/$defs/data.checkpoint_take"
             },
             {
               "$ref": "#/$defs/data.audit"

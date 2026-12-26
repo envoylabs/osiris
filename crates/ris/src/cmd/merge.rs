@@ -5,6 +5,7 @@ use std::path::Path;
 
 use itertools::Itertools;
 use ris::checks;
+use ris::git::RebaseState;
 use ris::project::{Appended, CliError, Loaded, Project};
 use ris::render::Output;
 use ris::schema;
@@ -218,7 +219,9 @@ fn land(
         )?;
         unreachable!("the core refuses a merge of an item that is not done");
     }
-    let author = last_claimant(&l, item)
+    // The item's author is the seat that last claimed it.
+    let author = ris::project::claimer(&l.log, item)
+        .map(ToString::to_string)
         .ok_or_else(|| CliError::Other(format!("{item} has no claim in the log")))?;
     let (commit, lines, appended) = if same_dir(&p.work, &p.root) {
         // Width one: the commit is vetted and checked where it stands.
@@ -244,19 +247,12 @@ fn land(
             commit: CommitHash(commit.clone()),
         },
     )?;
+    ris::checkpoint::remove(&p.root, item);
     let text = lines
         .into_iter()
         .chain([ris::render::item_calls::merged(item, &commit)])
         .join("\n");
     Ok(Output::of(text, &schema::Merged { item, commit }))
-}
-
-/// The agent that last claimed `item`, from the log: the item's author.
-fn last_claimant(l: &Loaded, item: ItemId) -> Option<String> {
-    l.log.iter().rev().find_map(|e| match &e.structure {
-        Structure::ItemClaimed { item: i, agent } if *i == item => Some(agent.to_string()),
-        _ => None,
-    })
 }
 
 /// Width one: the commit is already on the phase branch, in the main
@@ -413,37 +409,17 @@ pub(crate) enum RebaseOutlook {
 /// touched. The two are merged as trees, which for a branch of one
 /// commit is the merge its rebase performs.
 pub(crate) fn rebase_outlook(dir: &Path, onto: &str) -> RebaseOutlook {
-    // Git is run here and not through `crate::git::git_bytes`: an exit of
-    // one is an answer (the trees conflict), with the conflicting files on
-    // stdout, where `git_bytes` gives back only stderr for any failure.
-    let Ok(out) = std::process::Command::new("git")
-        .args(["merge-tree", "--write-tree", "--name-only", "--no-messages"])
-        .args([onto, "HEAD"])
-        .current_dir(dir)
-        .output()
-    else {
+    let Some(merged) = ris::git::merge_trees(dir, onto, "HEAD") else {
         return RebaseOutlook::Unknown;
     };
-    let text = String::from_utf8_lossy(&out.stdout);
-    let lines: Vec<&str> = text.lines().collect();
-    let Some((tree, conflicts)) = lines.split_first() else {
-        return RebaseOutlook::Unknown;
-    };
-    match out.status.code() {
-        Some(0) => match rules_changed(dir, "HEAD", tree) {
+    match merged.conflicts {
+        None => match rules_changed(dir, "HEAD", &merged.tree) {
             Ok(names) => RebaseOutlook::Clean {
                 rules: names.lines().map(str::to_owned).collect(),
             },
             Err(_) => RebaseOutlook::Unknown,
         },
-        Some(1) => RebaseOutlook::Conflict(
-            conflicts
-                .iter()
-                .take_while(|l| !l.is_empty())
-                .map(|l| (*l).to_owned())
-                .collect(),
-        ),
-        _ => RebaseOutlook::Unknown,
+        Some(files) => RebaseOutlook::Conflict(files),
     }
 }
 
@@ -484,6 +460,78 @@ fn landing_tip(dir: &Path, item: ItemId, branch: &str) -> Result<String, CliErro
     })
 }
 
+/// Refuse the rebase of `item`'s branch onto `phase` before it starts,
+/// where it would meet a conflict or rewrite a rules file the seat
+/// cannot write, so a merge that cannot go through leaves the worktree
+/// as it was.
+fn rebase_may_start(
+    p: &Project,
+    item: ItemId,
+    author: &str,
+    phase: &str,
+) -> Result<(), LandingError> {
+    require_git_identity(&p.work, &format!("the rebase onto {phase}"))?;
+    // The top of the worktree, asked for only if a rules file is tried.
+    let top = std::cell::OnceCell::new();
+    let writable = |file: &str| {
+        let top = top.get_or_init(|| {
+            git(&p.work, &["rev-parse", "--show-toplevel"])
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|_| p.work.clone())
+        });
+        can_write(&top.join(file))
+    };
+    let outlook = rebase_outlook(&p.work, phase);
+    let reason = if matches!(outlook, RebaseOutlook::Conflict(_)) {
+        MergeReason::Conflict
+    } else {
+        MergeReason::Setup
+    };
+    refuse_rebase(item, author, phase, outlook, &writable)
+        .map_err(|error| LandingError(reason, error))
+}
+
+/// Whether the log (`log`, oldest first) says that `rebasing` is the
+/// rebase a merge of `item` started and did not finish: the last record
+/// of how the item's merges went is that a merge was about to rebase
+/// that commit onto that one. A merge that finished its rebase records
+/// the commit it checked, or is refused or recorded as made; a rebase
+/// the seat started after a refusal follows the refusal, and one it
+/// started of a commit no merge was rebasing names another commit.
+pub(super) fn cut_by_a_merge(log: &[&Structure], item: ItemId, rebasing: &RebaseState) -> bool {
+    let last = log.iter().rev().find(|s| match s {
+        Structure::MergeRebasing { item: i, .. }
+        | Structure::MergeChecked { item: i, .. }
+        | Structure::MergeRefused { item: i, .. }
+        | Structure::ItemMerged { item: i, .. } => *i == item,
+        _ => false,
+    });
+    matches!(
+        last,
+        Some(Structure::MergeRebasing { commit, onto, .. })
+            if commit.0 == rebasing.orig_head && onto.0 == rebasing.onto
+    )
+}
+
+/// Before `item` is handed over or its merge asked for again: abort the
+/// rebase a merge of it left unfinished in the seat's worktree when its
+/// worker was cut, so the worktree is back at the seat's commit on its
+/// branch. Left alone is a rebase the log does not record as a merge's
+/// ([`cut_by_a_merge`]), and one whose merge still runs.
+pub(super) fn abort_cut_rebase(p: &Project, item: ItemId) -> Result<(), CliError> {
+    let Some(rebasing) = ris::git::unfinished_rebase(&p.work) else {
+        return Ok(());
+    };
+    let l = p.load()?;
+    let log: Vec<&Structure> = l.log.iter().map(|e| &e.structure).collect();
+    if !cut_by_a_merge(&log, item, &rebasing) || ris::work::merging(&p.root, item) {
+        return Ok(());
+    }
+    git(&p.work, &["rebase", "--abort"])
+        .map(|_| ())
+        .map_err(CliError::Other)
+}
+
 /// Width above one. Under the merge lock: rebase the builder's branch
 /// onto the phase branch, require exactly one commit on top, vet it and
 /// run every check on the combined tree, then fast-forward the phase
@@ -512,31 +560,22 @@ fn merge_from_worktree(
     let l = p.load_after(&appended)?;
     let phase = ris::status::landing_branch(p, &l)?;
     let old = landing_tip(&p.root, item, &phase)?;
-    // What the rebase would meet is found before it starts, so a merge
-    // that cannot go through leaves the worktree as it was. A branch
-    // already on top of the phase branch has nothing to rebase.
-    if !super::git::is_ancestor(&p.work, &phase, "HEAD") {
-        require_git_identity(&p.work, &format!("the rebase onto {phase}"))?;
-        // The top of the worktree, asked for only if a rules file is
-        // tried.
-        let top = std::cell::OnceCell::new();
-        let writable = |file: &str| {
-            let top = top.get_or_init(|| {
-                git(&p.work, &["rev-parse", "--show-toplevel"])
-                    .map(std::path::PathBuf::from)
-                    .unwrap_or_else(|_| p.work.clone())
-            });
-            can_write(&top.join(file))
-        };
-        let outlook = rebase_outlook(&p.work, &phase);
-        let reason = if matches!(outlook, RebaseOutlook::Conflict(_)) {
-            MergeReason::Conflict
-        } else {
-            MergeReason::Setup
-        };
-        refuse_rebase(item, author, &phase, outlook, &writable)
-            .map_err(|error| LandingError(reason, error))?;
-    }
+    // A branch already on top of the phase branch has nothing to rebase.
+    let appended = if super::git::is_ancestor(&p.work, &phase, "HEAD") {
+        appended
+    } else {
+        rebase_may_start(p, item, author, &phase)?;
+        // Recorded before the rebase starts: `abort_cut_rebase` reads it.
+        let (_, _, appended) = p.run_after(
+            &appended,
+            &Command::MergeRebasing {
+                item,
+                commit: CommitHash(checks::git_head(&p.work)?),
+                onto: CommitHash(old.clone()),
+            },
+        )?;
+        appended
+    };
     if let Err(e) = git(&p.work, &["rebase", "--quiet", &phase]) {
         let _ = git(&p.work, &["rebase", "--abort"]);
         return Err(LandingError(

@@ -151,23 +151,30 @@ pub fn protected(root: &Path, rules: &Path, dir: &Path) -> Vec<PathBuf> {
     .collect()
 }
 
-/// Run `program` with `args` in `dir` as `seat`, copying each line it
-/// prints to `log` and, unless `quiet`, to stdout. The exit status, or
-/// `None` when it was ended by a signal.
+/// Where the lines a run prints go: each is kept in `log`, copied to
+/// stdout unless `quiet`, and then given to `each_line`.
+pub struct Outputs<'a> {
+    pub log: &'a Path,
+    pub quiet: bool,
+    pub each_line: &'a dyn Fn(&str),
+}
+
+/// Run `program` with `args` in `dir` as `seat`, each line it prints
+/// going where `out` says. The exit status, or `None` when it was ended
+/// by a signal.
 pub fn run(
     program: &str,
     args: &[String],
     dir: &Path,
     seat: &str,
     root: &Path,
-    log: &Path,
-    quiet: bool,
+    out: &Outputs,
 ) -> std::io::Result<Option<i32>> {
-    if let Some(parent) = log.parent() {
+    if let Some(parent) = out.log.parent() {
         std::fs::create_dir_all(parent)?;
     }
     // Mutable by interface: `std::io::Write` writes through `&mut self`.
-    let mut file = std::fs::File::create(log)?;
+    let mut file = std::fs::File::create(out.log)?;
     let path = path_with_ris(std::env::current_exe().ok().as_deref());
     // Mutable by interface: `std::process::Child` gives up its output,
     // by `take`, and is waited on, by `wait`, through `&mut self`.
@@ -181,15 +188,16 @@ pub fn run(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .spawn()?;
-    let out = child.stdout.take().expect("piped");
+    let printed = child.stdout.take().expect("piped");
     let stdout = std::io::stdout();
-    for line in BufReader::new(out).lines() {
+    for line in BufReader::new(printed).lines() {
         let line = line?;
         writeln!(file, "{line}")?;
-        if !quiet {
+        if !out.quiet {
             // A closed reader of our output does not stop the agent.
             let _ = writeln!(stdout.lock(), "{line}");
         }
+        (out.each_line)(&line);
     }
     Ok(child.wait()?.code())
 }
@@ -259,8 +267,72 @@ pub fn last_activity(reads: &dyn Adapter, text: &str, width: usize) -> Option<St
         .into_iter()
         .rev()
         .find_map(|line| reads.render_line(line))?;
-    let last = shown.lines().rev().find(|l| !l.trim().is_empty())?.trim();
-    Some(crate::graph::cut(last, width))
+    Some(crate::graph::cut(last_shown_line(&shown)?, width))
+}
+
+/// The last line of a record as an adapter renders it that holds
+/// anything but blanks, trimmed. `None` where every line is blank. Both
+/// a running seat's last activity and a stopped seat's last line take
+/// what the seat last did from here.
+fn last_shown_line(shown: &str) -> Option<&str> {
+    shown.lines().rev().map(str::trim).find(|l| !l.is_empty())
+}
+
+/// The last line of a run that stopped, as a stopped seat's line shows
+/// it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, schemars::JsonSchema)]
+pub struct LastLine {
+    /// The line, on one line and cut to the width of a running seat's
+    /// last activity.
+    pub text: String,
+    /// Whether it is the seat's own words: the start of what it last
+    /// said. Otherwise it is the last line of what it last did, a tool
+    /// it ran, an error or a line not understood, as a running seat's
+    /// last activity shows it.
+    pub own_words: bool,
+}
+
+/// The last line of a run that stopped, from its output as `reads`
+/// reads it, cut to `width` characters: the last record with anything
+/// to read, leaving out the record that ends the run, which the stop's
+/// reason already says. Where that record is what the seat said, the
+/// first line of it, so that a closing message shows its start; where
+/// it is anything else, its last line, as [`last_activity`] gives it.
+/// `None` where the run said and did nothing.
+pub fn last_line(reads: &dyn Adapter, text: &str, width: usize) -> Option<LastLine> {
+    let (complete, _) = lines_from(text, 0, false);
+    let first = |s: &str| s.lines().find(|l| !l.trim().is_empty()).map(str::to_owned);
+    complete
+        .into_iter()
+        .rev()
+        .find_map(|line| match reads.record(line) {
+            crate::adapter::Record::End => None,
+            crate::adapter::Record::Said(said) => first(&said).map(|t| (t, true)),
+            crate::adapter::Record::Other => reads
+                .render_line(line)
+                .and_then(|shown| last_shown_line(&shown).map(str::to_owned))
+                .map(|t| (t, false)),
+        })
+        .map(|(text, own_words)| LastLine {
+            text: crate::graph::cut(text.trim(), width),
+            own_words,
+        })
+}
+
+/// The last of a run's own words, from its output as `reads` reads it:
+/// the whole of the last record that is what the seat said, trimmed.
+/// `None` where it said nothing.
+pub fn last_said(reads: &dyn Adapter, text: &str) -> Option<String> {
+    let (complete, _) = lines_from(text, 0, false);
+    complete
+        .into_iter()
+        .rev()
+        .find_map(|line| match reads.record(line) {
+            crate::adapter::Record::Said(said) => {
+                Some(said.trim().to_owned()).filter(|s| !s.is_empty())
+            }
+            _ => None,
+        })
 }
 
 /// The line `ris logs` shows at the top of a run whose output names the
@@ -415,8 +487,17 @@ pub enum RunEnd {
     /// one that writes them.
     NoResult,
     /// The tool stopped on its usage limit; `resets` is when the limit
-    /// resets, in the tool's own words, when it said.
-    UsageLimit { resets: Option<String> },
+    /// resets, in the tool's own words, when it said, and `resets_at` the
+    /// same as a time, in milliseconds since the Unix epoch, where the
+    /// tool gave one that names a single instant.
+    UsageLimit {
+        resets: Option<String>,
+        resets_at: Option<u64>,
+    },
+    /// The tool could not reach its service, and gave up after its own
+    /// retries: the run did no wrong, and can be made again once the
+    /// service can be reached.
+    Unreachable,
     /// The tool reported an error of another kind.
     Error,
     /// The tool finished the run normally.

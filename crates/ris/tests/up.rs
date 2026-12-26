@@ -792,7 +792,7 @@ fn summary_says_when_no_seat_is_running() {
         .unwrap()
         .clone();
     assert_eq!(rook["running"], false, "{rook}");
-    assert_eq!(rook["stopped"]["reason"], "ended", "{rook}");
+    assert_eq!(rook["stopped"]["reason"], "no_result", "{rook}");
     assert_eq!(rook["next"], "ris up rook", "{rook}");
     assert_eq!(v["data"]["supervisor"]["alive"], false);
     assert_eq!(v["data"]["supervisor"]["due"], true);
@@ -926,17 +926,41 @@ fn status_says_why_each_stopped_seat_stopped() {
             .unwrap()["stopped"]
             .clone()
     };
+    // The limit is dated by when the log records its run's stop, which
+    // the test does not fix; its words are tested on `limit_words`.
+    let rook = stopped("rook");
+    assert!(rook["said_at"].is_u64(), "{rook}");
+    let words = rook["words"].as_str().unwrap();
+    assert!(
+        words.starts_with("usage limit, as its tool said at ")
+            && words.ends_with(" UTC: resets 3:20am (UTC)"),
+        "{words}"
+    );
     assert_eq!(
-        stopped("rook"),
-        serde_json::json!({"reason": "usage_limit", "resets": "3:20am (UTC)", "ready": [], "waits_on": []})
+        rook,
+        serde_json::json!({
+            "reason": "usage_limit", "words": words,
+            "resets": "3:20am (UTC)", "said_at": rook["said_at"], "restarts_at": null,
+            "ready": [], "waits_on": [], "held_back": null, "last": null
+        })
     );
     assert_eq!(
         stopped("heron"),
-        serde_json::json!({"reason": "nothing_left", "resets": null, "ready": [], "waits_on": []})
+        serde_json::json!({
+            "reason": "nothing_left", "words": "nothing left to claim",
+            "resets": null, "said_at": null, "restarts_at": null, "ready": [], "waits_on": [],
+            "held_back": null,
+            "last": null
+        })
     );
     assert_eq!(
         stopped("wren"),
-        serde_json::json!({"reason": "ended", "resets": null, "ready": [], "waits_on": []})
+        serde_json::json!({
+            "reason": "no_result", "words": "cut off before its agent tool reported a result",
+            "resets": null, "said_at": null, "restarts_at": null, "ready": [], "waits_on": [],
+            "held_back": null,
+            "last": null
+        })
     );
     // The summary carries the same stops.
     let summary = rig.ris(None, &["--json", "summary"]).stdout;
@@ -1319,6 +1343,7 @@ fn down_now_stops_no_process_that_the_log_or_a_file_names() {
                 by: Some(Actor::Person),
                 holding: vec![ItemId(1)],
                 process: Some(named),
+                at_reset: false,
             },
             Structure::WorkBegun {
                 item: ItemId(1),
@@ -1446,4 +1471,156 @@ fn up_finish_starts_a_seat_only_to_finish_what_it_holds() {
     let rook = status_seat(&rig, "rook");
     assert_eq!(rook["paused"], true, "{rook}");
     assert_eq!(rook["finishing"], false, "{rook}");
+}
+
+/// Every seat's run ends on the agent tool's usage limit; rook's first
+/// changes a file git tracks in its worktree and writes a new one.
+const LIMITED_AGENT: &str = "case \"$RIS_AGENT\" in\n\
+    rook) echo changed > README; echo new > new.txt ;;\n\
+    esac\n\
+    echo '{\"type\":\"result\",\"is_error\":true,\"result\":\"You have hit your 5-hour limit - resets 3:20am (UTC)\"}'\n\
+    exit 0\n";
+
+/// The branches that hold a checkpoint, by name.
+fn checkpoint_branches(rig: &Rig) -> String {
+    git(
+        &rig.repo,
+        &[
+            "branch",
+            "--list",
+            "--format=%(refname:short)",
+            "checkpoint/*",
+        ],
+    )
+}
+
+/// A run that ends on a usage limit while its seat holds an item leaves
+/// a branch named for the item, whose commit holds the changed and the
+/// new files of the seat's worktree, which stay there uncommitted; a
+/// seat that holds nothing leaves none. `ris status` says so, the brief
+/// of the item names the branch for the seat that claims it next, which
+/// builds on it, and the branch is gone once the item has merged. What
+/// the commit holds in each state of a worktree is `checkpoint::make`'s,
+/// and the words `checkpoint::said`'s, tested beside them.
+#[test]
+fn a_run_that_ends_on_a_limit_holding_an_item_leaves_a_checkpoint_until_the_item_merges() {
+    let rig = Rig::new("checkpoint", LIMITED_AGENT);
+    rig.ok(None, &["item", "add", "the work"]);
+    rig.ok(Some("rook"), &["claim", "I-1"]);
+    rig.ok(None, &["up"]);
+    rig.until_seats(&SEATS, "every seat's run to stop", |r| {
+        r.events("run_stopped").len() == SEATS.len()
+    });
+
+    // One checkpoint, of rook's item: heron and wren held nothing.
+    let made = rig.events("checkpoint_made");
+    assert_eq!(made.len(), 1, "{made:?}");
+    assert_eq!(made[0]["structure"]["seat"], "rook", "{made:?}");
+    assert_eq!(rig.events("checkpoint_refused").len(), 0);
+    assert_eq!(checkpoint_branches(&rig), "checkpoint/I-1");
+    let held = |file: &str| git(&rig.repo, &["show", &format!("checkpoint/I-1:{file}")]);
+    assert_eq!(held("README"), "changed");
+    assert_eq!(held("new.txt"), "new");
+
+    // The seat's worktree is as its run left it, and status names the
+    // checkpoint.
+    let rook = status_seat(&rig, "rook");
+    assert_eq!(rook["uncommitted"], 2, "{rook}");
+    assert_eq!(rook["checkpoints"][0]["branch"], "checkpoint/I-1", "{rook}");
+    assert_eq!(rook["checkpoints"][0]["seat"], "rook", "{rook}");
+    assert_eq!(rook["checkpoints_refused"], serde_json::json!([]), "{rook}");
+    let status = rig.ok(None, &["--json", "status"]);
+    common::validate_output(&["status"], &status);
+    let status = rig.ok(None, &["status"]);
+    assert!(
+        status.contains("checkpoint of I-1: branch checkpoint/I-1 ("),
+        "{status}"
+    );
+
+    // Released, the item is claimed by heron, whose brief names the
+    // branch; heron takes its files and finishes the item.
+    rig.ok(Some("rook"), &["release", "I-1"]);
+    let brief = rig.ok(Some("heron"), &["claim", "I-1"]);
+    assert!(
+        brief.contains("\n  checkpoint: branch checkpoint/I-1 (") && brief.contains("rook"),
+        "{brief}"
+    );
+    let tree = rig.repo.with_file_name("repo-heron");
+    let took = common::ok(&tree, "heron", &["checkpoint", "take", "I-1"]);
+    assert!(took.starts_with("I-1: took in checkpoint "), "{took}");
+    common::built::commit_item(&tree, "feat: the work", "I-1", "heron");
+    let landed = common::lands(&tree, "heron", &["done", "I-1"]);
+    assert!(landed.contains("I-1 merged at"), "{landed}");
+    assert_eq!(checkpoint_branches(&rig), "");
+    let shown = rig.ok(None, &["show", "I-1"]);
+    assert!(!shown.contains("checkpoint"), "{shown}");
+}
+
+/// With `[runner] pass_on_after` set, a run that ends on a usage limit
+/// whose reset its tool gave no time for, holding an item, returns the
+/// item to ready: the seat it was taken from holds nothing, its worktree
+/// is back on the phase branch, and its inbox says so. The seat that
+/// claims the item next is given the note and builds on the checkpoint,
+/// and the item lands as its one commit. Which stops pass an item on is
+/// `pass_on::due`'s, and the words of the note `passed_on_lines`',
+/// tested beside them.
+#[test]
+fn a_limit_too_far_off_passes_the_item_on_to_a_seat_that_builds_on_its_checkpoint() {
+    let rig = Rig::new("pass-on", LIMITED_AGENT);
+    let config = rig.repo.join(".osiris/config.toml");
+    let text = fs::read_to_string(&config).unwrap();
+    fs::write(
+        &config,
+        text.replace(
+            "wait_for_work = false\n",
+            "wait_for_work = false\npass_on_after = \"1h\"\n",
+        ),
+    )
+    .unwrap();
+    rig.ok(None, &["item", "add", "the work"]);
+    rig.ok(Some("rook"), &["claim", "I-1"]);
+    rig.ok(None, &["up"]);
+    rig.until_seats(&SEATS, "every seat's run to stop", |r| {
+        r.events("run_stopped").len() == SEATS.len()
+    });
+
+    let passed = rig.events("item_passed_on");
+    assert_eq!(passed.len(), 1, "{passed:?}");
+    assert_eq!(passed[0]["structure"]["seat"], "rook", "{passed:?}");
+    let shown = rig.ok(None, &["show", "I-1"]);
+    assert!(shown.starts_with("I-1 ready "), "{shown}");
+    assert!(shown.contains("\n  passed on: from rook at "), "{shown}");
+
+    // rook holds nothing, and its worktree is on the phase branch with
+    // nothing of the work in it.
+    let rook_tree = rig.repo.with_file_name("repo-rook");
+    assert_eq!(git(&rook_tree, &["status", "--porcelain"]), "");
+    assert_eq!(
+        git(&rook_tree, &["rev-parse", "HEAD"]),
+        git(&rig.repo, &["rev-parse", "phase/P-1"])
+    );
+    let inbox = rig.ok(Some("rook"), &["inbox"]);
+    assert!(inbox.contains("holding nothing"), "{inbox}");
+    assert!(
+        inbox.contains("I-1 was returned to ready when your run stopped on its usage limit"),
+        "{inbox}"
+    );
+
+    // heron claims it, is given the note, and builds on the checkpoint.
+    let brief = rig.ok(Some("heron"), &["claim", "I-1"]);
+    assert!(
+        brief.contains("\n  passed on: from rook at ")
+            && brief.contains("    files changed: README, new.txt\n")
+            && brief.contains("`ris checkpoint take I-1`"),
+        "{brief}"
+    );
+    let tree = rig.repo.with_file_name("repo-heron");
+    common::ok(&tree, "heron", &["checkpoint", "take", "I-1"]);
+    assert_eq!(rig.events("checkpoint_taken").len(), 1);
+    assert_eq!(fs::read_to_string(tree.join("new.txt")).unwrap(), "new\n");
+    common::built::commit_item(&tree, "feat: the work", "I-1", "heron");
+    let landed = common::lands(&tree, "heron", &["done", "I-1"]);
+    assert!(landed.contains("I-1 merged at"), "{landed}");
+    let shown = rig.ok(None, &["show", "I-1"]);
+    assert!(!shown.contains("passed on"), "{shown}");
 }

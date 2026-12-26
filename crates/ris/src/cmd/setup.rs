@@ -153,7 +153,7 @@ pub(crate) fn preflight(p: &Project) -> Vec<ris::preflight::Missing> {
         return Vec::new();
     }
     let path = std::env::var("PATH").ok();
-    ris::preflight::check(&p.checks, &p.config.runner, path.as_deref())
+    ris::preflight::check(&p.checks, &p.config.runner, path.as_deref(), &p.root)
 }
 
 /// A path beside the repository, shown relative to its parent.

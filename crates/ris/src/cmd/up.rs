@@ -49,7 +49,7 @@ pub(crate) fn up(
     // A seat that cannot would find out mid-item, unattended.
     if seats
         .iter()
-        .any(|s| p.config.agents[s].start && p.config.agents[s].role.writes())
+        .any(|s| ris::config::started(&p.config.agents, s).is_some_and(|c| c.role.writes()))
     {
         let missing = preflight(p);
         if !missing.is_empty() {
@@ -90,9 +90,21 @@ pub(crate) fn up(
     // The supervisor starts each seat brought up; this command watches
     // the log for what came of it.
     let asked = not_running(p, &l, &seats);
+    // A seat that holds back near its usage limit, with no item in hand
+    // that waits for it, is brought up all the same, and the supervisor
+    // starts it once the window resets: it is named, and its start is
+    // not watched for.
+    let holding = holding_back(&asked, &|seat| ris::hold_back::now(p, seat), &|seat| {
+        ris::hold_back::finishes(&l, &AgentName(seat.to_owned()))
+    });
     let (from, appended) = bring_up(p, &appended, actor, &asked, finish)?;
     let supervisor = start_supervisor(p)?;
-    let starts = watch_starts(p, &appended, from, &asked)?;
+    let watched: Vec<String> = asked
+        .iter()
+        .filter(|s| !holding.iter().any(|(h, _)| h == *s))
+        .cloned()
+        .collect();
+    let starts = watch_starts(p, &appended, from, &watched)?;
     let running = starts
         .iter()
         .filter(|s| s.outcome == Outcome::Running)
@@ -101,6 +113,7 @@ pub(crate) fn up(
         .chain(left)
         .chain(made.lines)
         .chain(unread.into_iter().map(|(_, said)| said))
+        .chain(holding.into_iter().map(|(_, said)| said))
         .chain(finish_lines)
         .chain(resumed)
         .chain(gone)
@@ -114,8 +127,13 @@ pub(crate) fn up(
         .collect();
     let behind = skills_behind(p);
     let behind_line = noted(ris::skills::behind_line(&behind).as_deref());
+    // Said where this command brought a seat up, of the machine it runs on.
+    let awake = (!asked.is_empty())
+        .then(|| awake_said(&ris::awake::kept_here(&p.config.runner)))
+        .flatten();
+    let awake_line = noted(awake.as_deref());
     let text = format!(
-        "{}{behind_line}",
+        "{}{awake_line}{behind_line}",
         said(
             &changed,
             &retired,
@@ -159,7 +177,7 @@ fn skills_behind(p: &Project) -> Vec<ris::skills::ToolSkills> {
 }
 
 fn by_start(p: &Project, seats: impl Iterator<Item = String>) -> (Vec<String>, Vec<String>) {
-    seats.partition(|seat| p.config.agents[seat].start)
+    seats.partition(|seat| ris::config::started(&p.config.agents, seat).is_some())
 }
 
 /// The seats a command is for: those `named`, each of which must be a
@@ -202,7 +220,7 @@ fn tools_missing(
     seats
         .iter()
         .filter_map(|seat| {
-            let cfg = agents.get(seat).filter(|cfg| cfg.start)?;
+            let cfg = ris::config::started(agents, seat)?;
             let adapter =
                 ris::adapter::named(cfg.runner.as_deref()).filter(|a| a.found_before_start())?;
             let program = adapter.program(runner);
@@ -237,6 +255,34 @@ fn cannot_read(
         .collect()
 }
 
+/// The `seats` that hold back near their usage limit, as `held` says of
+/// each (`ris::hold_back::now`), and have no item in hand that waits
+/// for them, as `finishes` says (`ris::hold_back::finishes`), each with
+/// the line `ris up` says of it: such a seat is not started now, since
+/// it would take nothing new, and the supervisor starts it once the
+/// window resets (`ris::supervise::Looks::held`). A held seat with such
+/// an item is started as any seat, to finish it.
+fn holding_back(
+    seats: &[String],
+    held: &dyn Fn(&str) -> Option<ris::hold_back::Held>,
+    finishes: &dyn Fn(&str) -> bool,
+) -> Vec<(String, String)> {
+    seats
+        .iter()
+        .filter(|seat| !finishes(seat))
+        .filter_map(|seat| {
+            let h = held(seat)?;
+            let said = format!(
+                "{seat}: not started yet: {}; the supervisor starts it at {}; its threshold \
+                 is changed with `ris seat set {seat} --hold-back` or `--clear-hold-back`",
+                ris::hold_back::said(&h),
+                ris::status::clock(h.until)
+            );
+            Some((seat.clone(), said))
+        })
+        .collect()
+}
+
 /// The refusal for seats whose agent tool is not there, with what to do
 /// next.
 fn tools_missing_said(absent: &[ToolMissing]) -> String {
@@ -244,8 +290,11 @@ fn tools_missing_said(absent: &[ToolMissing]) -> String {
         .iter()
         .map(|m| {
             format!(
-                "seat {} has runner = \"{}\", whose program `{}` is not on PATH\n",
-                m.seat, m.runner, m.program
+                "seat {} has runner = \"{}\", whose program `{}` is {}\n",
+                m.seat,
+                m.runner,
+                m.program,
+                ris::preflight::not_found(&m.program)
             )
         })
         .collect();
@@ -321,6 +370,41 @@ fn said(
     };
     let left_alone = attended_note(attended);
     format!("{done}{next}{not_in_file}{left_alone}")
+}
+
+/// What `ris up` says of keeping the machine awake while the seats it
+/// brought up work, `kept` being whether it is kept and by what
+/// (`ris::awake`): that it is, what that does not prevent and the key
+/// that turns it off, or why it is not. Nothing where the configuration
+/// turns it off.
+fn awake_said(kept: &ris::awake::Kept) -> Option<String> {
+    use ris::awake::Kept;
+    match kept {
+        Kept::Off => None,
+        Kept::By(guard) => Some(format!(
+            "the machine is kept from sleeping for want of input while a seat's run, its \
+             handed-over work or the checks after a merge go (`{}`); a closed lid still sleeps \
+             it, and `ris up` starts the seats again after one\n  \
+             to leave the machine to sleep: `keep_awake = false` under [runner] in \
+             .osiris/config.toml",
+            guard.program
+        )),
+        Kept::NoGuard => Some(
+            "the machine is not kept awake: ris has no guard against idle sleep for this \
+             system, so a machine left alone may sleep in the middle of the work\n  \
+             next: set the system not to sleep while the seats run, or name a program that \
+             takes the arguments of macOS's caffeinate as `keep_awake_with` under [runner] in \
+             .osiris/config.toml; `keep_awake = false` leaves this line out"
+                .to_owned(),
+        ),
+        Kept::Missing(program) => Some(format!(
+            "the machine is not kept awake: `{program}`, which guards against idle sleep, is \
+             {}, so a machine left alone may sleep in the middle of the work\n  \
+             next: install it, or name another program as `keep_awake_with` under [runner] in \
+             .osiris/config.toml; `keep_awake = false` leaves this line out",
+            ris::preflight::not_found(program)
+        )),
+    }
 }
 
 fn attended_note(attended: &[String]) -> String {

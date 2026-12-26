@@ -184,6 +184,11 @@ fn item_command(kind: CommandKind) -> Option<Command> {
             item,
             commit: CommitHash("def".into()),
         },
+        CommandKind::MergeRebasing => Command::MergeRebasing {
+            item,
+            commit: CommitHash("def".into()),
+            onto: CommitHash("abc".into()),
+        },
         CommandKind::MergeAsked => Command::MergeAsked {
             item,
             seat: agent("heron"),
@@ -209,6 +214,19 @@ fn item_command(kind: CommandKind) -> Option<Command> {
         CommandKind::Audit => Command::Audit {
             item,
             by: agent("wren"),
+        },
+        CommandKind::PassOn => Command::PassOn {
+            item,
+            seat: agent("heron"),
+            actor: Actor::Person,
+            resets_at: None,
+            files: None,
+            words: None,
+        },
+        CommandKind::CheckpointTake => Command::CheckpointTake {
+            item,
+            seat: agent("heron"),
+            commit: CommitHash("abc".into()),
         },
         CommandKind::Supersede => supersede(item, ItemId(2), Actor::Person),
         CommandKind::Retire => retire(&[1], Actor::Person),
@@ -252,6 +270,7 @@ fn item_command(kind: CommandKind) -> Option<Command> {
         | CommandKind::RunStart
         | CommandKind::RunStop
         | CommandKind::SetupFault
+        | CommandKind::Checkpoint
         | CommandKind::ConfigChange
         | CommandKind::MergeRefused
         | CommandKind::SupervisorStarted
@@ -1563,6 +1582,8 @@ fn a_seat_brought_up_to_finish_takes_nothing_new_and_is_down_once_its_run_stops(
         model: None,
         reasoning: None,
         process: None,
+        at_reset: false,
+        held_back_until: None,
     });
     // What it holds it finishes; nothing new does it take.
     let h = h.must(Command::Done {
@@ -1582,6 +1603,10 @@ fn a_seat_brought_up_to_finish_takes_nothing_new_and_is_down_once_its_run_stops(
         actor: Actor::Person,
         status: Some(0),
         usage: None,
+        resets_at: None,
+        ended_at: None,
+        held_back_until: None,
+        unreachable: false,
     });
     assert_eq!(h.state.stop_at(&heron), Some(StopAt::Claim));
     assert!(h.state.finishing.is_empty());
@@ -1798,6 +1823,8 @@ fn a_run_is_started_and_stopped_by_the_person_once_at_a_time() {
         model: None,
         reasoning: Some(t("medium")),
         process: Some(Process { id: 41, group: 41 }),
+        at_reset: true,
+        held_back_until: None,
     };
     assert_eq!(
         h.answer(&start(Actor::Agent(agent("heron")))),
@@ -1810,11 +1837,13 @@ fn a_run_is_started_and_stopped_by_the_person_once_at_a_time() {
     assert_eq!(said("runner").as_deref(), Some("claude"));
     assert_eq!(said("reasoning").as_deref(), Some("medium"));
     assert_eq!(said("model"), None);
-    // And the process that runs it, as it was given.
+    // And the process that runs it, and that it was started at a
+    // limit's reset, as they were given.
     assert!(matches!(
         started.structure,
         Structure::RunStarted {
             process: Some(Process { id: 41, group: 41 }),
+            at_reset: true,
             ..
         }
     ));
@@ -1827,6 +1856,10 @@ fn a_run_is_started_and_stopped_by_the_person_once_at_a_time() {
         actor: Actor::Person,
         status: Some(0),
         usage: None,
+        resets_at: None,
+        ended_at: None,
+        held_back_until: None,
+        unreachable: false,
     };
     let h = h.must(stop.clone());
     assert_eq!(h.answer(&stop), Err(Refusal::NotRunning(agent("rook"))));
@@ -1840,6 +1873,172 @@ fn a_run_is_started_and_stopped_by_the_person_once_at_a_time() {
         Err(Refusal::SeatPaused(agent("rook")))
     );
     assert_eq!(State::fold(&h.log).unwrap(), h.state);
+}
+
+/// What became of a seat's unfinished work is recorded by whoever
+/// starts the seats, about an item the log holds: a checkpoint by its
+/// commit, whether it left unmerged paths and the earlier checkpoint it
+/// keeps, or that none was made, with why in the event's text. Neither
+/// changes an item.
+#[test]
+fn a_checkpoint_is_recorded_by_the_person_about_an_item_the_log_holds() {
+    use crate::command::Checkpointed;
+    let h = with_phase_and_item();
+    let checkpoint = |item, actor, outcome| Command::Checkpoint {
+        item: ItemId(item),
+        seat: agent("rook"),
+        actor,
+        outcome,
+    };
+    let made = || Checkpointed::Made {
+        commit: CommitHash("abc".into()),
+        left_unmerged: true,
+        keeps: Some(CommitHash("def".into())),
+    };
+    assert_eq!(
+        h.answer(&checkpoint(1, Actor::Agent(agent("rook")), made())),
+        Err(Refusal::SeatControlIsForThePerson)
+    );
+    assert_eq!(
+        h.answer(&checkpoint(9, Actor::Person, made())),
+        Err(Refusal::UnknownItem(ItemId(9)))
+    );
+    let kept = h.must(checkpoint(1, Actor::Person, made()));
+    assert_eq!(
+        kept.log.last().unwrap().structure,
+        Structure::CheckpointMade {
+            item: ItemId(1),
+            seat: agent("rook"),
+            commit: CommitHash("abc".into()),
+            left_unmerged: true,
+            keeps: Some(CommitHash("def".into())),
+        }
+    );
+    let refused = kept.must(checkpoint(
+        1,
+        Actor::Person,
+        Checkpointed::Refused {
+            why: t("git could not make its commit"),
+        },
+    ));
+    let last = refused.log.last().unwrap();
+    assert_eq!(
+        last.structure,
+        Structure::CheckpointRefused {
+            item: ItemId(1),
+            seat: agent("rook"),
+        }
+    );
+    assert_eq!(
+        last.text_field("why").map(|t| t.as_str()),
+        Some("git could not make its commit")
+    );
+    assert_eq!(refused.state.items, h.state.items);
+    assert_eq!(State::fold(&refused.log).unwrap(), refused.state);
+}
+
+/// That a seat took an item's checkpoint into its worktree is recorded
+/// for the seat that holds the item claimed, with the commit taken in:
+/// not for an item no seat has claimed, and not for another seat. It
+/// changes no item.
+#[test]
+fn taking_a_checkpoint_in_is_recorded_for_the_seat_that_holds_the_item() {
+    let ready = with_phase_and_item();
+    let take = |seat: &str| Command::CheckpointTake {
+        item: ItemId(1),
+        seat: agent(seat),
+        commit: CommitHash("abc".into()),
+    };
+    assert_eq!(
+        ready.answer(&take("rook")),
+        Err(Refusal::IllegalItemTransition {
+            item: ItemId(1),
+            state: "ready",
+            command: CommandKind::CheckpointTake,
+        })
+    );
+    let h = ready.must(Command::Claim {
+        item: ItemId(1),
+        agent: agent("rook"),
+    });
+    assert_eq!(
+        h.answer(&take("heron")),
+        Err(Refusal::NotTheClaimant {
+            item: ItemId(1),
+            holder: agent("rook"),
+        })
+    );
+    let taken = h.must(take("rook"));
+    assert_eq!(
+        taken.log.last().unwrap().structure,
+        Structure::CheckpointTaken {
+            item: ItemId(1),
+            seat: agent("rook"),
+            commit: CommitHash("abc".into()),
+        }
+    );
+    assert_eq!(taken.state.items, h.state.items);
+    assert_eq!(State::fold(&taken.log).unwrap(), taken.state);
+}
+
+/// An item claimed by a seat whose run stopped on a usage limit is
+/// passed on by whoever starts the seats, and only from the seat that
+/// holds it: the log records what it was passed on with, and the item
+/// is ready again, held by no seat.
+#[test]
+fn an_item_is_passed_on_by_the_person_from_the_seat_that_holds_it() {
+    let h = with_phase_and_item().must(Command::Claim {
+        item: ItemId(1),
+        agent: agent("rook"),
+    });
+    let pass_on = |seat: &str, actor| Command::PassOn {
+        item: ItemId(1),
+        seat: agent(seat),
+        actor,
+        resets_at: Some(7_200_000),
+        files: Some(t("src/a.rs\nsrc/b.rs")),
+        words: Some(t("halfway through the parser")),
+    };
+    assert_eq!(
+        h.answer(&pass_on("rook", Actor::Agent(agent("rook")))),
+        Err(Refusal::SeatControlIsForThePerson)
+    );
+    assert_eq!(
+        h.answer(&pass_on("heron", Actor::Person)),
+        Err(Refusal::NotTheClaimant {
+            item: ItemId(1),
+            holder: agent("rook"),
+        })
+    );
+    let passed = h.must(pass_on("rook", Actor::Person));
+    let [on, ready] = &passed.log[passed.log.len() - 2..] else {
+        panic!("two events: {:?}", passed.log);
+    };
+    assert_eq!(
+        on.structure,
+        Structure::ItemPassedOn {
+            item: ItemId(1),
+            seat: agent("rook"),
+            resets_at: Some(7_200_000),
+        }
+    );
+    assert_eq!(
+        on.text_field("files").map(|t| t.as_str()),
+        Some("src/a.rs\nsrc/b.rs")
+    );
+    assert_eq!(
+        on.text_field("words").map(|t| t.as_str()),
+        Some("halfway through the parser")
+    );
+    assert_eq!(
+        ready.structure,
+        Structure::ItemReady {
+            item: ItemId(1),
+            by: Some(Actor::Person),
+        }
+    );
+    assert_eq!(passed.state.items[&ItemId(1)].state, ItemState::Ready);
+    assert_eq!(State::fold(&passed.log).unwrap(), passed.state);
 }
 
 #[test]
@@ -1877,6 +2076,8 @@ fn a_run_start_names_the_items_its_seat_holds() {
         model: None,
         reasoning: None,
         process: None,
+        at_reset: false,
+        held_back_until: None,
     };
     let holding = |h: &Harness| match &h.log.last().unwrap().structure {
         Structure::RunStarted { holding, .. } => holding.clone(),
@@ -1899,6 +2100,8 @@ fn a_stop_with_use_records_one_run_used_naming_its_run_and_models() {
         model: None,
         reasoning: None,
         process: None,
+        at_reset: false,
+        held_back_until: None,
     });
     let run = h.log.last().unwrap().seq;
     let usage = crate::primitives::RunUsage {
@@ -1933,6 +2136,10 @@ fn a_stop_with_use_records_one_run_used_naming_its_run_and_models() {
             .into_iter()
             .zip(usage.models.clone()),
         )),
+        resets_at: None,
+        ended_at: None,
+        held_back_until: None,
+        unreachable: false,
     });
     let written = &h.log[before..];
     assert_eq!(written.len(), 2, "the stop and one record of its use");
@@ -1955,6 +2162,79 @@ fn a_stop_with_use_records_one_run_used_naming_its_run_and_models() {
 }
 
 #[test]
+fn a_hold_is_recorded_once_as_it_begins_and_once_as_it_ends() {
+    let rook = agent("rook");
+    let start = |held_back_until| Command::RunStart {
+        seat: agent("rook"),
+        actor: Actor::Person,
+        runner: t("claude"),
+        model: None,
+        reasoning: None,
+        process: None,
+        at_reset: false,
+        held_back_until,
+    };
+    let stop = |held_back_until| Command::RunStop {
+        seat: agent("rook"),
+        actor: Actor::Person,
+        status: Some(0),
+        usage: None,
+        resets_at: None,
+        ended_at: None,
+        held_back_until,
+        unreachable: false,
+    };
+    let written = |h: &Harness, before: usize| -> Vec<Structure> {
+        h.log[before..]
+            .iter()
+            .map(|e| e.structure.clone())
+            .collect()
+    };
+    let h = with_phase_and_item().must(start(None));
+    let before = h.log.len();
+    let h = h.must(stop(Some(9_000)));
+    let began = h.log.last().unwrap().seq;
+    assert!(matches!(
+        written(&h, before).as_slice(),
+        [
+            Structure::RunStopped { .. },
+            Structure::HoldBegan { seat, until: 9_000 },
+        ] if *seat == rook
+    ));
+    assert_eq!(h.state.holding_back.get(&rook), Some(&began));
+    // Started and stopped again while it holds back, as a seat is to
+    // finish the item it has in hand: the hold that stands is not
+    // recorded again, whatever the time its windows reset.
+    let before = h.log.len();
+    let h = h.must(start(Some(9_000))).must(stop(Some(9_500)));
+    assert!(matches!(
+        written(&h, before).as_slice(),
+        [Structure::RunStarted { .. }, Structure::RunStopped { .. }]
+    ));
+    assert_eq!(h.state.holding_back.get(&rook), Some(&began));
+    // Started again with nothing holding it: the hold ends with the start.
+    let before = h.log.len();
+    let h = h.must(start(None));
+    assert!(matches!(
+        written(&h, before).as_slice(),
+        [
+            Structure::RunStarted { .. },
+            Structure::HoldEnded { seat },
+        ] if *seat == rook
+    ));
+    assert!(h.state.holding_back.is_empty());
+    // And a stop with nothing holding it, with no hold standing,
+    // records nothing of a hold.
+    let before = h.log.len();
+    let h = h.must(stop(None));
+    assert!(matches!(
+        written(&h, before).as_slice(),
+        [Structure::RunStopped { .. }]
+    ));
+    assert_eq!(State::fold(&h.log).unwrap(), h.state);
+}
+
+#[test]
 fn a_run_used_takes_its_models_tokens_from_the_names_beside_them() {
     let h = with_phase_and_item();
     let h = h.must(Command::RunStart {
@@ -1964,6 +2244,8 @@ fn a_run_used_takes_its_models_tokens_from_the_names_beside_them() {
         model: None,
         reasoning: None,
         process: None,
+        at_reset: false,
+        held_back_until: None,
     });
     let tokens = |input| crate::primitives::ModelTokens {
         input,
@@ -1988,6 +2270,10 @@ fn a_run_used_takes_its_models_tokens_from_the_names_beside_them() {
         actor: Actor::Person,
         status: Some(0),
         usage: Some(used),
+        resets_at: None,
+        ended_at: None,
+        held_back_until: None,
+        unreachable: false,
     });
     let recorded = &h.log[before + 1];
     let Structure::RunUsed {

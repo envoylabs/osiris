@@ -104,7 +104,8 @@ pub(crate) fn tag(
 }
 
 /// `ris item supersede`: replace an item nobody has started with
-/// another.
+/// another, and remove the branch of its checkpoint where it has one
+/// (`ris::checkpoint::remove`), since no seat will take that work up.
 pub(crate) fn supersede(
     p: &Project,
     actor: &Actor,
@@ -116,6 +117,7 @@ pub(crate) fn supersede(
         by,
         actor: actor.clone(),
     })?;
+    ris::checkpoint::remove(&p.root, item);
     Ok(Output::of(
         format!("{item} superseded by {by}"),
         &schema::Superseded {
@@ -126,7 +128,8 @@ pub(crate) fn supersede(
 }
 
 /// `ris item retire`: take items out of the work for good, for one
-/// reason.
+/// reason, and remove the branch of each one's checkpoint where it has
+/// one (`ris::checkpoint::remove`), since no seat will take that work up.
 pub(crate) fn retire(
     p: &Project,
     actor: &Actor,
@@ -140,6 +143,9 @@ pub(crate) fn retire(
         actor: actor.clone(),
     })?;
     let named: Vec<ItemId> = items.iter().copied().unique().collect();
+    named
+        .iter()
+        .for_each(|item| ris::checkpoint::remove(&p.root, *item));
     Ok(Output::of(
         format!(
             "retired {}",
@@ -246,6 +252,7 @@ fn item_of_commit(l: &ris::project::Loaded, commit: &str, named: Option<ItemId>)
 /// `ris claim`: take an item; what it prints is the seat's brief.
 pub(crate) fn claim(p: &Project, actor: &Actor, item: ItemId) -> Result<Output, CliError> {
     let agent = agent_only(actor)?;
+    ris::hold_back::takes_new_work(p, actor)?;
     let (l, _) = p.run(&Command::Claim {
         item,
         agent: agent.clone(),

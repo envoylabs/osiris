@@ -56,6 +56,10 @@ tree-sitter-clojure-orchard = "0.2"
 # regex engine, and the syntax definitions it does not bundle.
 syntect = { version = "5", default-features = false, features = ["parsing", "regex-onig"] }
 two-face = "0.4"
+# Reads a usage limit's reset where an agent tool writes it as a calendar
+# date, a clock time and a zone, and writes a reset time in `ris status`
+# (D-341). The version the lock file already held through another crate.
+time = { version = "0.3.55", features = ["parsing", "formatting", "macros"] }
 # Runs the map page's script in a test, with no browser (D-115).
 boa_engine = "0.22"
 # The map page's window (D-138): the system's web view, and the window

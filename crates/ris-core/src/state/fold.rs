@@ -232,9 +232,19 @@ impl State {
                 }
             }
             Structure::RunStopped { seat, .. } => self.run_stopped(seat),
+            Structure::HoldBegan { seat, .. } => Self {
+                holding_back: self.holding_back.insert(seat.clone(), seq),
+                ..self
+            },
+            Structure::HoldEnded { seat } => Self {
+                holding_back: self.holding_back.remove(seat),
+                ..self
+            },
             // A record of what a run used, read from the log by the run it
             // names; nothing in the state depends on it.
-            Structure::RunUsed { .. } | Structure::MergeChecked { .. } => self,
+            Structure::RunUsed { .. }
+            | Structure::MergeChecked { .. }
+            | Structure::MergeRebasing { .. } => self,
             // A refused merge is otherwise read from the log by what
             // tells its seat; the state keeps only that the item's commit
             // is to change (`refused`).
@@ -251,6 +261,15 @@ impl State {
             // A worker's process is read from the log by what stops it;
             // nothing in the state depends on it.
             Structure::WorkBegun { .. } => self,
+            // A checkpoint is read from the log by what names it; nothing
+            // in the state depends on it.
+            Structure::CheckpointMade { .. }
+            | Structure::CheckpointRefused { .. }
+            | Structure::CheckpointTaken { .. } => self,
+            // The item's return to ready is the `ItemReady` that follows;
+            // what it was passed on with is read from the log by what
+            // names it.
+            Structure::ItemPassedOn { .. } => self,
             // A check's start is read from the log by what says which
             // check is running; the state keeps the run once it ends.
             Structure::CheckStarted { .. } => self,
@@ -323,11 +342,13 @@ impl State {
                 decision,
                 by,
                 failed,
+                finding,
             } => self.with_decision(seq, *decision, |d| Decision {
                 read: Some(crate::primitives::Reading {
                     at: seq,
                     by: by.clone(),
                     failed: failed.clone(),
+                    finding: *finding,
                 }),
                 ..d.clone()
             })?,
