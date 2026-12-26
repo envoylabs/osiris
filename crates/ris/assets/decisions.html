@@ -719,11 +719,17 @@
   });
 
   // The one way a document reaches the page, for the first draw and
-  // every later one.
+  // every later one. Where the document no longer has the decision
+  // shown in the list shown, the draw shows another, and the address
+  // goes with it: left as it was, it would open the page on the
+  // decision that left, in whichever list holds it now. A page that
+  // showed no decision had none in its address, and gains none here.
   window.showDecisions = function (doc) {
+    var was = chosen;
     current = doc;
     if (which === null) { which = listToShow(); }
     draw();
+    if (was !== null && chosen !== was) { keepInAddress(); }
   };
 
   readAddress();

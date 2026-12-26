@@ -2045,6 +2045,56 @@ fn a_later_document_is_drawn_with_the_list_and_the_decision_shown_kept() {
     );
 }
 
+/// Where a later document no longer has the decision shown in the list
+/// shown, the page shows another of that list, and the address goes
+/// with it: to the decision then shown, and to the list alone once the
+/// list is empty. A page opened at that address, on that document, is
+/// where the reader was, and not on the decision that left.
+#[test]
+fn a_later_document_without_the_decision_shown_moves_the_address_with_it() {
+    let page = on_waiting(&at("decisions"));
+    page.act("__key('n');");
+    assert_eq!(
+        work(&page)["address"],
+        format!("{}&decision=D-6", at("decisions"))
+    );
+    let first = decisions_with_waiting();
+    let one_taken = with_first(
+        &set(&first, "/waiting", json!([first["waiting"][0]])),
+        "/decisions",
+        taken("D-6", "substantive", Value::Null, 0, 60),
+    );
+    hand(&page, "decisions", &one_taken);
+    assert_eq!(decisions_state(&page)["picked"], "D-5");
+    let moved = format!("{}&decision=D-5", at("decisions"));
+    assert_eq!(work(&page)["address"], moved);
+    let docs = Docs {
+        decisions: one_taken.clone(),
+        ..Docs::of(&progress("show the work"), &first_map())
+    };
+    let again = decisions_state(&open_all(&docs, &moved, View::Progress));
+    assert_eq!(
+        (&again["list"], &again["picked"]),
+        (&json!(["waiting"]), &json!("D-5"))
+    );
+
+    let both_taken = with_first(
+        &set(&one_taken, "/waiting", json!([])),
+        "/decisions",
+        taken("D-5", "substantive", json!("I-8"), 0, 61),
+    );
+    hand(&page, "decisions", &both_taken);
+    let s = decisions_state(&page);
+    assert_eq!(
+        (&s["list"], &s["picked"]),
+        (&json!(["waiting"]), &Value::Null)
+    );
+    assert_eq!(
+        work(&page)["address"],
+        format!("{}&list=waiting", at("decisions"))
+    );
+}
+
 /// What the view shows of acting: the window's answer, and the controls
 /// of the decision shown.
 fn acting(page: &Page) -> Value {
