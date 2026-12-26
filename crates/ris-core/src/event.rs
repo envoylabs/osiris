@@ -501,6 +501,13 @@ pub enum Structure {
         item: ItemId,
         about: Option<ItemId>,
     },
+    /// The person read numbered `place` of the leap `draw` and said
+    /// nothing is wrong there. No item is added.
+    LeapNothingWrong {
+        phase: PhaseId,
+        draw: u64,
+        place: usize,
+    },
     /// An auditor did a review of one kind over the phase's whole
     /// change set as it stood at `tip`, the commit at the head of the
     /// phase's work, or null when the project is not in git. What it

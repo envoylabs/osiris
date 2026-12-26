@@ -22,19 +22,25 @@ pub fn recorded(l: &Loaded, pick: u64) -> Result<Vec<Place>, CliError> {
 }
 
 /// The numbered `place`, from 1, of the places of `drawn` (`the pick`,
-/// `the leap`), for a finding there. Refused where it has no such
-/// place, and where the phase changed the place's file and `about`
-/// names no phase item: such a finding bears on the phase's work.
+/// `the leap`). Refused where it has no such place.
+pub fn place_at<'a>(places: &'a [Place], place: usize, drawn: &str) -> Result<&'a Place, CliError> {
+    place
+        .checked_sub(1)
+        .and_then(|i| places.get(i))
+        .ok_or_else(|| CliError::Other(format!("choose a numbered place in {drawn}")))
+}
+
+/// The numbered `place` of the places of `drawn` ([`place_at`]), for a
+/// finding there. Refused too where the phase changed the place's file
+/// and `about` names no phase item: such a finding bears on the phase's
+/// work.
 pub fn finding_at<'a>(
     places: &'a [Place],
     place: usize,
     about: Option<ris_core::ids::ItemId>,
     drawn: &str,
 ) -> Result<&'a Place, CliError> {
-    let entry = place
-        .checked_sub(1)
-        .and_then(|i| places.get(i))
-        .ok_or_else(|| CliError::Other(format!("choose a numbered place in {drawn}")))?;
+    let entry = place_at(places, place, drawn)?;
     if entry.changed && about.is_none() {
         return Err(CliError::Other(
             "a finding in the change set needs --about I-n naming the phase item it bears on"

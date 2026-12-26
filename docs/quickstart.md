@@ -933,10 +933,17 @@ nothing. The view shows one place at a time: where it is, what last
 changed it, its file's risk and whether a spot check drew it, in the
 words the printed leap has, beside its code, coloured as the Map
 colours a diff. `n` and `p`, or the two controls, step through the
-places, and the page's address keeps the one shown. The window records
-nothing: each place shows the command that says what is wrong there
-(`ris leap --answer`), which adds an item. With no leap drawn in the
-open phase the view says so.
+places, and the page's address keeps the one shown. You answer the
+place shown in the view: `k`, or its control, says nothing is wrong
+there, and a line typed, which `w` goes to and Enter sends, says what
+is, with the phase item it bears on beside it where the phase changed
+the place. The window's process records the answer as `ris leap
+--nothing-wrong` and `ris leap --answer` do, as whoever opened the
+window: that nothing is wrong is recorded for the place, and a line
+adds an item. The view then shows the next place, and says what was
+recorded with what a spot check found at the place answered, which is
+not shown before. Each place also shows the two commands, for a
+terminal. With no leap drawn in the open phase the view says so.
 
 The fourth view, Backlog, lists the items outside the open phase: those
 tagged for a later phase, under that phase, then those in no phase,

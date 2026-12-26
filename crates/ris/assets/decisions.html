@@ -191,14 +191,9 @@
   var list = document.getElementById("decisions-list");
   var detail = document.getElementById("decisions-detail");
   var current = null;
-  // Who the window does what this view asks as, which the page that
-  // holds the view is written with; null where nothing acts for the
-  // view (no such page, or no script to ask with), and it asks nothing.
-  // It is shown, and is no part of what is asked: the window knows who
-  // opened it.
-  var actsAsData = document.getElementById("work-acts-as");
-  var actsAs = actsAsData && typeof act === "function"
-    ? JSON.parse(actsAsData.textContent) : null;
+  // Who the window does what this view asks as; null where nothing acts
+  // for the view, and it asks nothing (`actsAs`).
+  var actor = actsAs();
   // The answer the reader has picked to take a decision by and not yet
   // said to take, as { id, option }: an option's number, or OWN for an
   // answer in the reader's own words; what the reader has typed for it,
@@ -259,7 +254,6 @@
     return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) +
       " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
   };
-  var who = function (actor) { return actor.kind === "person" ? "the person" : actor.seat; };
 
   // When the document was built, as every view says it (`drawBuilt`).
   var built = function (doc) {
@@ -551,10 +545,10 @@
   // reader has picked and then said to take it, since a decision taken
   // is not taken back.
   var taking = function (box, t) {
-    if (actsAs === null) { return; }
+    if (actor === null) { return; }
     var d = t.decision;
     var a = add(box, el("div", "take"));
-    add(a, el("div", "", "to take it here, as " + who(actsAs) + ":"));
+    add(a, el("div", "", "to take it here, as " + who(actor) + ":"));
     var gone = picked !== null && picked.option !== OWN && picked.option >= d.options.length;
     if (picked !== null && (picked.id !== d.id || gone)) { unpicked(); }
     if (picked === null) {
@@ -753,7 +747,7 @@
   // that option or an answer of the reader's own. A digit the decision
   // has no option for picks nothing.
   var pickByKey = function (event, key) {
-    if (which !== "waiting" || actsAs === null || asking || chosen === null) { return; }
+    if (which !== "waiting" || actor === null || asking || chosen === null) { return; }
     var shownNow = entries("waiting").filter(function (x) { return x.decision.id === chosen; })[0];
     if (!shownNow) { return; }
     var option = key === "o" ? OWN : Number(key);

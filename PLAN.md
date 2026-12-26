@@ -958,7 +958,10 @@ Functional core, imperative shell; hexagonal between components.
   its code drawn by the map's own rows: read back from the log and the
   repository at the commit the leap was drawn at, and again only when a
   leap is drawn, a phase opens or closes, a risk judgement is recorded
-  or a spot check draws places. `ris ui` starts the window as a process of its
+  or a spot check draws places. The person answers the place shown
+  there, with a line of what is wrong or that nothing is, and the
+  window's process records it by the functions of `ris leap --answer`
+  and `ris leap --nothing-wrong`. `ris ui` starts the window as a process of its
   own and gives the prompt back; the window stays until it is closed,
   across `ris up` and `ris down` and from one phase to the next, since
   what it shows is followed from the store. The window's process takes

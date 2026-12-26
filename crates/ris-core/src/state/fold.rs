@@ -148,7 +148,7 @@ impl State {
                 leaps: appended(&self.leaps, *phase, seq),
                 ..self
             },
-            Structure::LeapFinding { .. } => self,
+            Structure::LeapFinding { .. } | Structure::LeapNothingWrong { .. } => self,
             Structure::KindReviewed {
                 phase,
                 kind,

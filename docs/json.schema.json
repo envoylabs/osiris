@@ -1632,6 +1632,11 @@
           "type": "string"
         },
         {
+          "const": "LeapNothingWrong",
+          "description": "The person saying nothing is wrong at a place a leap drew.",
+          "type": "string"
+        },
+        {
           "const": "RecordReview",
           "description": "An auditor recording a review of one kind over the phase.",
           "type": "string"
@@ -3646,6 +3651,9 @@
         },
         {
           "$ref": "#/$defs/LeapAnswered"
+        },
+        {
+          "$ref": "#/$defs/LeapNothingWrong"
         }
       ],
       "description": "`ris leap`: a leap drawn, or the person's answer at one of its places."
@@ -3735,6 +3743,33 @@
         "draw",
         "commit",
         "places"
+      ],
+      "type": "object"
+    },
+    "LeapNothingWrong": {
+      "description": "The person's answer at a place of a leap that nothing is wrong\nthere: no item is added, and what spot checks found at the same\nplace is given as with an answer that adds one.",
+      "properties": {
+        "draw": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "place": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "spot": {
+          "items": {
+            "$ref": "#/$defs/SpotReading"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "draw",
+        "place",
+        "spot"
       ],
       "type": "object"
     },
@@ -3830,8 +3865,19 @@
           "description": "The command that records what is wrong at the place.",
           "type": "string"
         },
+        "answered": {
+          "description": "What the person has answered at the place, a line for each\nanswer in the order given, and then what each spot check that\ndrew the place found there, which is given only after an answer.\nEmpty until the place is answered.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "heading": {
           "description": "Where the place is: its file, lines and function, and whether\nthe phase changed it.",
+          "type": "string"
+        },
+        "nothing_wrong": {
+          "description": "The command that records that nothing is wrong at the place.",
           "type": "string"
         },
         "orientation": {
@@ -3845,13 +3891,21 @@
       "required": [
         "heading",
         "orientation",
-        "answer"
+        "answer",
+        "nothing_wrong",
+        "answered"
       ],
       "type": "object"
     },
     "LeapTotals": {
       "description": "The person's leaps in a phase.",
       "properties": {
+        "answered": {
+          "description": "The places drawn that the person answered, with what is wrong\nthere or that nothing is; a place answered twice is counted once.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
         "draws": {
           "format": "uint",
           "minimum": 0,
@@ -3872,7 +3926,8 @@
       "required": [
         "draws",
         "places",
-        "items"
+        "items",
+        "answered"
       ],
       "type": "object"
     },
@@ -10358,6 +10413,36 @@
             "place",
             "item",
             "about"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The person read numbered `place` of the leap `draw` and said\nnothing is wrong there. No item is added.",
+          "properties": {
+            "draw": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "event": {
+              "const": "leap_nothing_wrong",
+              "type": "string"
+            },
+            "phase": {
+              "$ref": "#/$defs/PhaseId"
+            },
+            "place": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "event",
+            "phase",
+            "draw",
+            "place"
           ],
           "type": "object"
         },

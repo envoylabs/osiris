@@ -18,7 +18,7 @@
 //! (`crate::ui::may_start`), and each act passes the check its command
 //! makes of the actor.
 
-use ris_core::ids::DecisionId;
+use ris_core::ids::{DecisionId, ItemId};
 use serde::{Deserialize, Serialize};
 
 /// The path the window serves the acts at, without its leading slash:
@@ -55,6 +55,20 @@ pub enum Asked {
         #[serde(default)]
         reason: String,
     },
+    /// Say what is wrong, `wrong`, at numbered `place` of the leap
+    /// `draw`, as `ris leap --answer <wrong> --draw <draw> --place
+    /// <place>` does, with `--about <about>` where `about` is an item
+    /// and not null.
+    LeapAnswer {
+        draw: u64,
+        place: usize,
+        about: Option<ItemId>,
+        wrong: String,
+    },
+    /// Say that nothing is wrong at numbered `place` of the leap
+    /// `draw`, as `ris leap --nothing-wrong --draw <draw> --place
+    /// <place>` does.
+    LeapNothingWrong { draw: u64, place: usize },
 }
 
 /// What `text`, sent by a page, asks for; or the refusal of a text that

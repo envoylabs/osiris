@@ -529,6 +529,11 @@ fn every_command_s_real_output_fits_the_committed_schema() {
         ],
     );
     assert_eq!(answered["about"], "I-1", "{answered}");
+    let nothing = r.ok(
+        None,
+        &["leap", "--nothing-wrong", "--draw", &draw, "--place", "1"],
+    );
+    assert_eq!(nothing["place"], 1, "{nothing}");
     r.ok(None, &["scan", "src"]);
     // The canary is assembled at runtime: the exit scan has no
     // exceptions, so the literal is never in the tree.

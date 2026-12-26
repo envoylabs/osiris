@@ -70,6 +70,7 @@ fn a_leap_prints_each_place_with_its_orientation_and_its_lines() {
         drawn(&leap),
         "leap 40 of P-2 at c1: 2 place(s)\n\
          \x20 say what is wrong at one: ris leap --answer \"what is wrong\" --draw 40 --place N [--about I-n]\n\
+         \x20 or that nothing is: ris leap --nothing-wrong --draw 40 --place N\n\
          \n\
          1. src/lib.rs:3-4 read (changed in the phase)\n\
          \x20  last changed by I-7 in P-1, at commit c0: read the store\n\
@@ -181,12 +182,14 @@ fn a_leap_shown_in_the_window_prints_its_head_and_how_the_window_went() {
         in_window(&one_place(), &Shown::AlreadyOpen),
         "leap 40 of P-2 at c1: 1 place(s)\n\
          \x20 say what is wrong at one: ris leap --answer \"what is wrong\" --draw 40 --place N [--about I-n]\n\
+         \x20 or that nothing is: ris leap --nothing-wrong --draw 40 --place N\n\
          the window on the work is already open: its Leap view shows this leap"
     );
     assert_eq!(
         in_window(&one_place(), &Shown::Opened),
         "leap 40 of P-2 at c1: 1 place(s)\n\
          \x20 say what is wrong at one: ris leap --answer \"what is wrong\" --draw 40 --place N [--about I-n]\n\
+         \x20 or that nothing is: ris leap --nothing-wrong --draw 40 --place N\n\
          opened the window on the work on its Leap view, which shows this leap; \
          it stays until you close it"
     );
@@ -233,7 +236,7 @@ fn the_view_s_document_carries_the_words_a_printed_leap_has() {
     )]
     .into_iter()
     .collect();
-    let doc = view(Some(PhaseId(2)), Some((leap, colours.clone())), 7);
+    let doc = view(Some(PhaseId(2)), Some((leap, colours.clone())), &[], 7);
     assert_eq!(doc.line, "leap 40 of P-2 at c1: 1 place(s)");
     assert_eq!(doc.leap.as_ref().map(|l| l.draw), Some(40));
     assert_eq!(doc.colours, colours);
@@ -260,20 +263,85 @@ fn the_view_s_document_carries_the_words_a_printed_leap_has() {
         shown.answer,
         "ris leap --answer \"what is wrong\" --draw 40 --place 1 [--about I-n]"
     );
+    assert_eq!(
+        shown.nothing_wrong,
+        "ris leap --nothing-wrong --draw 40 --place 1"
+    );
+    assert_eq!(shown.answered, [""; 0]);
+}
+
+/// That nothing is wrong is said as recorded for its place, then what
+/// each spot check that drew the place found there, or that none did.
+#[test]
+fn nothing_wrong_says_its_place_then_what_spot_checks_found() {
+    let nothing = |spot| LeapNothingWrong {
+        draw: 40,
+        place: 2,
+        spot,
+    };
+    assert_eq!(
+        nothing_wrong(&nothing(Vec::new())),
+        "recorded that nothing is wrong at place 2 of leap 40\n\
+         no spot check has drawn this place"
+    );
+    assert_eq!(
+        nothing_wrong(&nothing(vec![spot_reading(12, true, true)])),
+        "recorded that nothing is wrong at place 2 of leap 40\n\
+         spot check 12 by wren found:\n  I-8 name it plainly"
+    );
+}
+
+/// A place of the view's document says what the person answered there,
+/// each answer in its order, and after them what the spot checks found:
+/// a place not answered says neither, whatever a spot check found.
+#[test]
+fn the_view_s_document_says_what_was_answered_at_a_place_and_only_then_the_spot_checks() {
+    let said = |said: Vec<Said>| {
+        let answers = [Answered {
+            spot: if said.is_empty() {
+                Vec::new()
+            } else {
+                vec![spot_reading(12, true, true)]
+            },
+            said,
+        }];
+        let doc = view(
+            Some(PhaseId(2)),
+            Some((one_place(), BTreeMap::new())),
+            &answers,
+            7,
+        );
+        doc.shown[0].answered.clone()
+    };
+    assert_eq!(said(Vec::new()), [""; 0]);
+    assert_eq!(
+        said(vec![
+            Said::NothingWrong,
+            Said::Wrong(FoundItem {
+                item: ItemId(9),
+                goal: "it reads badly".to_owned(),
+            }),
+        ]),
+        [
+            "you said nothing is wrong here",
+            "you said what is wrong here: I-9 it reads badly",
+            "spot check 12 by wren found:\n  I-8 name it plainly",
+        ]
+    );
 }
 
 /// With no leap to show, the document says so, and what draws one: in
 /// the open phase, or that none is open.
 #[test]
 fn with_no_leap_the_view_s_document_says_so() {
-    let none = view(Some(PhaseId(2)), None, 7);
+    let none = view(Some(PhaseId(2)), None, &[], 7);
     assert_eq!(
         none.line,
         "no leap has been drawn in P-2: `ris leap` draws one and shows it here"
     );
     assert!(none.leap.is_none() && none.shown.is_empty() && none.colours.is_empty());
     assert_eq!(
-        view(None, None, 7).line,
+        view(None, None, &[], 7).line,
         "no phase is open, and a leap is drawn in the open phase"
     );
 }

@@ -2,7 +2,8 @@
 //! code as the spot check draws them, records the draw and shows each
 //! place with what ris holds about it, in the window on the work or
 //! printed; `ris leap --answer` takes what the person finds wrong at one
-//! of them as an item.
+//! of them as an item, and `ris leap --nothing-wrong` records that they
+//! found nothing wrong there.
 
 use ris::config::{SpotCheckConfig, SpotScope};
 use ris::project::{CliError, Project};
@@ -136,14 +137,8 @@ pub(crate) fn answer(
     about: Option<ItemId>,
     goal: &str,
 ) -> Result<Output, CliError> {
-    the_persons(actor)?;
-    let l = p.load()?;
-    let phase = l.state.require_open_phase()?.id;
-    if !l.state.leaps.get(&phase).is_some_and(|v| v.contains(&draw)) {
-        return Err(CliError::Refused(Refusal::NotALeap(draw)));
-    }
-    let places = ris::spot::recorded(&l, draw)?;
-    let entry = ris::spot::finding_at(&places, place, about, "the leap")?;
+    let (phase, places) = places_of(p, actor, draw)?;
+    let entry = ris::spot::finding_at(&places, place, about, DRAWN)?;
     let (l, events) = p.run(&Command::LeapAnswer {
         by: actor.clone(),
         phase,
@@ -169,6 +164,54 @@ pub(crate) fn answer(
         render::leap::answered(&data),
         &schema::Leap::Answered(data),
     ))
+}
+
+/// `ris leap --nothing-wrong`: that nothing is wrong at numbered
+/// `place` of the leap `draw`, recorded for the place with no item
+/// added; then what spot checks found at the same place.
+pub(crate) fn nothing_wrong(
+    p: &Project,
+    actor: &Actor,
+    draw: u64,
+    place: usize,
+) -> Result<Output, CliError> {
+    let (phase, places) = places_of(p, actor, draw)?;
+    let entry = ris::spot::place_at(&places, place, DRAWN)?;
+    let (l, _) = p.run(&Command::LeapNothingWrong {
+        by: actor.clone(),
+        phase,
+        draw,
+        place,
+    })?;
+    let data = schema::LeapNothingWrong {
+        draw,
+        place,
+        spot: ris::leap::spot_reads(&l, entry),
+    };
+    Ok(Output::of(
+        render::leap::nothing_wrong(&data),
+        &schema::Leap::NothingWrong(data),
+    ))
+}
+
+/// What a leap is called where a place of one is asked for.
+const DRAWN: &str = "the leap";
+
+/// The open phase and the places of its leap `draw`, for the person's
+/// answer at one of them. Refused to a seat, and where `draw` is not a
+/// leap of the open phase.
+fn places_of(
+    p: &Project,
+    actor: &Actor,
+    draw: u64,
+) -> Result<(ris_core::ids::PhaseId, Vec<ris::spot::Place>), CliError> {
+    the_persons(actor)?;
+    let l = p.load()?;
+    let phase = l.state.require_open_phase()?.id;
+    if !l.state.leaps.get(&phase).is_some_and(|v| v.contains(&draw)) {
+        return Err(CliError::Refused(Refusal::NotALeap(draw)));
+    }
+    Ok((phase, ris::spot::recorded(&l, draw)?))
 }
 
 #[cfg(test)]

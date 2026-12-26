@@ -132,10 +132,116 @@ fn a_spot_reading_is_finished_only_by_a_review_after_its_pick() {
     assert_eq!(finished(&picked_again), [(2, true), (4, false)]);
 }
 
-/// A phase's leaps count their draws, the places drawn and the items
-/// the answers added; another phase's are not counted.
+/// What the person answered at a place of a leap is each answer there
+/// in its order, the item of one that said what is wrong, and with them
+/// what the spot checks that drew the place found; a place not answered
+/// has neither, though a spot check drew it and found fault there.
 #[test]
-fn a_phases_leaps_count_draws_places_and_items() {
+fn a_place_s_answers_are_the_person_s_in_order_and_only_then_the_spot_checks() {
+    let places = [
+        place("src/lib.rs", "a", 1, 1),
+        place("src/lib.rs", "b", 2, 4),
+    ];
+    let drawn = serde_json::to_string(&places).unwrap();
+    let nothing = |draw, place| Command::LeapNothingWrong {
+        by: Actor::Person,
+        phase: PhaseId(1),
+        draw,
+        place,
+    };
+    let l = after(
+        loaded_with(crate::config::SpotScope::Codebase, [open("the work")]),
+        [
+            Command::SpotPick {
+                by: seat("wren"),
+                phase: PhaseId(1),
+                previous: None,
+                tip: CommitHash("c1".to_owned()),
+                places: text(&drawn),
+                count: 2,
+            },
+            Command::SpotFinding {
+                by: seat("wren"),
+                phase: PhaseId(1),
+                pick: 2,
+                place: 1,
+                about: None,
+                goal: text("a says too little"),
+                checks: Vec::new(),
+            },
+            Command::LeapDraw {
+                by: Actor::Person,
+                phase: PhaseId(1),
+                tip: CommitHash("c1".to_owned()),
+                places: text(&drawn),
+                count: 2,
+            },
+        ],
+    );
+    let draw = l.log.last().unwrap().seq;
+    let leap = LeapDrawn {
+        phase: PhaseId(1),
+        draw,
+        commit: "c1".to_owned(),
+        places: places
+            .iter()
+            .zip(1..)
+            .map(|(at, place)| LeapPlace {
+                place,
+                at: at.clone(),
+                code: String::new(),
+                last_changed: None,
+                risk: None,
+                dependents: 0,
+                spot_picks: Vec::new(),
+            })
+            .collect(),
+    };
+    let none = answered(&l, &leap);
+    assert!(none.iter().all(|a| a.said.is_empty() && a.spot.is_empty()));
+
+    let l = after(
+        l,
+        [
+            nothing(draw, 2),
+            Command::LeapAnswer {
+                by: Actor::Person,
+                phase: PhaseId(1),
+                draw,
+                place: 2,
+                about: None,
+                goal: text("b reads badly"),
+                checks: Vec::new(),
+            },
+        ],
+    );
+    let [a, b] = &answered(&l, &leap)[..] else {
+        panic!("two places are answered for");
+    };
+    assert!(a.said.is_empty() && a.spot.is_empty(), "{a:?}");
+    let [Said::NothingWrong, Said::Wrong(found)] = &b.said[..] else {
+        panic!("nothing wrong, then what is: {:?}", b.said);
+    };
+    assert_eq!(found.goal, "b reads badly");
+    assert_eq!(
+        b.spot.iter().map(|r| r.pick).collect::<Vec<_>>(),
+        [2],
+        "{b:?}"
+    );
+    assert!(b.spot[0].found.is_empty());
+}
+
+/// A phase's leaps count their draws, the places drawn, the places
+/// answered, each once however often, and the items the answers added;
+/// another phase's are not counted.
+#[test]
+fn a_phases_leaps_count_draws_places_answers_and_items() {
+    let nothing = |draw, place| Command::LeapNothingWrong {
+        by: Actor::Person,
+        phase: PhaseId(1),
+        draw,
+        place,
+    };
     let leap = |count| Command::LeapDraw {
         by: Actor::Person,
         phase: PhaseId(1),
@@ -157,6 +263,10 @@ fn a_phases_leaps_count_draws_places_and_items() {
                 goal: text("wrong"),
                 checks: Vec::new(),
             },
+            // The same place again, and two places of the other leap.
+            nothing(2, 1),
+            nothing(3, 1),
+            nothing(3, 2),
         ],
     );
     assert_eq!(
@@ -164,7 +274,8 @@ fn a_phases_leaps_count_draws_places_and_items() {
         LeapTotals {
             draws: 2,
             places: 5,
-            items: 1
+            items: 1,
+            answered: 3
         }
     );
     assert_eq!(
@@ -172,7 +283,8 @@ fn a_phases_leaps_count_draws_places_and_items() {
         LeapTotals {
             draws: 0,
             places: 0,
-            items: 0
+            items: 0,
+            answered: 0
         }
     );
 }

@@ -549,6 +549,16 @@ pub enum Command {
         goal: Text,
         checks: Vec<CheckId>,
     },
+    /// The person's answer at one place of a leap that nothing is wrong
+    /// there: recorded, and no item added. Refused as `LeapAnswer` is,
+    /// and as there, that the place is one of the draw's is the shell's
+    /// to check.
+    LeapNothingWrong {
+        by: Actor,
+        phase: PhaseId,
+        draw: u64,
+        place: usize,
+    },
     /// An auditor's judgement of how closely one file's change in the
     /// open phase should be read, with one line of why. Recorded again
     /// for the same path, the later one stands. That the seat is an
@@ -697,6 +707,7 @@ impl Command {
             Self::SpotFinding { .. } => CommandKind::SpotFinding,
             Self::LeapDraw { .. } => CommandKind::LeapDraw,
             Self::LeapAnswer { .. } => CommandKind::LeapAnswer,
+            Self::LeapNothingWrong { .. } => CommandKind::LeapNothingWrong,
             Self::RecordReview { .. } => CommandKind::RecordReview,
             Self::SkipReviews { .. } => CommandKind::SkipReviews,
             Self::RaiseAction { .. } => CommandKind::RaiseAction,
@@ -1347,10 +1358,7 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             goal,
             checks,
         } => {
-            check_leap_phase(state, by, *phase)?;
-            if !state.leaps.get(phase).is_some_and(|v| v.contains(draw)) {
-                return Err(Refusal::NotALeap(*draw));
-            }
+            check_leap(state, by, *phase, *draw)?;
             let finding = Effect::new(Structure::LeapFinding {
                 phase: *phase,
                 draw: *draw,
@@ -1359,6 +1367,19 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
                 item: state.next_item_id(),
             });
             finding_item(state, *phase, *about, goal, checks, finding)
+        }
+        Command::LeapNothingWrong {
+            by,
+            phase,
+            draw,
+            place,
+        } => {
+            check_leap(state, by, *phase, *draw)?;
+            Ok(vec![Effect::new(Structure::LeapNothingWrong {
+                phase: *phase,
+                draw: *draw,
+                place: *place,
+            })])
         }
         Command::JudgeRisk {
             by,
@@ -2395,6 +2416,16 @@ fn check_leap_phase(state: &State, by: &Actor, phase: PhaseId) -> Result<(), Ref
     }
     if state.require_open_phase()?.id != phase {
         return Err(Refusal::LeapPhaseChanged(phase));
+    }
+    Ok(())
+}
+
+/// Refuse an answer at a place of the leap `draw` as a leap is refused
+/// (`check_leap_phase`), and where `draw` is not a leap of `phase`.
+fn check_leap(state: &State, by: &Actor, phase: PhaseId, draw: u64) -> Result<(), Refusal> {
+    check_leap_phase(state, by, phase)?;
+    if !state.leaps.get(&phase).is_some_and(|v| v.contains(&draw)) {
+        return Err(Refusal::NotALeap(draw));
     }
     Ok(())
 }

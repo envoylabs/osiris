@@ -6,15 +6,18 @@
 //! A leap is costly to read back: its places' code and what ris holds
 //! about each are read from a survey of the whole tree at the commit it
 //! was drawn at (`crate::leap::read`), and most of what the log records
-//! does not change it. So it is read again only when what the document
-//! shows can have changed ([`Shown`]): a leap was drawn, a phase opened
-//! or closed, a risk judgement was recorded or a spot check drew its
-//! places. Any other change to the log gives the document as last read,
-//! at the new time.
+//! does not change it. So it is read again only when what was read can
+//! have changed ([`Shown`]): a leap was drawn, a phase opened or closed,
+//! a risk judgement was recorded or a spot check drew its places. Any
+//! other change to the log gives the leap as last read, at the new
+//! time. What the person has answered at its places is in the log
+//! alone, and is read from it for every document.
+
+use std::collections::BTreeMap;
 
 use ris_core::ids::PhaseId;
 
-use crate::colour::Syntaxes;
+use crate::colour::{LineColours, Syntaxes};
 use crate::log_follower::{Build, Follower};
 use crate::progress::followed;
 use crate::project::{CliError, Loaded, Project};
@@ -27,9 +30,9 @@ pub const ASKS: &str = "leap";
 
 followed!(schema::LeapView);
 
-/// What the document shows, as far as says whether one read earlier
-/// still stands: two logs that give the same would give the same
-/// document.
+/// What the document shows of what is read from the repository, as far
+/// as says whether a leap read back earlier still stands: two logs that
+/// give the same would give the same leap read back.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shown {
     /// The open phase; `None` with none open.
@@ -67,15 +70,34 @@ pub fn document(
     built_at: u64,
     syntaxes: &Syntaxes,
 ) -> Result<schema::LeapView, CliError> {
-    let read = crate::leap::latest(l)
+    Ok(of_read(l, read_back(p, l, syntaxes)?, built_at))
+}
+
+/// A leap read back from the repository, with the colours of its code.
+type ReadBack = (schema::LeapDrawn, BTreeMap<String, LineColours>);
+
+/// The latest leap of the open phase as `l` has it, read back from the
+/// repository with its code coloured by `syntaxes`; none where no leap
+/// was drawn in it.
+fn read_back(p: &Project, l: &Loaded, syntaxes: &Syntaxes) -> Result<Option<ReadBack>, CliError> {
+    crate::leap::latest(l)
         .map(|(phase, draw)| {
             let (leap, survey) = crate::leap::read(p, l, phase, draw)?;
             let colours = crate::leap::colours(&survey, &leap.places, syntaxes);
-            Ok::<_, CliError>((leap, colours))
+            Ok((leap, colours))
         })
-        .transpose()?;
+        .transpose()
+}
+
+/// The document built at `built_at` for the leap `read`, read back
+/// earlier or just now, with what the log `l` holds of the person's
+/// answers at its places.
+fn of_read(l: &Loaded, read: Option<ReadBack>, built_at: u64) -> schema::LeapView {
     let open = l.state.open_phase().map(|p| p.id);
-    Ok(crate::render::leap::view(open, read, built_at))
+    let answers = read
+        .as_ref()
+        .map_or_else(Vec::new, |(leap, _)| crate::leap::answered(l, leap));
+    crate::render::leap::view(open, read, &answers, built_at)
 }
 
 /// The document a first build that failed is carried in: no leap, and a
@@ -83,18 +105,18 @@ pub fn document(
 fn unread(built_at: u64) -> schema::LeapView {
     schema::LeapView {
         line: "the leap could not be read".to_owned(),
-        ..crate::render::leap::view(None, None, built_at)
+        ..crate::render::leap::view(None, None, &[], built_at)
     }
 }
 
-/// Builds the Leap view's document, keeping the last one read with what
-/// it shows, and reading the leap back only when that has changed.
+/// Builds the Leap view's document, keeping the leap last read back
+/// with what it shows, and reading it back only when that has changed.
 pub struct Reader {
     /// The syntax definitions the code is coloured by, loaded once and
     /// read by every build.
     syntaxes: Syntaxes,
-    /// What the document last read shows, and that document.
-    read: Option<(Shown, schema::LeapView)>,
+    /// What the leap last read back shows, and that leap.
+    read: Option<(Shown, Option<ReadBack>)>,
 }
 
 impl Reader {
@@ -116,18 +138,16 @@ impl Default for Reader {
 impl Build<schema::LeapView> for Reader {
     fn build(self, p: &Project, l: &Loaded, at: u64) -> (Self, Result<schema::LeapView, CliError>) {
         let seen = shown(l);
-        if let Some((was, doc)) = &self.read
+        if let Some((was, read)) = &self.read
             && *was == seen
         {
-            let doc = schema::LeapView {
-                built_at: at,
-                ..doc.clone()
-            };
+            let doc = of_read(l, read.clone(), at);
             return (self, Ok(doc));
         }
-        match document(p, l, at, &self.syntaxes) {
-            Ok(doc) => {
-                let read = Some((seen, doc.clone()));
+        match read_back(p, l, &self.syntaxes) {
+            Ok(read) => {
+                let doc = of_read(l, read.clone(), at);
+                let read = Some((seen, read));
                 (Self { read, ..self }, Ok(doc))
             }
             Err(e) => (self, Err(e)),

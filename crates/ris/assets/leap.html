@@ -58,6 +58,33 @@
   #leap-place .orientation { color: var(--faint); }
   #leap-place .answers { margin-top: 10px; color: var(--faint); }
   #leap-place .answer { color: var(--text); padding-left: 3ch; user-select: all; }
+  /* What the person has answered at the place, and what spot checks
+     found there. */
+  #leap-place .said { color: var(--added); }
+  /* What the window said of the last answer asked of it. */
+  #leap-head p#leap-acted { color: var(--added); white-space: pre-wrap; }
+  #leap-head p#leap-acted.refused { color: var(--deleted); }
+  #leap-head p#leap-acted:empty { display: none; }
+  /* The controls that answer the place shown, where the window acts. */
+  #leap-answering { margin-top: 10px; color: var(--faint); }
+  #leap-answering[hidden] { display: none; }
+  #leap-answering button, #leap-answering input {
+    margin: 2px 1ch 2px 3ch;
+    background: var(--ground);
+    color: var(--modified);
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    font: inherit;
+  }
+  #leap-answering button { cursor: pointer; }
+  #leap-answering input { color: var(--text); }
+  #leap-answering input#leap-wrong { width: calc(100% - 8ch); }
+  #leap-answering input#leap-about { width: 12ch; }
+  #leap-answering input + button { margin-left: 0; }
+  #leap-answering button:focus-visible, #leap-answering input:focus-visible {
+    outline: 1px solid var(--modified);
+  }
+  #leap-answering button:disabled { color: var(--faint); cursor: default; }
 </style>
 </head>
 <body>
@@ -70,9 +97,20 @@
     <span id="leap-count"></span>
   </div>
   <p id="leap-built"></p>
+  <p id="leap-acted" aria-live="polite"></p>
 </header>
 <main id="leap-main" aria-label="The place shown">
-  <article id="leap-place" aria-live="polite"></article>
+  <article id="leap-place">
+    <div id="leap-shown" aria-live="polite"></div>
+    <div id="leap-answering" role="group" aria-label="Your answer at the place shown" hidden>
+      <div id="leap-answering-as"></div>
+      <button id="leap-nothing-wrong" type="button" tabindex="0">nothing is wrong here</button>
+      <input id="leap-wrong" type="text" tabindex="0" autocomplete="off" aria-label="What is wrong here, in a line" placeholder="what is wrong here, in a line">
+      <input id="leap-about" type="text" tabindex="0" autocomplete="off" aria-label="The phase item it bears on, as I-n, needed where the phase changed the place" placeholder="about I-n">
+      <button id="leap-record" type="button" tabindex="0">record what is wrong</button>
+    </div>
+    <div id="leap-commands"></div>
+  </article>
   <div id="leap-code" tabindex="0" aria-label="The code of the place shown"></div>
 </main>
 <script id="leap-data" type="application/json">/*DATA*/</script>
@@ -81,12 +119,35 @@
   "use strict";
   // Everything drawn is read from the latest document given to
   // `showLeap`; the page keeps only the reader's place: the place of
-  // the leap shown and where its code is scrolled to. It writes no
-  // words about a place but the document's, which are what `ris leap`
-  // prints, and it changes nothing: what is wrong at a place is
-  // recorded by a command, which the place shows.
-  var place = document.getElementById("leap-place");
+  // the leap shown, where its code is scrolled to and what is typed of
+  // an answer not yet sent. It writes no words about a place but the
+  // document's, which are what `ris leap` prints, and it changes
+  // nothing itself. Where the window it is served in acts, it asks the
+  // window to record the reader's answer at the place shown, as `ris
+  // leap --answer` and `ris leap --nothing-wrong` do; anywhere else it
+  // shows the commands.
+  var place = document.getElementById("leap-shown");
+  var commands = document.getElementById("leap-commands");
   var codeBox = document.getElementById("leap-code");
+  // Who the window does what this view asks as; null where nothing acts
+  // for the view, and it asks nothing (`actsAs`).
+  var actor = actsAs();
+  // The controls that answer the place shown: that nothing is wrong, the
+  // line that says what is, the phase item it bears on, and the control
+  // that sends the two.
+  var answering = {
+    box: document.getElementById("leap-answering"),
+    as: document.getElementById("leap-answering-as"),
+    nothing: document.getElementById("leap-nothing-wrong"),
+    wrong: document.getElementById("leap-wrong"),
+    about: document.getElementById("leap-about"),
+    record: document.getElementById("leap-record")
+  };
+  // Whether the window has been asked to act and has not answered, and
+  // its last answer, { ok, said }, with the number of the place it was
+  // asked about.
+  var asking = false;
+  var answered = null;
   var steps = {
     p: document.getElementById("leap-previous"),
     n: document.getElementById("leap-next")
@@ -126,12 +187,43 @@
     });
   };
 
-  // The place shown: where it is, what ris holds about it, the command
-  // that records what is wrong there, and its code. A place the leap
-  // does not have gives way to its first.
+  // What the window said of the last answer asked of it, under the
+  // place it was asked about, or that it has been asked and has not
+  // answered. It stays while the next place is shown: what a spot check
+  // found at a place is said with the answer there, and not before.
+  var drawActed = function () {
+    var p = document.getElementById("leap-acted");
+    p.textContent = asking ? "asked the window; waiting for its answer" :
+      (answered ? "at place " + answered.place + ": " + answered.said : "");
+    p.classList.toggle("refused", !asking && answered !== null && !answered.ok);
+  };
+
+  // The controls that answer the place `p`, shown where the window acts
+  // and there is a place; none can be pressed while the window is being
+  // asked. On a place not shown until now, nothing is typed yet, and
+  // the item the answer bears on is the one that last changed the
+  // place where the phase changed it and that item is the phase's,
+  // which the reader can write over.
+  var drawAnswering = function (p, fresh) {
+    answering.box.hidden = actor === null || p === null;
+    if (answering.box.hidden) { return; }
+    answering.as.textContent = "to answer here, as " + who(actor) + ":";
+    answering.nothing.disabled = asking;
+    answering.record.disabled = asking;
+    if (!fresh) { return; }
+    var last = p.changed ? p.last_changed : null;
+    answering.wrong.value = "";
+    answering.about.value =
+      last && last.item && last.phase === current.leap.phase ? last.item : "";
+  };
+
+  // The place shown: where it is, what ris holds about it, what was
+  // answered there, the controls and the commands that answer it, and
+  // its code. A place the leap does not have gives way to its first.
   var draw = function () {
     document.getElementById("leap-line").textContent = current.line;
     drawBuilt(document.getElementById("leap-built"), current);
+    drawActed();
     var order = numbers();
     if (order.indexOf(chosen) < 0) { chosen = order.length ? order[0] : null; }
     var at = order.indexOf(chosen);
@@ -142,17 +234,22 @@
     steps.n.disabled = stepped(order, chosen, "n") === null;
     var top = codeBox.scrollTop;
     place.textContent = "";
+    commands.textContent = "";
     codeBox.textContent = "";
-    if (chosen === null) { drawnAt = null; return; }
+    if (chosen === null) { drawnAt = null; drawAnswering(null, false); return; }
     var shown = current.shown[at];
     add(place, el("h2", "", shown.heading));
     shown.orientation.forEach(function (line) { add(place, el("div", "orientation", line)); });
-    var answers = add(place, el("div", "answers"));
-    add(answers, el("div", "", "to say what is wrong here, in a terminal:"));
+    shown.answered.forEach(function (line) { add(place, el("div", "said", line)); });
+    var answers = add(commands, el("div", "answers"));
+    add(answers, el("div", "", "to answer here, in a terminal:"));
     add(answers, el("div", "answer", shown.answer));
+    add(answers, el("div", "answer", shown.nothing_wrong));
     drawCode(current.leap.places[at]);
-    // The same place drawn again keeps where its code was read to.
+    // The same place drawn again keeps where its code was read to, and
+    // what is typed of an answer there.
     var now = current.leap.draw + ":" + chosen;
+    drawAnswering(current.leap.places[at], drawnAt !== now);
     codeBox.scrollTop = drawnAt === now ? top : 0;
     drawnAt = now;
   };
@@ -178,12 +275,69 @@
     });
   });
 
+  // Ask the window to record an answer at the place shown, `asked` with
+  // the leap's number and the place's, and show what it says. An answer
+  // recorded moves the view to the next place of the leap, where the
+  // reader is still on the place answered; what was answered there is
+  // in the document that follows. Nothing is asked while an earlier
+  // answer is awaited, where nothing acts or where no place is shown.
+  var ask = function (asked) {
+    if (actor === null || asking || chosen === null) { return; }
+    var at = drawnAt;
+    var number = chosen;
+    asked.draw = current.leap.draw;
+    asked.place = Number(chosen);
+    asking = true;
+    answered = null;
+    draw();
+    act(asked, function (answer) {
+      asking = false;
+      answered = { ok: answer.ok, said: answer.said, place: number };
+      var on = current.leap && current.leap.draw + ":" + chosen === at;
+      var to = answer.ok && on ? stepped(numbers(), chosen, "n") : null;
+      if (answer.ok && on) { answering.wrong.value = ""; }
+      if (to !== null) { select(to); } else { draw(); }
+    });
+  };
+
+  // That nothing is wrong at the place shown.
+  var nothingWrong = function () { ask({ act: "leap_nothing_wrong" }); };
+
+  // What is wrong at the place shown, as typed, about the phase item
+  // typed where one is. With no line typed nothing is asked, and the
+  // line takes the focus.
+  var wrong = function () {
+    var line = answering.wrong.value.trim();
+    var about = answering.about.value.trim();
+    if (line === "") { answering.wrong.focus({ preventScroll: true }); return; }
+    ask({ act: "leap_answer", about: about === "" ? null : about, wrong: line });
+  };
+
+  answering.nothing.addEventListener("click", nothingWrong);
+  answering.record.addEventListener("click", wrong);
+  // In the line or the item typed, Enter sends what is wrong and Escape
+  // leaves the field for the code.
+  [answering.wrong, answering.about].forEach(function (field) {
+    field.addEventListener("keydown", function (event) {
+      if (event.key === "Enter") { event.preventDefault(); wrong(); }
+      if (event.key === "Escape") { event.preventDefault(); codeBox.focus({ preventScroll: true }); }
+    });
+  });
+
   // `n` shows the next place of the leap and `p` the one before, as the
-  // Decisions view moves between decisions, while this view is the one
-  // shown (`viewKey`).
+  // Decisions view moves between decisions; where the window acts, `k`
+  // says nothing is wrong at the place shown and `w` goes to the line
+  // that says what is. Each while this view is the one shown
+  // (`viewKey`).
   window.addEventListener("keydown", function (event) {
-    var key = current === null ? null : viewKey(event, "leap", "np");
+    var key = current === null ? null : viewKey(event, "leap", "npkw");
     if (key === null) { return; }
+    if (key === "k" || key === "w") {
+      if (answering.box.hidden) { return; }
+      event.preventDefault();
+      if (key === "k") { nothingWrong(); } else { answering.wrong.focus({ preventScroll: true }); }
+      return;
+    }
     var to = stepped(numbers(), chosen, key);
     if (to === null) { return; }
     event.preventDefault();

@@ -88,7 +88,9 @@ fn leap() -> Value {
                 "risk: none rated",
                 "no spot check has drawn it"
             ],
-            "answer": format!("ris leap --answer \"what is wrong\" --draw 7 --place {n}")
+            "answer": format!("ris leap --answer \"what is wrong\" --draw 7 --place {n}"),
+            "nothing_wrong": format!("ris leap --nothing-wrong --draw 7 --place {n}"),
+            "answered": []
         })
     };
     json!({
@@ -2992,7 +2994,11 @@ fn the_leap_view_draws_the_place_its_document_gives() {
     assert_eq!((&s["previous"], &s["next"]), (&json!(false), &json!(true)));
     assert_eq!(s["heading"], doc["shown"][0]["heading"]);
     assert_eq!(s["orientation"], doc["shown"][0]["orientation"]);
-    assert_eq!(s["answer"], json!([doc["shown"][0]["answer"]]));
+    assert_eq!(
+        s["answer"],
+        json!([doc["shown"][0]["answer"], doc["shown"][0]["nothing_wrong"]])
+    );
+    assert_eq!(s["said"], json!([]));
     assert_eq!(
         s["rows"],
         json!([["3", "fn one() {"], ["4", "    1"], ["5", "}"]])
@@ -3015,7 +3021,10 @@ fn the_keys_and_the_controls_step_through_the_places_of_a_leap() {
     page.act("__key('n');");
     let s = leap_state(&page);
     assert_eq!(s["heading"], doc["shown"][1]["heading"]);
-    assert_eq!(s["answer"], json!([doc["shown"][1]["answer"]]));
+    assert_eq!(
+        s["answer"],
+        json!([doc["shown"][1]["answer"], doc["shown"][1]["nothing_wrong"]])
+    );
     assert_eq!(s["rows"], json!([["9", "fn two() {}"]]));
     assert_eq!(s["coloured"], json!([]));
     assert_eq!(s["count"], "place 2 of 2");
@@ -3087,4 +3096,216 @@ fn a_later_leap_is_shown_from_its_first_place() {
     assert_eq!(s["heading"], Value::Null);
     assert_eq!(s["rows"], json!([]));
     assert_eq!(s["answer"], json!([]));
+    assert_eq!(s["answering"], false);
+}
+
+/// A press of the key `key` in the field `id`, where the reader is
+/// typing.
+fn key_in(page: &Page, id: &str, key: &str) {
+    page.act(&format!(
+        "__fire(document.getElementById('{id}'), 'keydown', {{ key: '{key}' }});"
+    ));
+}
+
+/// The reader types `text` in the field `id`.
+fn typed(page: &Page, id: &str, text: &str) {
+    page.act(&format!(
+        "document.getElementById('{id}').value = {};",
+        Value::String(text.to_owned())
+    ));
+}
+
+/// Where the window acts, the place shown is answered in the view: `k`
+/// asks the window to record that nothing is wrong there, and a line
+/// typed, which `w` goes to, is sent by Enter as what is wrong. Each is
+/// an act the window's process takes (`crate::act::asked`), for the
+/// leap and the place shown. While the window has not answered nothing
+/// more is asked; once it has, the view shows the next place, and says
+/// what the window said of the place answered, which is where what a
+/// spot check found there is first shown.
+#[test]
+fn a_place_is_answered_by_a_key_or_by_a_line_and_the_view_moves_to_the_next() {
+    let page = open(&progress("show the work"), &first_map(), &at("leap"));
+    let doc = leap();
+    let s = leap_state(&page);
+    assert_eq!(s["answering"], true);
+    assert_eq!(s["answering_as"], "to answer here, as the person:");
+    assert_eq!((&s["wrong"], &s["about"]), (&json!(""), &json!("")));
+    assert_eq!((&s["acted"], &s["disabled"]), (&json!(""), &json!([])));
+
+    page.act("__key('k');");
+    let sent = asked(&page);
+    assert_eq!(sent, [r#"{"act":"leap_nothing_wrong","draw":7,"place":1}"#]);
+    assert_eq!(
+        crate::act::asked(&sent[0]),
+        Ok(crate::act::Asked::LeapNothingWrong { draw: 7, place: 1 })
+    );
+    let s = leap_state(&page);
+    assert_eq!(s["acted"], "asked the window; waiting for its answer");
+    assert_eq!(s["disabled"], json!(["leap-nothing-wrong", "leap-record"]));
+    assert_eq!(s["heading"], doc["shown"][0]["heading"]);
+    // Asked again while that is awaited, by the key or by its control:
+    // nothing more is asked.
+    page.act("__key('k'); __fire(document.getElementById('leap-nothing-wrong'), 'click');");
+    assert_eq!(asked(&page).len(), 1);
+
+    let said = "recorded that nothing is wrong at place 1 of leap 7\n\
+                spot check 12 by wren found nothing here";
+    answer(&page, 0, &json!({"ok": true, "said": said}));
+    let s = leap_state(&page);
+    assert_eq!(s["heading"], doc["shown"][1]["heading"]);
+    assert_eq!(work(&page)["address"], at_place(2));
+    assert_eq!(s["acted"], format!("at place 1: {said}"));
+    assert_eq!((&s["refused"], &s["disabled"]), (&json!(false), &json!([])));
+
+    // `w` goes to the line; a letter typed there is the line's, and
+    // Enter sends the line, trimmed, with no item where none is typed.
+    page.act("__key('w');");
+    assert_eq!(leap_state(&page)["focused"], "leap-wrong");
+    page.act("__key('k'); __key('n');");
+    assert_eq!(asked(&page).len(), 1);
+    assert_eq!(leap_state(&page)["heading"], doc["shown"][1]["heading"]);
+    typed(&page, "leap-wrong", "  it reads badly ");
+    key_in(&page, "leap-wrong", "Enter");
+    let sent = asked(&page);
+    assert_eq!(
+        sent[1],
+        r#"{"act":"leap_answer","about":null,"wrong":"it reads badly","draw":7,"place":2}"#
+    );
+    assert_eq!(
+        crate::act::asked(&sent[1]),
+        Ok(crate::act::Asked::LeapAnswer {
+            draw: 7,
+            place: 2,
+            about: None,
+            wrong: "it reads badly".to_owned()
+        })
+    );
+    // The last place has none after it: the view stays, and the line
+    // sent is typed no longer.
+    let said = "added I-9 to backlog\nno spot check has drawn this place";
+    answer(&page, 1, &json!({"ok": true, "said": said}));
+    let s = leap_state(&page);
+    assert_eq!(s["heading"], doc["shown"][1]["heading"]);
+    assert_eq!(s["acted"], format!("at place 2: {said}"));
+    assert_eq!(s["wrong"], "");
+
+    // Escape leaves the line for the code.
+    key_in(&page, "leap-wrong", "Escape");
+    assert_eq!(leap_state(&page)["focused"], "leap-code");
+}
+
+/// With no line typed nothing is asked, by Enter or by the control, and
+/// the line takes the focus. Where the phase changed the place and the
+/// item that last changed it is the phase's, that item is what the
+/// answer bears on unless the reader writes another. What is typed is
+/// kept across a later document of the same leap, and a refusal is
+/// shown as one, in the command's words, with the view where it was
+/// and the line still typed.
+#[test]
+fn a_line_is_sent_with_the_item_it_bears_on_and_a_refusal_leaves_it_typed() {
+    let changed = json!({"commit": "c0", "item": "I-4", "goal": "read it", "phase": "P-2"});
+    let doc = set(
+        &set(&leap(), "/leap/places/0/changed", json!(true)),
+        "/leap/places/0/last_changed",
+        changed,
+    );
+    let docs = Docs {
+        leap: doc.clone(),
+        ..Docs::of(&progress("show the work"), &first_map())
+    };
+    let page = open_all(&docs, &at("leap"), View::Leap);
+    assert_eq!(leap_state(&page)["about"], "I-4");
+
+    key_in(&page, "leap-about", "Enter");
+    page.act("__blur(); __fire(document.getElementById('leap-record'), 'click');");
+    assert_eq!(asked(&page), [""; 0]);
+    assert_eq!(leap_state(&page)["focused"], "leap-wrong");
+
+    typed(&page, "leap-wrong", "it reads badly");
+    hand(&page, crate::leap_view::ASKS, &doc);
+    let s = leap_state(&page);
+    assert_eq!(
+        (&s["wrong"], &s["about"]),
+        (&json!("it reads badly"), &json!("I-4"))
+    );
+    page.act("__fire(document.getElementById('leap-record'), 'click');");
+    let sent = asked(&page);
+    assert_eq!(
+        sent,
+        [r#"{"act":"leap_answer","about":"I-4","wrong":"it reads badly","draw":7,"place":1}"#]
+    );
+    assert_eq!(
+        crate::act::asked(&sent[0]),
+        Ok(crate::act::Asked::LeapAnswer {
+            draw: 7,
+            place: 1,
+            about: Some(ris_core::ids::ItemId(4)),
+            wrong: "it reads badly".to_owned()
+        })
+    );
+    let refusal = "refused: I-4 is not in the open phase";
+    answer(&page, 0, &json!({"ok": false, "said": refusal}));
+    let s = leap_state(&page);
+    assert_eq!(s["acted"], format!("at place 1: {refusal}"));
+    assert_eq!(s["refused"], true);
+    assert_eq!(s["heading"], doc["shown"][0]["heading"]);
+    assert_eq!(s["wrong"], "it reads badly");
+
+    // The item written over is the one sent; a place the phase did not
+    // change starts with none.
+    typed(&page, "leap-about", " I-6 ");
+    key_in(&page, "leap-about", "Enter");
+    assert!(asked(&page)[1].contains(r#""about":"I-6""#));
+    answer(
+        &page,
+        1,
+        &json!({"ok": true, "said": "added I-9 to P-2, about I-6"}),
+    );
+    let s = leap_state(&page);
+    assert_eq!(s["heading"], doc["shown"][1]["heading"]);
+    assert_eq!((&s["wrong"], &s["about"]), (&json!(""), &json!("")));
+}
+
+/// A reader who has moved to another place before the window answers
+/// stays there. What was answered at a place is drawn there from the
+/// document that follows, in the document's words. Where nothing acts
+/// for the page it offers no control and takes no key for one: the
+/// commands are how a place is answered.
+#[test]
+fn the_view_follows_the_reader_and_the_document_and_asks_nothing_where_nothing_acts() {
+    let page = open(&progress("show the work"), &first_map(), &at_place(2));
+    let doc = leap();
+    page.act("__key('k'); __key('p');");
+    assert_eq!(asked(&page).len(), 1);
+    answer(&page, 0, &json!({"ok": true, "said": "recorded"}));
+    let s = leap_state(&page);
+    assert_eq!(s["heading"], doc["shown"][0]["heading"]);
+    assert_eq!(s["acted"], "at place 2: recorded");
+    assert_eq!(s["said"], json!([]));
+
+    let lines = json!([
+        "you said nothing is wrong here",
+        "no spot check has drawn this place"
+    ]);
+    hand(
+        &page,
+        crate::leap_view::ASKS,
+        &set(&doc, "/shown/1/answered", lines.clone()),
+    );
+    assert_eq!(leap_state(&page)["said"], json!([]));
+    page.act("__key('n');");
+    assert_eq!(leap_state(&page)["said"], lines);
+
+    let docs = Docs::of(&progress("show the work"), &first_map());
+    let page = open_as(&docs, &at("leap"), View::Leap, None);
+    let s = leap_state(&page);
+    assert_eq!(s["answering"], false);
+    assert_eq!(
+        s["answer"],
+        json!([doc["shown"][0]["answer"], doc["shown"][0]["nothing_wrong"]])
+    );
+    page.act("__key('k'); __key('w');");
+    let s = leap_state(&page);
+    assert_eq!((&s["acted"], &s["focused"]), (&json!(""), &Value::Null));
 }

@@ -117,6 +117,8 @@ pub enum CommandKind {
     LeapDraw,
     /// The person saying what is wrong at a place a leap drew.
     LeapAnswer,
+    /// The person saying nothing is wrong at a place a leap drew.
+    LeapNothingWrong,
     /// An auditor recording a review of one kind over the phase.
     RecordReview,
     /// The person's close recording the kinds of review it goes without.
@@ -193,6 +195,7 @@ impl CommandKind {
         Self::SpotFinding,
         Self::LeapDraw,
         Self::LeapAnswer,
+        Self::LeapNothingWrong,
         Self::RecordReview,
         Self::SkipReviews,
         Self::FollowUpTake,

@@ -4,13 +4,17 @@
 //! each place's orientation names the item that last changed it and the
 //! spot checks that drew it; an answer becomes an item, in the backlog
 //! or the phase as a spot check's finding does, and only then shows what
-//! the spot checks found at the place.
+//! the spot checks found at the place. The window on the work records
+//! an answer a page asks for by the same functions, called here as the
+//! window calls them, with no window.
 
 use ris_core::ids::{Actor, ItemId, PhaseId};
 use ris_core::refusal::Refusal;
 use serde_json::{Value, json};
 
-use super::{Form, answer, form, leap};
+use ris_core::event::Structure;
+
+use super::{Form, answer, form, leap, nothing_wrong};
 use crate::cmd::own::{self, add, merged, open, seat};
 
 /// `ris leap --list`: a leap drawn and printed.
@@ -270,4 +274,140 @@ fn a_leap_orients_the_person_and_takes_what_is_wrong_as_an_item() {
 
     let totals = ris::leap::totals(&p.load().unwrap(), PhaseId(1));
     assert_eq!((totals.draws, totals.places, totals.items), (2, 3, 2));
+    assert_eq!(totals.answered, 2);
+}
+
+/// The answer the window gives a page that sent `asked`, acting as the
+/// person in `p` (`cmd::ui::act`, which is what a window calls).
+fn window(p: &ris::project::Project, asked: &Value) -> Value {
+    let answer = crate::cmd::ui::act(&p.root, &Actor::Person, &asked.to_string());
+    serde_json::from_str(&answer).expect("the answer is JSON")
+}
+
+/// A page's answer at a place of a leap is recorded by the window as
+/// the command records it, and answered in the command's words: that
+/// nothing is wrong is recorded for the place and adds no item; a line
+/// of what is wrong adds the item, which the log holds as the leap's
+/// finding at that place, in the backlog or about the phase item named.
+/// The Leap view's document then says each at its place, and the
+/// phase's leaps count the places answered and the items.
+#[test]
+fn the_window_records_an_answer_at_a_place_as_the_command_does() {
+    let (p, _) = delivered("leap-by-window");
+    let leap = draw(&p, &Actor::Person, None).unwrap().json;
+    let number = leap["draw"].as_u64().unwrap();
+    let items = p.load().unwrap().state.items.size();
+
+    let said = window(
+        &p,
+        &json!({"act": "leap_nothing_wrong", "draw": number, "place": 2}),
+    );
+    assert_eq!(
+        said,
+        json!({"ok": true, "said": format!(
+            "recorded that nothing is wrong at place 2 of leap {number}\n\
+             no spot check has drawn this place"
+        )})
+    );
+    let l = p.load().unwrap();
+    assert_eq!(l.state.items.size(), items);
+    assert_eq!(
+        l.log.last().unwrap().structure,
+        Structure::LeapNothingWrong {
+            phase: PhaseId(1),
+            draw: number,
+            place: 2,
+        }
+    );
+
+    let wrong = |place: usize, about: Value, line: &str| json!({"act": "leap_answer", "draw": number, "place": place, "about": about, "wrong": line});
+    assert_eq!(
+        window(&p, &wrong(1, Value::Null, "it reads badly")),
+        json!({"ok": true, "said": "added I-2 to backlog\nno spot check has drawn this place"})
+    );
+    let l = p.load().unwrap();
+    assert_eq!(
+        l.log.last().unwrap().structure,
+        Structure::LeapFinding {
+            phase: PhaseId(1),
+            draw: number,
+            place: 1,
+            item: ItemId(2),
+            about: None,
+        }
+    );
+    assert_eq!(
+        l.text(l.state.items[&ItemId(2)].at, "goal"),
+        "it reads badly"
+    );
+    assert_eq!(
+        window(&p, &wrong(1, json!("I-1"), "and it is wrong"))["said"],
+        "added I-3 to P-1, about I-1\nno spot check has drawn this place"
+    );
+
+    let syntaxes = ris::colour::Syntaxes::load();
+    let l = p.load().unwrap();
+    let doc = ris::leap_view::document(&p, &l, 5, &syntaxes).unwrap();
+    assert_eq!(
+        doc.shown[0].answered,
+        [
+            "you said what is wrong here: I-2 it reads badly",
+            "you said what is wrong here: I-3 and it is wrong",
+            "no spot check has drawn this place",
+        ]
+    );
+    assert_eq!(
+        doc.shown[1].answered,
+        [
+            "you said nothing is wrong here",
+            "no spot check has drawn this place",
+        ]
+    );
+    let totals = ris::leap::totals(&l, PhaseId(1));
+    assert_eq!((totals.answered, totals.items), (2, 2));
+}
+
+/// The window refuses an answer the command refuses, in the command's
+/// words, and records nothing: at a place the leap does not have, and
+/// for a leap that is none of the open phase's.
+#[test]
+fn the_window_refuses_an_answer_at_a_place_the_leap_does_not_have() {
+    let (p, _) = delivered("leap-by-window-refused");
+    let person = Actor::Person;
+    let number = draw(&p, &person, None).unwrap().json["draw"]
+        .as_u64()
+        .unwrap();
+    let before = p.load().unwrap().log.len();
+    for (leap, place) in [(number, 3), (number, 0), (number + 40, 1)] {
+        let words = own::error(nothing_wrong(&p, &person, leap, place)).to_string();
+        assert_eq!(
+            window(
+                &p,
+                &json!({"act": "leap_nothing_wrong", "draw": leap, "place": place})
+            ),
+            json!({"ok": false, "said": words}),
+            "{leap} {place}"
+        );
+        let words = own::error(answer(&p, &person, leap, place, None, "wrong")).to_string();
+        assert_eq!(
+            window(
+                &p,
+                &json!({
+                    "act": "leap_answer", "draw": leap, "place": place,
+                    "about": null, "wrong": "wrong"
+                })
+            ),
+            json!({"ok": false, "said": words}),
+            "{leap} {place}"
+        );
+    }
+    assert_eq!(
+        own::refused(nothing_wrong(&p, &person, number, 3)),
+        "choose a numbered place in the leap"
+    );
+    assert_eq!(
+        refusal(nothing_wrong(&p, &seat("heron"), number, 1)),
+        Refusal::LeapIsForThePerson
+    );
+    assert_eq!(p.load().unwrap().log.len(), before);
 }

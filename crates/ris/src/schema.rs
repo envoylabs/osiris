@@ -799,6 +799,7 @@ pub struct SpotTotals {
 pub enum Leap {
     Drawn(LeapDrawn),
     Answered(LeapAnswered),
+    NothingWrong(LeapNothingWrong),
 }
 
 /// A leap drawn: the places, at the commit they were read at.
@@ -881,6 +882,13 @@ pub struct LeapShown {
     pub orientation: Vec<String>,
     /// The command that records what is wrong at the place.
     pub answer: String,
+    /// The command that records that nothing is wrong at the place.
+    pub nothing_wrong: String,
+    /// What the person has answered at the place, a line for each
+    /// answer in the order given, and then what each spot check that
+    /// drew the place found there, which is given only after an answer.
+    /// Empty until the place is answered.
+    pub answered: Vec<String>,
 }
 
 /// The commit that last changed a place, and the item whose work it is.
@@ -911,6 +919,16 @@ pub struct LeapAnswered {
     pub spot: Vec<SpotReading>,
 }
 
+/// The person's answer at a place of a leap that nothing is wrong
+/// there: no item is added, and what spot checks found at the same
+/// place is given as with an answer that adds one.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct LeapNothingWrong {
+    pub draw: u64,
+    pub place: usize,
+    pub spot: Vec<SpotReading>,
+}
+
 /// A spot check that drew a place, and what its findings there added.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct SpotReading {
@@ -938,6 +956,9 @@ pub struct LeapTotals {
     pub places: usize,
     /// The items the person's answers added.
     pub items: usize,
+    /// The places drawn that the person answered, with what is wrong
+    /// there or that nothing is; a place answered twice is counted once.
+    pub answered: usize,
 }
 
 /// `ris claim`: the brief.

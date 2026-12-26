@@ -4,19 +4,38 @@
 // What a reader of the view sees, as JSON: the line at the top, when
 // the document was built, the controls that step through the places
 // (whether they are shown, which can be pressed and what they count),
-// the place shown (its heading, each line of its orientation and the
-// command that answers it), and its code: each row's line number and
-// text, and the spans drawn in a colour of their own, each as its kind
-// and its text.
+// the place shown (its heading, each line of its orientation, each line
+// of what was answered there and the commands that answer it), and its
+// code: each row's line number and text, and the spans drawn in a
+// colour of their own, each as its kind and its text. Of answering in
+// the window: whether its controls are shown and who they say the
+// window acts as, what is typed of what is wrong and of the item it
+// bears on, the controls that cannot be pressed, what the window said
+// of the last answer and whether that was a refusal, and the id of the
+// element with the keyboard's focus.
 function __leapState() {
   var built = document.getElementById("leap-built");
-  var place = document.getElementById("leap-place");
+  var place = document.getElementById("leap-shown");
+  var commands = document.getElementById("leap-commands");
   var code = document.getElementById("leap-code");
+  var acted = document.getElementById("leap-acted");
+  var answering = document.getElementById("leap-answering");
   var heading = place.all().filter(function (e) { return e.tagName === "H2"; });
-  var texts = function (cls) {
-    return place.having(cls).map(function (e) { return e.textContent; });
+  var texts = function (box, cls) {
+    return box.having(cls).map(function (e) { return e.textContent; });
   };
   return JSON.stringify({
+    said: texts(place, "said"),
+    answering: !answering.hidden,
+    answering_as: document.getElementById("leap-answering-as").textContent,
+    wrong: document.getElementById("leap-wrong").value,
+    about: document.getElementById("leap-about").value,
+    disabled: ["leap-nothing-wrong", "leap-record"].filter(function (id) {
+      return Boolean(document.getElementById(id).disabled);
+    }),
+    acted: acted.textContent,
+    refused: acted.classList.contains("refused"),
+    focused: document.activeElement.getAttribute("id"),
     line: document.getElementById("leap-line").textContent,
     built: built.textContent,
     failed: built.classList.contains("failed"),
@@ -25,8 +44,8 @@ function __leapState() {
     previous: !document.getElementById("leap-previous").disabled,
     next: !document.getElementById("leap-next").disabled,
     heading: heading.length ? heading[0].textContent : null,
-    orientation: texts("orientation"),
-    answer: texts("answer"),
+    orientation: texts(place, "orientation"),
+    answer: texts(commands, "answer"),
     rows: code.having("row").map(function (r) {
       return [r.having("num")[1].textContent, r.having("code")[0].textContent];
     }),

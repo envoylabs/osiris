@@ -1,7 +1,8 @@
 // What the views of the window's page share: the line that says when a
 // view's document was built, the parts of the page's address a view
-// keeps, and the keys a view takes and steps through its list by. Each
-// is stated here once, and a view's own script calls it.
+// keeps, the keys a view takes and steps through its list by, and who
+// the window acts as for a view that asks it to. Each is stated here
+// once, and a view's own script calls it.
 
 // When the document `doc` was built, by the reader's clock, written in
 // the element `p`: marked when the document is older than a following
@@ -57,6 +58,23 @@ function viewKey(event, view, keys) {
   var t = event.target;
   if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) { return null; }
   return key;
+}
+
+// Who the window does what a view asks as, which the page that holds
+// the views is written with (the element `work-acts-as`); null where
+// nothing acts for the page (no such page, or no script to ask with),
+// and a view then asks nothing. It is shown, and is no part of what is
+// asked: the window knows who opened it.
+function actsAs() {
+  "use strict";
+  var data = document.getElementById("work-acts-as");
+  return data && typeof act === "function" ? JSON.parse(data.textContent) : null;
+}
+
+// An actor in words: the person, or a seat by its name.
+function who(actor) {
+  "use strict";
+  return actor.kind === "person" ? "the person" : actor.seat;
 }
 
 // The entry of `order` a step from `chosen`: the next for the key `n`,

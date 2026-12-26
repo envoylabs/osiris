@@ -372,6 +372,9 @@ is `plugins and MCP servers: not named in this tool's output`.
   `draw`, `place`, the new `item`, `about`, `phase` (null for the
   backlog) and `spot`: each pick that drew the place, with `pick`,
   `seat` and `found`, the `item` and `goal` its findings there added.
+  `ris leap --nothing-wrong` returns `draw`, `place` and `spot`, and
+  adds no item; the log records it as `leap_nothing_wrong`, with
+  `phase`, `draw` and `place`.
 - `ris status`: `follow_ups`, how many taken decisions wait for a
   follow-up, as the phase state counts them; `reviews`, the auditor's
   three reviews of the open phase as `phase_state` gives them in `ris
@@ -1043,7 +1046,9 @@ the close; or neither, for a phase still open or one closed with the
 spot check off. The spot check follows no skill, so its row's `skill`
 holds the words `spot check`, which `ris skill` does not take.
 `leaps` counts the person's leaps in the phase: `draws`, the `places`
-they drew and the `items` their answers added. The
+they drew, `answered`, the places of those the person answered, each
+counted once however often it was answered, and the `items` their
+answers added. The
 `review_items` rows link each item to the kinds that
 raised it and report its current state. Usage notes identify incomplete reports. Omitting
 the ID selects the open phase or the most recently closed phase.
@@ -1558,10 +1563,12 @@ in the open phase. No command prints the document. It is in the schema
 as `page.leap`. The leap is read back from the log and the repository:
 its places as the log recorded them, their code and what git blames for
 each at the commit the leap was drawn at, whatever has been committed
-since. It is read again only when what it shows can have changed: a
+since. It is read again only when what was read can have changed: a
 leap was drawn, a phase opened or closed, a risk judgement was recorded
 or a spot check drew places. Any other change to the log gives the
-document as last read, with a new `built_at`.
+leap as last read, with a new `built_at`; what the person has answered
+at its places is in the log alone, and every document has it as the
+log then holds it.
 
 - `line` is what the view says at its top: the leap's number, phase,
   commit and how many places it drew, or that no leap has been drawn in
@@ -1573,8 +1580,13 @@ document as last read, with a new `built_at`.
   of its own: `heading` (its number, file, lines and function, and
   whether the phase changed it), `orientation` (a line each for what
   last changed it, its file's risk and dependents, and whether a spot
-  check drew it) and `answer`, the command that records what is wrong
-  there. Empty where `leap` is null.
+  check drew it), `answer`, the command that records what is wrong
+  there, `nothing_wrong`, the command that records that nothing is, and
+  `answered`: a line for each answer the person has given at the place,
+  in the order given, and after them a line for what each spot check
+  that drew the place found there. `answered` is empty until the place
+  is answered, so what a spot check found is given with the answer and
+  not before. Empty where `leap` is null.
 - `colours` is the colours of the places' code by path, in the form of
   the map document's `colours`: the lines of each place under `new`, by
   line number, and nothing under `old`.

@@ -284,6 +284,7 @@ fn item_command(kind: CommandKind) -> Option<Command> {
         | CommandKind::SpotFinding
         | CommandKind::LeapDraw
         | CommandKind::LeapAnswer
+        | CommandKind::LeapNothingWrong
         | CommandKind::RecordReview
         | CommandKind::SkipReviews
         | CommandKind::FollowUpTake
@@ -2558,6 +2559,45 @@ fn a_leap_answer_names_a_leap_of_the_open_phase() {
         h.answer(&elsewhere),
         Err(Refusal::LeapPhaseChanged(PhaseId(2)))
     );
+}
+
+/// That nothing is wrong at a place is the person's to say, of a leap
+/// of the open phase; it is recorded for the place and adds no item.
+#[test]
+fn nothing_wrong_at_a_place_of_a_leap_is_recorded_and_adds_no_item() {
+    let nothing = |by, phase, draw| Command::LeapNothingWrong {
+        by,
+        phase,
+        draw,
+        place: 1,
+    };
+    let h = with_phase_and_item();
+    assert_eq!(
+        h.answer(&nothing(Actor::Person, PhaseId(1), 1)),
+        Err(Refusal::NotALeap(1))
+    );
+    let h = h.must(leap(Actor::Person));
+    let draw = h.log.last().unwrap().seq;
+    assert_eq!(
+        h.answer(&nothing(Actor::Agent(agent("wren")), PhaseId(1), draw)),
+        Err(Refusal::LeapIsForThePerson)
+    );
+    assert_eq!(
+        h.answer(&nothing(Actor::Person, PhaseId(2), draw)),
+        Err(Refusal::LeapPhaseChanged(PhaseId(2)))
+    );
+    let items = h.state.items.size();
+    let h = h.must(nothing(Actor::Person, PhaseId(1), draw));
+    assert_eq!(
+        h.log.last().unwrap().structure,
+        Structure::LeapNothingWrong {
+            phase: PhaseId(1),
+            draw,
+            place: 1,
+        }
+    );
+    assert_eq!(h.state.items.size(), items);
+    assert_eq!(State::fold(&h.log).unwrap(), h.state);
 }
 
 #[test]

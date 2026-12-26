@@ -323,24 +323,29 @@ enum Cmd {
     /// and printed otherwise. With --answer, say what is wrong at one,
     /// which ris adds as an item, in the open phase about the item
     /// --about names or in the backlog, then shows what spot checks
-    /// found at the place.
+    /// found at the place. With --nothing-wrong, say that nothing is
+    /// wrong at one, which ris records for the place, adding no item,
+    /// and then shows the same.
     Leap {
         /// How many places to draw; the spot check's count where not
         /// given.
-        #[arg(long, value_parser = clap::value_parser!(u16).range(1..), conflicts_with = "answer")]
+        #[arg(long, value_parser = clap::value_parser!(u16).range(1..), conflicts_with = "answering")]
         count: Option<u16>,
         /// Print the places drawn, each with its orientation and its
         /// code, and open nothing.
-        #[arg(long, conflicts_with = "answer")]
+        #[arg(long, conflicts_with = "answering")]
         list: bool,
         /// What is wrong at a place of a leap, in a line.
-        #[arg(long, requires_all = ["draw", "place"])]
+        #[arg(long, group = "answering", requires_all = ["draw", "place"])]
         answer: Option<String>,
+        /// That nothing is wrong at a place of a leap.
+        #[arg(long, group = "answering", requires_all = ["draw", "place"])]
+        nothing_wrong: bool,
         /// The leap's number, as `ris leap` printed it.
-        #[arg(long, requires = "answer")]
+        #[arg(long, requires = "answering")]
         draw: Option<u64>,
         /// The one-based number of the place in that leap.
-        #[arg(long, requires = "answer")]
+        #[arg(long, requires = "answering")]
         place: Option<usize>,
         /// Phase item whose work the answer bears on; needed where the
         /// phase changed the place's file.
@@ -1618,6 +1623,12 @@ fn run_as(cli: &Cli, p: Project, actor: &Actor, styling: Styling) -> Result<Outp
             about,
             ..
         } => cmd::leap::answer(p, actor, *draw, *place, *about, goal),
+        Cmd::Leap {
+            nothing_wrong: true,
+            draw: Some(draw),
+            place: Some(place),
+            ..
+        } => cmd::leap::nothing_wrong(p, actor, *draw, *place),
         Cmd::Leap { count, list, .. } => {
             let terminal = std::io::IsTerminal::is_terminal(&std::io::stdout());
             let form = cmd::leap::form(actor, json, *list, terminal, cfg!(feature = "window"));

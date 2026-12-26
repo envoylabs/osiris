@@ -107,6 +107,15 @@ fn done(root: &std::path::Path, actor: &Actor, asked: &str) -> Result<Output, Cl
             other,
             reason,
         } => super::decision::decide(&p, actor, decision, None, Some(&other), &reason),
+        ris::act::Asked::LeapAnswer {
+            draw,
+            place,
+            about,
+            wrong,
+        } => super::leap::answer(&p, actor, draw, place, about, &wrong),
+        ris::act::Asked::LeapNothingWrong { draw, place } => {
+            super::leap::nothing_wrong(&p, actor, draw, place)
+        }
     }
 }
 

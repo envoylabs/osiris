@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::colour::{LineColours, Syntaxes};
 use crate::project::{CliError, Loaded, Project};
-use crate::schema::{LastChange, LeapDrawn, LeapPlace, LeapTotals, SpotReading};
+use crate::schema::{FoundItem, LastChange, LeapDrawn, LeapPlace, LeapTotals, SpotReading};
 use crate::spot::{Place, Survey};
 use itertools::Itertools;
 use ris_core::event::Structure;
@@ -201,7 +201,7 @@ pub fn spot_reads(l: &Loaded, place: &Place) -> Vec<SpotReading> {
 
 /// The items spot findings added at numbered place `at` of `pick`, with
 /// their goals.
-fn found_at(l: &Loaded, pick: u64, at: usize) -> Vec<crate::schema::FoundItem> {
+fn found_at(l: &Loaded, pick: u64, at: usize) -> Vec<FoundItem> {
     l.log
         .iter()
         .filter_map(|e| match e.structure {
@@ -210,18 +210,82 @@ fn found_at(l: &Loaded, pick: u64, at: usize) -> Vec<crate::schema::FoundItem> {
                 place,
                 item,
                 ..
-            } if p == pick && place == at => Some(crate::schema::FoundItem {
-                item,
-                goal: l
-                    .state
-                    .items
-                    .get(&item)
-                    .map_or("[text removed]", |i| l.text(i.at, "goal"))
-                    .to_owned(),
-            }),
+            } if p == pick && place == at => Some(found(l, item)),
             _ => None,
         })
         .collect()
+}
+
+/// The item `item` that a finding at a place added, with its goal.
+fn found(l: &Loaded, item: ItemId) -> FoundItem {
+    FoundItem {
+        item,
+        goal: l
+            .state
+            .items
+            .get(&item)
+            .map_or("[text removed]", |i| l.text(i.at, "goal"))
+            .to_owned(),
+    }
+}
+
+/// One answer of the person's at a place of a leap.
+#[derive(Clone, Debug)]
+pub enum Said {
+    /// Nothing is wrong there.
+    NothingWrong,
+    /// What is wrong there, as the item the answer added.
+    Wrong(FoundItem),
+}
+
+/// What the person has answered at one place of a leap, in the order
+/// answered, and what each spot check that drew the place found there.
+/// The spot checks' readings are given only once the person has
+/// answered, so that theirs is their own: `spot` is empty until then.
+#[derive(Clone, Debug)]
+pub struct Answered {
+    pub said: Vec<Said>,
+    pub spot: Vec<SpotReading>,
+}
+
+/// What the person has answered at each place of `leap`, in the places'
+/// order.
+pub fn answered(l: &Loaded, leap: &LeapDrawn) -> Vec<Answered> {
+    let said = answers(l)
+        .filter(|(of, _, _, _)| *of == leap.draw)
+        .map(|(_, _, place, said)| (place, said))
+        .into_group_map();
+    leap.places
+        .iter()
+        .map(|place| {
+            let said = said.get(&place.place).cloned().unwrap_or_default();
+            let spot = if said.is_empty() {
+                Vec::new()
+            } else {
+                spot_reads(l, &place.at)
+            };
+            Answered { said, spot }
+        })
+        .collect()
+}
+
+/// Each answer of the person's at a place of a leap, in the order the
+/// log holds them: the leap's number, its phase, the place's number and
+/// what was said.
+fn answers(l: &Loaded) -> impl Iterator<Item = (u64, PhaseId, usize, Said)> + '_ {
+    l.log.iter().filter_map(|e| match e.structure {
+        Structure::LeapFinding {
+            phase,
+            draw,
+            place,
+            item,
+            ..
+        } => Some((draw, phase, place, Said::Wrong(found(l, item)))),
+        Structure::LeapNothingWrong { phase, draw, place } => {
+            Some((draw, phase, place, Said::NothingWrong))
+        }
+        _ => None,
+    })
 }
 
 /// The commit `git blame --porcelain` output names with the latest
@@ -259,23 +323,28 @@ fn blame_header(line: &str) -> Option<&str> {
         .filter(|w| matches!(w.len(), 40 | 64) && w.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
-/// How many leaps the person drew in `phase`, the places they drew, and
-/// the items the person's answers added.
+/// How many leaps the person drew in `phase`, the places they drew, the
+/// places of those they answered and the items their answers added.
 pub fn totals(l: &Loaded, phase: PhaseId) -> LeapTotals {
-    let (draws, places, items) = l
-        .log
-        .iter()
-        .fold((0, 0, 0), |(d, p, i), e| match e.structure {
-            Structure::LeapDrawn {
-                phase: of, count, ..
-            } if of == phase => (d + 1, p + count, i),
-            Structure::LeapFinding { phase: of, .. } if of == phase => (d, p, i + 1),
-            _ => (d, p, i),
-        });
+    let (draws, places) = l.log.iter().fold((0, 0), |(d, p), e| match e.structure {
+        Structure::LeapDrawn {
+            phase: of, count, ..
+        } if of == phase => (d + 1, p + count),
+        _ => (d, p),
+    });
+    let said: Vec<_> = answers(l).filter(|(_, of, _, _)| *of == phase).collect();
     LeapTotals {
         draws,
         places,
-        items,
+        items: said
+            .iter()
+            .filter(|(_, _, _, said)| matches!(said, Said::Wrong(_)))
+            .count(),
+        answered: said
+            .iter()
+            .map(|(draw, _, place, _)| (draw, place))
+            .unique()
+            .count(),
     }
 }
 

@@ -5,11 +5,13 @@
 use std::collections::BTreeMap;
 
 use crate::colour::LineColours;
+use crate::leap::{Answered, Said};
 use crate::map::level_word;
 use crate::progress::STALE_AFTER;
 use crate::render::window::{self, Shown, Words};
 use crate::schema::{
-    LastChange, LeapAnswered, LeapDrawn, LeapPlace, LeapShown, LeapView, SpotReading,
+    LastChange, LeapAnswered, LeapDrawn, LeapNothingWrong, LeapPlace, LeapShown, LeapView,
+    SpotReading,
 };
 use crate::ui::View;
 use itertools::Itertools;
@@ -33,26 +35,38 @@ fn answer_command(draw: u64, place: &str) -> String {
     format!("ris leap --answer \"what is wrong\" --draw {draw} --place {place} [--about I-n]")
 }
 
-/// The line under a leap's head that says how one of its places is
-/// answered.
-fn answer_line(leap: &LeapDrawn) -> String {
-    format!(
-        "  say what is wrong at one: {}",
-        answer_command(leap.draw, "N")
-    )
+/// The command that records that nothing is wrong at `place` of the
+/// leap `draw`: `place` is the place's number, or what stands for one.
+fn nothing_wrong_command(draw: u64, place: &str) -> String {
+    format!("ris leap --nothing-wrong --draw {draw} --place {place}")
 }
 
-/// A leap drawn: a head line, the command that answers it, and each
+/// The lines under a leap's head that say how one of its places is
+/// answered: with what is wrong there, or that nothing is.
+fn answer_lines(leap: &LeapDrawn) -> [String; 2] {
+    [
+        format!(
+            "  say what is wrong at one: {}",
+            answer_command(leap.draw, "N")
+        ),
+        format!(
+            "  or that nothing is: {}",
+            nothing_wrong_command(leap.draw, "N")
+        ),
+    ]
+}
+
+/// A leap drawn: a head line, the commands that answer it, and each
 /// place with its orientation and its code.
 pub fn drawn(leap: &LeapDrawn) -> String {
-    [head(leap), answer_line(leap)]
-        .into_iter()
+    std::iter::once(head(leap))
+        .chain(answer_lines(leap))
         .chain(leap.places.iter().map(place))
         .join("\n")
 }
 
 /// A leap drawn for the window. Where the window shows it: its head
-/// line, the command that answers it, and the line that says which
+/// line, the commands that answer it, and the line that says which
 /// window shows it. Where no window opened: the line saying why, and
 /// under it the leap as [`drawn`] prints it, since the draw is recorded
 /// and no command prints an earlier leap again.
@@ -66,7 +80,10 @@ pub fn in_window(leap: &LeapDrawn, shown: &Shown) -> String {
     let said = window::line(View::Leap, &words, shown);
     match shown {
         Shown::NotOpened(_) => said,
-        Shown::AlreadyOpen | Shown::Opened => [head(leap), answer_line(leap), said].join("\n"),
+        Shown::AlreadyOpen | Shown::Opened => std::iter::once(head(leap))
+            .chain(answer_lines(leap))
+            .chain([said])
+            .join("\n"),
     }
 }
 
@@ -111,11 +128,14 @@ fn place(p: &LeapPlace) -> String {
 
 /// The Leap view's document, built at `built_at`: `read` is the latest
 /// leap of the open phase `open` with the colours of its code, or none
-/// where no leap was drawn in it. Each place carries the words
-/// [`drawn`] prints for it, so the view writes none of its own.
+/// where no leap was drawn in it, and `answers` what the person has
+/// answered at each of its places, in their order. Each place carries
+/// the words [`drawn`] prints for it and the words for its answers, so
+/// the view writes none of its own.
 pub fn view(
     open: Option<PhaseId>,
     read: Option<(LeapDrawn, BTreeMap<String, LineColours>)>,
+    answers: &[Answered],
     built_at: u64,
 ) -> LeapView {
     let line = match (&read, open) {
@@ -126,10 +146,12 @@ pub fn view(
         (None, None) => "no phase is open, and a leap is drawn in the open phase".to_owned(),
     };
     let shown = read.iter().flat_map(|(leap, _)| {
-        leap.places.iter().map(|p| LeapShown {
+        leap.places.iter().enumerate().map(|(n, p)| LeapShown {
             heading: heading(p),
             orientation: orientation(p),
             answer: answer_command(leap.draw, &p.place.to_string()),
+            nothing_wrong: nothing_wrong_command(leap.draw, &p.place.to_string()),
+            answered: answers.get(n).map_or_else(Vec::new, said_at),
         })
     });
     LeapView {
@@ -200,12 +222,46 @@ pub fn answered(a: &LeapAnswered) -> String {
         _ => "backlog".into(),
     };
     let head = format!("added {} to {destination}", a.item);
-    let readings = if a.spot.is_empty() {
+    std::iter::once(head).chain(readings(&a.spot)).join("\n")
+}
+
+/// Nothing wrong recorded at a place, and then what spot checks found
+/// there.
+pub fn nothing_wrong(a: &LeapNothingWrong) -> String {
+    let head = format!(
+        "recorded that nothing is wrong at place {} of leap {}",
+        a.place, a.draw
+    );
+    std::iter::once(head).chain(readings(&a.spot)).join("\n")
+}
+
+/// What the person has answered at a place, a line for each answer, and
+/// then what spot checks found there; nothing where the place is not
+/// answered, since the spot checks' readings wait for the answer.
+fn said_at(a: &Answered) -> Vec<String> {
+    if a.said.is_empty() {
+        return Vec::new();
+    }
+    a.said
+        .iter()
+        .map(|said| match said {
+            Said::NothingWrong => "you said nothing is wrong here".to_owned(),
+            Said::Wrong(found) => {
+                format!("you said what is wrong here: {} {}", found.item, found.goal)
+            }
+        })
+        .chain(readings(&a.spot))
+        .collect()
+}
+
+/// What each spot check that drew a place found there, or that none
+/// drew it.
+fn readings(spot: &[SpotReading]) -> Vec<String> {
+    if spot.is_empty() {
         vec!["no spot check has drawn this place".to_owned()]
     } else {
-        a.spot.iter().map(reading).collect()
-    };
-    std::iter::once(head).chain(readings).join("\n")
+        spot.iter().map(reading).collect()
+    }
 }
 
 /// What one spot check found at the place. One that has not finished
