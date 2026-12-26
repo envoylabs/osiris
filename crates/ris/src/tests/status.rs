@@ -727,23 +727,27 @@ fn a_stopped_seat_says_why_beside_it() {
     assert!(!seat_lines(&s, "../rook").contains("stopped"));
 
     // An item handed over says where it stands, a line each beneath the
-    // first: its checks, its merge in the line, or merging. The line is
-    // worked out from the stage, the line of merges and the lock, so the
-    // work's `said` is left empty here.
-    let work = crate::schema::SeatWork {
-        item: ris_core::ids::ItemId(9),
-        command: "done".into(),
-        waited: false,
-        merge_lock: None,
-        stage: crate::schema::WorkStage::Checks,
-        said: String::new(),
-        merge_line: None,
-        check: None,
+    // first: its checks, its merge in the line, or merging. The line
+    // prints the work's `said`, which is worked out from the stage, the
+    // line of merges and the lock, as `work_of` fills it.
+    let work = |stage,
+                merge_lock: Option<crate::schema::SeatMergeLock>,
+                merge_line: Option<crate::schema::SeatMergeLine>| {
+        crate::schema::SeatWork {
+            item: ris_core::ids::ItemId(9),
+            command: "done".into(),
+            waited: false,
+            said: stage_said(stage, merge_line.as_ref(), merge_lock.as_ref()),
+            merge_lock,
+            stage,
+            merge_line,
+            check: None,
+        }
     };
     // The seat's second line when `work` is the one item it handed over.
-    let second = |work: &crate::schema::SeatWork| {
+    let second = |work: crate::schema::SeatWork| {
         let s = Seat {
-            work: vec![work.clone()],
+            work: vec![work],
             ..s.clone()
         };
         seat_lines(&s, "../rook")
@@ -753,58 +757,53 @@ fn a_stopped_seat_says_why_beside_it() {
             .trim_start()
             .to_owned()
     };
-    assert_eq!(second(&work), "I-9 handed over: its checks run");
-    let work = crate::schema::SeatWork {
-        stage: crate::schema::WorkStage::MergeLine,
-        ..work
-    };
-    assert_eq!(second(&work), "I-9 handed over: its merge is in the line");
-    // A merge says whose merge it waits for.
-    let work = crate::schema::SeatWork {
-        command: "merge".into(),
-        merge_lock: Some(crate::schema::SeatMergeLock {
+    let lock = || {
+        Some(crate::schema::SeatMergeLock {
             holds: false,
             holder: "I-4".into(),
             holder_seat: "heron".into(),
-        }),
-        ..work
+        })
     };
+    use crate::schema::WorkStage;
     assert_eq!(
-        second(&work),
+        second(work(WorkStage::Checks, None, None)),
+        "I-9 handed over: its checks run"
+    );
+    assert_eq!(
+        second(work(WorkStage::MergeLine, None, None)),
+        "I-9 handed over: its merge is in the line"
+    );
+    // A merge says whose merge it waits for.
+    assert_eq!(
+        second(work(WorkStage::MergeLine, lock(), None)),
         "I-9 handed over: its merge is in the line; it waits for the merge lock, which I-4 \
          (heron) holds"
     );
-    let work = crate::schema::SeatWork {
-        stage: crate::schema::WorkStage::Merging,
-        ..work
-    };
     assert_eq!(
-        second(&work),
+        second(work(WorkStage::Merging, lock(), None)),
         "I-9 handed over: it is merging, and holds the merge lock"
     );
     // A merge that waits its turn says what is being merged, for how
     // long, and how many merges are ahead, in place of the lock, which
     // is then the one ahead's.
-    let work = crate::schema::SeatWork {
-        stage: crate::schema::WorkStage::MergeLine,
-        merge_lock: Some(crate::schema::SeatMergeLock {
-            holds: false,
-            holder: "I-4".into(),
-            holder_seat: "heron".into(),
-        }),
-        merge_line: Some(crate::schema::SeatMergeLine {
-            ahead: 2,
-            merging: ris_core::ids::ItemId(4),
-            merging_seat: "heron".into(),
-            merging_seconds: 12 * 60,
-        }),
-        ..work
+    let line = crate::schema::SeatMergeLine {
+        ahead: 2,
+        merging: ris_core::ids::ItemId(4),
+        merging_seat: "heron".into(),
+        merging_seconds: 12 * 60,
     };
     assert_eq!(
-        second(&work),
+        second(work(WorkStage::MergeLine, lock(), Some(line))),
         "I-9 handed over: its merge is in the line; it waits its turn to merge: I-4 (heron) \
          is being merged, for 12m, and 2 merges are ahead of it"
     );
+    // The line prints the words the work carries and works out none of
+    // its own.
+    let carried = crate::schema::SeatWork {
+        said: "the words it carries".into(),
+        ..work(WorkStage::Checks, None, None)
+    };
+    assert_eq!(second(carried), "I-9 handed over: the words it carries");
 }
 
 /// A merge is told what it waits for in the line of merges: the item

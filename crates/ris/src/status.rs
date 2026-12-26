@@ -1960,8 +1960,7 @@ fn seat_lines(s: &Seat, place: &str) -> String {
         _ => None,
     };
     let work = s.work.iter().flat_map(|w| {
-        let said = stage_said(w.stage, w.merge_line.as_ref(), w.merge_lock.as_ref());
-        let handed = format!("\n{:<10} {} handed over: {said}", "", w.item);
+        let handed = format!("\n{:<10} {} handed over: {}", "", w.item, w.said);
         let check = w
             .check
             .as_ref()
