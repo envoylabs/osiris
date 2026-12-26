@@ -60,19 +60,6 @@ pub fn shown(l: &Loaded) -> Shown {
     }
 }
 
-/// The document for the work as `l` has it, built at `built_at`: the
-/// latest leap of the open phase, read back from the repository with
-/// its code coloured by `syntaxes`, or the form that says there is
-/// none.
-pub fn document(
-    p: &Project,
-    l: &Loaded,
-    built_at: u64,
-    syntaxes: &Syntaxes,
-) -> Result<schema::LeapView, CliError> {
-    Ok(of_read(l, read_back(p, l, syntaxes)?, built_at))
-}
-
 /// A leap read back from the repository, with the colours of its code.
 type ReadBack = (schema::LeapDrawn, BTreeMap<String, LineColours>);
 

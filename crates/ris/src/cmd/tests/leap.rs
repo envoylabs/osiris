@@ -78,6 +78,16 @@ fn delivered(name: &str) -> (ris::project::Project, String) {
     (p, commit)
 }
 
+/// The Leap document the window's reader builds first for the project
+/// `p` as `l` has it, at time 5: the path the window takes.
+fn built(
+    p: &ris::project::Project,
+    l: &std::sync::Arc<ris::project::Loaded>,
+) -> ris::schema::LeapView {
+    use ris::log_follower::Build;
+    ris::leap_view::Reader::new().build(p, l, 5).1.unwrap()
+}
+
 /// The window's Leap document is the latest leap of the open phase,
 /// read back from the log and the repository: what `ris leap` gave when
 /// it drew it, with the colours of its code, and read at the commit it
@@ -85,10 +95,7 @@ fn delivered(name: &str) -> (ris::project::Project, String) {
 #[test]
 fn the_window_s_document_is_the_latest_leap_read_back() {
     let (p, _) = delivered("leap-read-back");
-    let syntaxes = ris::colour::Syntaxes::load();
-    let document = |p: &ris::project::Project| {
-        ris::leap_view::document(p, &p.load().unwrap(), 5, &syntaxes).unwrap()
-    };
+    let document = |p: &ris::project::Project| built(p, &std::sync::Arc::new(p.load().unwrap()));
     let none = document(&p);
     assert!(none.leap.is_none() && none.shown.is_empty());
     assert_eq!(
@@ -346,9 +353,8 @@ fn the_window_records_an_answer_at_a_place_as_the_command_does() {
         "added I-3 to P-1, about I-1\nno spot check has drawn this place"
     );
 
-    let syntaxes = ris::colour::Syntaxes::load();
-    let l = p.load().unwrap();
-    let doc = ris::leap_view::document(&p, &l, 5, &syntaxes).unwrap();
+    let l = std::sync::Arc::new(p.load().unwrap());
+    let doc = built(&p, &l);
     assert_eq!(
         doc.shown[0].answered,
         [
