@@ -1000,19 +1000,22 @@ pub fn work_of(
             // The work of `ris done` is at its merge once its checks have
             // passed, as the work of `ris merge` is from its start.
             let merges = stage != crate::schema::WorkStage::Checks;
+            let merge_lock = holder
+                .filter(|_| merges)
+                .map(|h| crate::schema::SeatMergeLock {
+                    holds: h.of == w.item.to_string(),
+                    holder: h.of.clone(),
+                    holder_seat: h.seat.clone(),
+                });
+            let merge_line = merges.then(|| waits_in(line, w.item, now)).flatten();
             crate::schema::SeatWork {
                 item: w.item,
                 command: w.kind.word().to_owned(),
                 waited: w.waited,
-                merge_lock: holder
-                    .filter(|_| merges)
-                    .map(|h| crate::schema::SeatMergeLock {
-                        holds: h.of == w.item.to_string(),
-                        holder: h.of.clone(),
-                        holder_seat: h.seat.clone(),
-                    }),
+                said: stage_said(stage, merge_line.as_ref(), merge_lock.as_ref()),
+                merge_lock,
                 stage,
-                merge_line: merges.then(|| waits_in(line, w.item, now)).flatten(),
+                merge_line,
                 check: crate::check_clock::of_work(clock, seat, w.item, now),
             }
         })
@@ -1472,7 +1475,8 @@ pub fn stopped_at(l: &Loaded, seat: &AgentName) -> Option<u64> {
 
 /// A stopped seat's state in words, for a seat in `role`: what it waits
 /// for, its role's work and then what its items wait for, or why it
-/// stopped.
+/// stopped. A summary seat carries these words as its `stop_said`, for
+/// the Progress view.
 pub fn stop_said(st: &Stopped, role: Role) -> String {
     if st.reason == StopReason::Waiting {
         let all: Vec<String> = std::iter::once(crate::wait::waits_for(role).to_owned())
@@ -1590,6 +1594,8 @@ pub fn summary_seats(p: &Project, l: &Loaded) -> Vec<crate::schema::SummarySeat>
                 role: cfg.role,
                 running,
                 activity,
+                next_said: back_said(name, stopped.as_ref(), next.as_deref()),
+                stop_said: stopped.as_ref().map(|st| stop_said(st, cfg.role)),
                 stopped,
                 attended: !started(p, name),
                 next,
@@ -1655,14 +1661,26 @@ pub fn summary_line(s: &crate::schema::SummarySeat) -> String {
         None if s.attended => format!("attended, {doing}"),
         None => format!("not started, {doing}"),
     };
-    let then = s
-        .next
-        .as_ref()
-        .map_or(String::new(), |next| match s.stopped.as_ref() {
-            Some(st) => format!("; {}", next_said(&s.seat, st, next)),
-            None => format!("; `{next}`"),
-        });
+    let then = back_said(&s.seat, s.stopped.as_ref(), s.next.as_deref())
+        .map_or(String::new(), |said| format!("; {said}"));
     format!("{name}{state}{then}")
+}
+
+/// What brings `seat` back, in words, `next` being the command that
+/// starts it and `stopped` why it stopped where it has run: what
+/// [`next_said`] says for a seat that stopped, and the command alone
+/// for one that has not run. `None` where there is no command. A
+/// summary seat carries these words as its `next_said`, for the
+/// Progress view, and `ris summary` says the same.
+pub(crate) fn back_said(
+    seat: &str,
+    stopped: Option<&Stopped>,
+    next: Option<&str>,
+) -> Option<String> {
+    next.map(|next| match stopped {
+        Some(st) => next_said(seat, st, next),
+        None => format!("`{next}`"),
+    })
 }
 
 /// What starts `seat` again, stopped as `st` says, `next` being the
@@ -1771,12 +1789,19 @@ fn checkout_said(s: &Seat) -> String {
     }
 }
 
-/// Where the item that work `w` runs for stands, in words: its checks,
-/// or its merge in the line, with what it waits for where that is known
-/// (its turn in the line of merges, then the merge lock), or merging.
-fn stage_said(w: &crate::schema::SeatWork) -> String {
+/// Where an item handed over stands, in words, at `stage` with its
+/// merge waiting as `line` says and the merge lock as `lock` says: its
+/// checks, or its merge in the line, with what it waits for where that
+/// is known (its turn in the line of merges, then the merge lock), or
+/// merging. A seat's work carries these words as its `said`, which
+/// the Progress view shows, and `ris status` says the same.
+pub(crate) fn stage_said(
+    stage: crate::schema::WorkStage,
+    line: Option<&crate::schema::SeatMergeLine>,
+    lock: Option<&crate::schema::SeatMergeLock>,
+) -> String {
     use crate::schema::WorkStage;
-    match (w.stage, &w.merge_line, &w.merge_lock) {
+    match (stage, line, lock) {
         (WorkStage::Checks, _, _) => "its checks run".to_owned(),
         (WorkStage::Merging, _, _) => "it is merging, and holds the merge lock".to_owned(),
         // A merge that waits its turn says what it waits for in the
@@ -1890,7 +1915,8 @@ fn seat_lines(s: &Seat, place: &str) -> String {
         _ => None,
     };
     let work = s.work.iter().flat_map(|w| {
-        let handed = format!("\n{:<10} {} handed over: {}", "", w.item, stage_said(w));
+        let said = stage_said(w.stage, w.merge_line.as_ref(), w.merge_lock.as_ref());
+        let handed = format!("\n{:<10} {} handed over: {said}", "", w.item);
         let check = w
             .check
             .as_ref()

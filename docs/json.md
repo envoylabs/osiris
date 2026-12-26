@@ -161,10 +161,16 @@ is `plugins and MCP servers: not named in this tool's output`.
   `running` (its agent is running now; a run whose process is gone is
   not), `claim` (the item it holds, or `null`), `activity` (for a
   running seat, as in `ris status`), `stopped` (for a seat that has
-  run and is not running, why, as in `ris status`), `attended` (the
-  person runs it, and `ris up` does not start it) and `next` (the
+  run and is not running, why, as in `ris status`), `stop_said` (that
+  stop in the words the text gives it: `waiting for` the seat's work,
+  or `stopped: ` and why; `null` where `stopped` is), `attended` (the
+  person runs it, and `ris up` does not start it), `next` (the
   command that brings a seat that is not running back; `null` while
-  it runs and for an attended seat). `all` says whether `--all` was
+  it runs and for an attended seat) and `next_said` (what brings it
+  back, in the words the text gives after its state: for a seat that
+  waits, that it starts again by itself and that `next` starts it
+  now; for one stopped otherwise, whether anything starts it again and
+  what comes before `next`; `null` where `next` is). `all` says whether `--all` was
   given, in which case nothing is left out and the `graph` is the work
   in motion in every phase: decisions open or sent back to be written
   again, open actions and unmerged items, where only nodes with an edge are listed.
@@ -522,7 +528,10 @@ is `plugins and MCP servers: not named in this tool's output`.
   closing merge; and `holder_seat`, the seat that merge is for; `stage`,
   where the item stands: `checks` (the work of `ris done`, its item not
   yet done), `merge_line` (its merge waiting its turn or the lock) or
-  `merging` (holding the lock); and `merge_line`, for a merge that
+  `merging` (holding the lock); `said`, where the item stands in the
+  words the text gives after `I-n handed over: `, from `stage` with
+  what `merge_line` or `merge_lock` gives it to wait for; and
+  `merge_line`, for a merge that
   waits its turn in the line of merges, which are made in the order they
   were asked for, or null for the work of `ris done` while its checks
   run, for a merge whose turn it is and for one that has not asked yet:
@@ -1474,7 +1483,10 @@ disagree.
 - `seats` is every seat as `ris summary` gives it: running or stopped
   and why, its last activity and what it holds, and `merge_line`, what
   its merge waits for in the line of merges, as a seat's `work` has it
-  in `ris status`, or null where it has no merge waiting.
+  in `ris status`, or null where it has no merge waiting. The page
+  draws a seat's line from `stop_said` and `next_said`, and each piece
+  of its `work` from `said`, so it says what `ris summary` and `ris
+  status` say.
 - `decisions` are the open substantive decisions of every phase, which
   wait on the person.
 - `failed_checks` are the failed runs of checks on the open phase's

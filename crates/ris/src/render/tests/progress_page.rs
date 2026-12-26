@@ -95,13 +95,17 @@ fn first() -> Value {
             {"seat": "heron", "role": "lead", "running": true, "claim": "I-3",
              "claim_state": "claimed",
              "activity": {"last": "Bash: cargo test", "quiet_seconds": 125, "stuck": false},
-             "stopped": null, "attended": false, "next": null,
+             "stopped": null, "stop_said": null, "attended": false, "next": null,
+             "next_said": null,
              "merge_line": {"ahead": 1, "merging": "I-9", "merging_seat": "kite",
                             "merging_seconds": 240},
              "work": []},
             {"seat": "wren", "role": "auditor", "running": false, "claim": null,
              "claim_state": null, "activity": null, "stopped": {"reason": "nothing_left", "words": "nothing left to claim", "resets": null, "said_at": null, "restarts_at": null, "ready": [], "waits_on": [], "held_back": null, "last": null},
-             "attended": false, "next": "ris up wren", "merge_line": null, "work": []}
+             "stop_said": "stopped: nothing left to claim",
+             "attended": false, "next": "ris up wren",
+             "next_said": "nothing starts it again by itself: `ris up wren` once there is more for it",
+             "merge_line": null, "work": []}
         ],
         "decisions": [
             {"id": "D-1", "class": "substantive", "by": seat("rook"), "about": "I-2",
@@ -196,7 +200,11 @@ fn work_ready() -> Value {
             "seat": "rook", "role": "builder", "running": false, "claim": null,
             "claim_state": null, "activity": null,
             "stopped": {"reason": "work_ready", "words": "work ready for it: I-6, I-7", "resets": null, "said_at": null, "restarts_at": null, "ready": ["I-6", "I-7"], "waits_on": [], "held_back": null, "last": null},
-            "attended": false, "next": "ris up rook", "merge_line": null, "work": []
+            "stop_said": "stopped: work ready for it: I-6, I-7",
+            "attended": false, "next": "ris up rook",
+            "next_said": "nothing starts it again by itself: `ris logs rook` shows why it stopped, \
+                          `ris up rook` starts it again",
+            "merge_line": null, "work": []
         })])
         .collect();
     with(&doc, "seats", Value::Array(seats))
@@ -248,6 +256,7 @@ fn stopped_checking(check: crate::schema::RunningCheck) -> Value {
             "stopped",
             json!({"reason": "holding", "words": "finished with an item in hand", "resets": null, "said_at": null, "restarts_at": null, "ready": [], "waits_on": [], "held_back": null, "last": {"text": "→ Bash ris done I-3", "own_words": false}}),
         ),
+        ("stop_said", json!("stopped: finished with an item in hand")),
     ]
     .into_iter()
     .fold(doc["seats"][0].clone(), |seat, (key, value)| {
@@ -340,7 +349,8 @@ fn the_page_draws_the_phase_the_tree_the_seats_the_decisions_the_checks_and_the_
         json!([
             "heron lead running, on I-3; it waits its turn to merge: I-9 (kite) is being \
              merged, for 4m, and 1 merge is ahead of itlast 2m ago: Bash: cargo test",
-            "wren auditor stopped: nothing left to claim, idle; ris up wren"
+            "wren auditor stopped: nothing left to claim, idle; nothing starts it again by \
+             itself: `ris up wren` once there is more for it"
         ])
     );
     assert_eq!(s["decisions"], json!(["D-1 about I-2  which store?"]));
@@ -349,11 +359,13 @@ fn the_page_draws_the_phase_the_tree_the_seats_the_decisions_the_checks_and_the_
     let ready = run(&work_ready()).state();
     assert_eq!(
         ready["seats"][2],
-        "rook builder stopped: work ready for it: I-6, I-7, idle; ris up rook"
+        "rook builder stopped: work ready for it: I-6, I-7, idle; nothing starts it again by \
+         itself: `ris logs rook` shows why it stopped, `ris up rook` starts it again"
     );
-    // The words drawn for a stop are the status's own, as its JSON
-    // gives them, for a run cut off, one that failed and one that
-    // finished with an item in hand, which read apart; and for a wait.
+    // The words drawn for a stop, and for what brings the seat back, are
+    // the summary's own, as its JSON gives them, for a run cut off, one
+    // that failed and one that finished with an item in hand, which read
+    // apart; and for a wait, which says the seat starts again by itself.
     use crate::status::{StopReason, Stopped};
     for reason in [
         StopReason::NoResult,
@@ -362,19 +374,19 @@ fn the_page_draws_the_phase_the_tree_the_seats_the_decisions_the_checks_and_the_
         StopReason::Waiting,
     ] {
         let st = Stopped::new(reason, None, Vec::new(), Vec::new(), None);
-        let doc = set(
+        let back = crate::status::back_said("rook", Some(&st), Some("ris up rook")).unwrap();
+        let shown = crate::status::stop_said(&st, crate::config::Role::Builder);
+        let doc = set_each(
             &work_ready(),
-            "/seats/2/stopped",
-            serde_json::to_value(&st).unwrap(),
+            [
+                ("/seats/2/stopped", serde_json::to_value(&st).unwrap()),
+                ("/seats/2/stop_said", json!(shown)),
+                ("/seats/2/next_said", json!(back)),
+            ],
         );
-        let shown = if reason == StopReason::Waiting {
-            st.words.clone()
-        } else {
-            format!("stopped: {}", st.words)
-        };
         assert_eq!(
             run(&doc).state()["seats"][2],
-            format!("rook builder {shown}, idle; ris up rook"),
+            format!("rook builder {shown}, idle; {back}"),
             "{reason:?}"
         );
     }
@@ -422,7 +434,10 @@ fn a_seat_row_names_the_check_its_work_runs_and_marks_it_from_the_check() {
             .unwrap()
             .to_owned()
     };
-    let named = format!("I-3: {}", crate::status::check_said(&running_test(false)));
+    let named = format!(
+        "I-3 handed over: its checks run{}",
+        crate::status::check_said(&running_test(false))
+    );
     assert_eq!(
         row(running_test(false)),
         format!("heron lead running, on I-3last 25m ago: Bash: ris done I-3{named}")
@@ -445,11 +460,60 @@ fn a_stopped_seat_row_names_the_check_its_work_runs_and_marks_it_from_the_check(
             .unwrap()
             .to_owned()
     };
-    let named = format!("I-3: {}", crate::status::check_said(&running_test(false)));
+    let named = format!(
+        "I-3 handed over: its checks run{}",
+        crate::status::check_said(&running_test(false))
+    );
     let held = "heron lead stopped: finished with an item in hand, on I-3 (done, not merged)";
     assert_eq!(row(running_test(false)), format!("{held}{named}"));
     let stuck = crate::status::stuck_said(None, &[heron_work(running_test(true))]).unwrap();
     assert_eq!(row(running_test(true)), format!("{held}; {stuck}{named}"));
+}
+
+/// A seat that waits says what `ris summary` and `ris status` say of
+/// it: with an item handed over, that it is and where it stands; that
+/// it starts again by itself, with the command only as what starts it
+/// now. A seat that waits with nothing handed over says the same of
+/// starting, and a stopped one says that nothing starts it by itself.
+#[test]
+fn a_waiting_seat_says_where_its_handed_over_item_stands_and_that_it_starts_by_itself() {
+    use crate::status::{StopReason, Stopped};
+    let row = |reason: StopReason, work: Vec<crate::schema::SeatWork>| {
+        let st = Stopped::new(reason, None, Vec::new(), Vec::new(), None);
+        let back = crate::status::back_said("heron", Some(&st), Some("ris up heron"));
+        let doc = stopped_checking(running_test(false));
+        let doc = set_each(
+            &doc,
+            [
+                ("/seats/0/stopped", serde_json::to_value(&st).unwrap()),
+                (
+                    "/seats/0/stop_said",
+                    json!(crate::status::stop_said(&st, crate::config::Role::Lead)),
+                ),
+                ("/seats/0/next", json!("ris up heron")),
+                ("/seats/0/next_said", json!(back)),
+                ("/seats/0/work", json!(work)),
+            ],
+        );
+        run(&doc).state()["seats"][0].as_str().unwrap().to_owned()
+    };
+    let waits = "heron lead waiting for an item to claim, a decision to follow up or one sent \
+                 back to write again, on I-3 (done, not merged); it starts again by itself, or \
+                 `ris up heron` starts it now";
+    let handed = crate::schema::SeatWork {
+        check: None,
+        ..heron_work(running_test(false))
+    };
+    assert_eq!(
+        row(StopReason::Waiting, vec![handed]),
+        format!("{waits}I-3 handed over: its checks run")
+    );
+    assert_eq!(row(StopReason::Waiting, Vec::new()), waits);
+    assert_eq!(
+        row(StopReason::Paused, Vec::new()),
+        "heron lead stopped: paused by the person, on I-3 (done, not merged); nothing starts it \
+         again by itself: `ris up heron`"
+    );
 }
 
 /// The first document is drawn by the function every later one goes

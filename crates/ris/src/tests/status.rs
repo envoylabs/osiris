@@ -724,13 +724,16 @@ fn a_stopped_seat_says_why_beside_it() {
     assert!(!seat_lines(&s, "../rook").contains("stopped"));
 
     // An item handed over says where it stands, a line each beneath the
-    // first: its checks, its merge in the line, or merging.
+    // first: its checks, its merge in the line, or merging. The line is
+    // worked out from the stage, the line of merges and the lock, so the
+    // work's `said` is left empty here.
     let work = crate::schema::SeatWork {
         item: ris_core::ids::ItemId(9),
         command: "done".into(),
         waited: false,
         merge_lock: None,
         stage: crate::schema::WorkStage::Checks,
+        said: String::new(),
         merge_line: None,
         check: None,
     };
@@ -852,6 +855,50 @@ fn a_merge_is_told_what_it_waits_for_in_the_line() {
         ]
     );
     assert_eq!(waits("wren"), [(5, None)]);
+    // Each piece of work carries where it stands in the words `ris
+    // status` says after `handed over: `, for the Progress view.
+    let said: Vec<(u32, String)> = work_of(&work, None, &line, &no_clock(), 61_000, &state, "rook")
+        .into_iter()
+        .map(|w| (w.item.0, w.said))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (1, "its checks run".to_owned()),
+            (
+                3,
+                "its merge is in the line; it waits its turn to merge: I-2 (heron) is being \
+                 merged, for 1m, and 1 merge is ahead of it"
+                    .to_owned()
+            ),
+        ]
+    );
+}
+
+/// What brings a seat back is said in the summary's words: for a seat
+/// that waits, that it starts again by itself and that the command
+/// starts it now; for one that stopped otherwise, what [`next_said`]
+/// says; the command alone for one that has not run; and nothing where
+/// there is no command.
+#[test]
+fn what_brings_a_seat_back_is_said_in_the_summary_s_words() {
+    let of = |reason| Stopped::new(reason, None, Vec::new(), Vec::new(), None);
+    assert_eq!(
+        back_said("rook", Some(&of(StopReason::Waiting)), Some("ris up rook")).as_deref(),
+        Some("it starts again by itself, or `ris up rook` starts it now")
+    );
+    assert_eq!(
+        back_said("rook", Some(&of(StopReason::Paused)), Some("ris up rook")).as_deref(),
+        Some("nothing starts it again by itself: `ris up rook`")
+    );
+    assert_eq!(
+        back_said("rook", None, Some("ris up rook")).as_deref(),
+        Some("`ris up rook`")
+    );
+    assert_eq!(
+        back_said("rook", Some(&of(StopReason::Waiting)), None),
+        None
+    );
 }
 
 /// The work of `ris done` runs its item's checks until the item is done,
@@ -1145,6 +1192,9 @@ fn a_summary_line_says_what_brings_a_stopped_seat_back() {
         }),
         attended: false,
         next: Some("ris up rook".into()),
+        // The line is worked out from `stopped` and `next`.
+        stop_said: None,
+        next_said: None,
         merge_line: None,
         work: Vec::new(),
     };
@@ -1353,6 +1403,8 @@ fn a_seat_that_holds_back_is_shown_held_back_with_the_window_and_its_reset() {
         }),
         attended: false,
         next: Some("ris up rook".into()),
+        stop_said: None,
+        next_said: None,
         merge_line: None,
         work: Vec::new(),
     };
@@ -1494,8 +1546,10 @@ fn the_follow_up_line_says_who_takes_them_up() {
         claim_state: None,
         activity: None,
         stopped: None,
+        stop_said: None,
         attended: false,
         next: None,
+        next_said: None,
         merge_line: None,
         work: Vec::new(),
     };
@@ -1625,8 +1679,10 @@ fn a_seat_with_work_running_names_the_check_beneath_it() {
         claim_state: Some("claimed"),
         activity: s.activity.clone(),
         stopped: None,
+        stop_said: None,
         attended: false,
         next: None,
+        next_said: None,
         merge_line: None,
         work: vec![checking(Some(running_test(false)))],
     };

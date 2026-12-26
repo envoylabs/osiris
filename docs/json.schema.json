@@ -8319,6 +8319,10 @@
           ],
           "description": "For a merge, where it stands with the merge lock: null for the\nwork of `ris done` while its checks run, and where no merge\nrecords holding the lock."
         },
+        "said": {
+          "description": "Where the item stands, in words, as `ris status` says it after\n`I-n handed over: `, which the Progress view says as well: from\n`stage`, with what `merge_line` or `merge_lock` gives it to wait\nfor.",
+          "type": "string"
+        },
         "stage": {
           "$ref": "#/$defs/WorkStage",
           "description": "Where the item it works stands: `checks`, its checks running (the\nwork of `ris done` on an item not yet done); `merge_line`, its\nmerge waiting its turn or the merge lock; `merging`, its merge\nholding the lock."
@@ -8334,6 +8338,7 @@
         "waited",
         "merge_lock",
         "stage",
+        "said",
         "merge_line",
         "check"
       ],
@@ -11033,6 +11038,13 @@
             "null"
           ]
         },
+        "next_said": {
+          "description": "What brings the seat back, in words, as `ris summary` says it\nafter the seat's state, which the Progress view says as well: for\na seat that waits, that it starts again by itself and that `next`\nstarts it now; for one stopped otherwise, whether anything starts\nit again and what to do before `next`; `next` alone for a seat\nthat has not run. Null where `next` is.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "role": {
           "$ref": "#/$defs/Role"
         },
@@ -11042,6 +11054,13 @@
         },
         "seat": {
           "type": "string"
+        },
+        "stop_said": {
+          "description": "Why it stopped, in words, as `ris summary` says it, which the\nProgress view says as well: for a seat that waits, `waiting for`\nits role's work and what its items wait for; for any other stop,\n`stopped: ` and the stop's words. Null where `stopped` is.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "stopped": {
           "anyOf": [
@@ -11070,8 +11089,10 @@
         "claim_state",
         "activity",
         "stopped",
+        "stop_said",
         "attended",
         "next",
+        "next_said",
         "merge_line",
         "work"
       ],

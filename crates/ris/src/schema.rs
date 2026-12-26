@@ -533,12 +533,24 @@ pub struct SummarySeat {
     /// `ris status` gives it. Null while it runs and before its first
     /// run.
     pub stopped: Option<crate::status::Stopped>,
+    /// Why it stopped, in words, as `ris summary` says it, which the
+    /// Progress view says as well: for a seat that waits, `waiting for`
+    /// its role's work and what its items wait for; for any other stop,
+    /// `stopped: ` and the stop's words. Null where `stopped` is.
+    pub stop_said: Option<String>,
     /// An attended seat: the person runs it, and `ris up` does not
     /// start it.
     pub attended: bool,
     /// The command that brings a seat that is not running back; null
     /// while it runs, and for an attended seat.
     pub next: Option<String>,
+    /// What brings the seat back, in words, as `ris summary` says it
+    /// after the seat's state, which the Progress view says as well: for
+    /// a seat that waits, that it starts again by itself and that `next`
+    /// starts it now; for one stopped otherwise, whether anything starts
+    /// it again and what to do before `next`; `next` alone for a seat
+    /// that has not run. Null where `next` is.
+    pub next_said: Option<String>,
     /// Where the seat's merge waits its turn in the line of merges: what
     /// it waits for, as `ris status` gives it for the seat's work. Null
     /// where it has no merge waiting.
@@ -1722,6 +1734,11 @@ pub struct SeatWork {
     /// merge waiting its turn or the merge lock; `merging`, its merge
     /// holding the lock.
     pub stage: WorkStage,
+    /// Where the item stands, in words, as `ris status` says it after
+    /// `I-n handed over: `, which the Progress view says as well: from
+    /// `stage`, with what `merge_line` or `merge_lock` gives it to wait
+    /// for.
+    pub said: String,
     /// For a merge that waits its turn in the line of merges, which are
     /// made in the order they were asked for: what it waits for. Null
     /// for the work of `ris done` while its checks run, for a merge whose

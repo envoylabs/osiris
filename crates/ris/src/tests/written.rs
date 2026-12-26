@@ -313,8 +313,14 @@ pub(crate) fn never_run(l: &Loaded, seats: &[(&str, Role)]) -> Reads {
                     claim_state,
                     activity: None,
                     stopped: None,
+                    stop_said: None,
                     attended: false,
                     next: Some(format!("ris up {name}")),
+                    next_said: crate::status::back_said(
+                        name,
+                        None,
+                        Some(&format!("ris up {name}")),
+                    ),
                     merge_line: None,
                     work: Vec::new(),
                 }
@@ -356,6 +362,7 @@ pub(crate) fn at_checks(item: u32, check: Option<RunningCheck>) -> SeatWork {
         waited: true,
         merge_lock: None,
         stage: WorkStage::Checks,
+        said: crate::status::stage_said(WorkStage::Checks, None, None),
         merge_line: None,
         check,
     }

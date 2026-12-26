@@ -348,7 +348,7 @@
 
   // The check a seat's handed-over work runs, as `ris status` says it
   // (`crate::status::check_said`).
-  var checkWords = function (item, c) {
+  var checkWords = function (c) {
     var usual = c.usual_seconds === null
       ? "no passing run in this phase to go by"
       : "usually " + ago(c.usual_seconds) + " (the median of " + c.usual_runs +
@@ -357,7 +357,7 @@
       "; " + c.alongside.join(", ") + " also run" + (c.alongside.length === 1 ? "s " : " ") +
       c.check + " now, and they slow each other";
     var of = c.stage === "done" ? "of ris done" : "of its merge";
-    return item + ": check " + c.check + " " + of + " running for " + ago(c.seconds) + ", " +
+    return "check " + c.check + " " + of + " running for " + ago(c.seconds) + ", " +
       usual + alongside;
   };
 
@@ -379,15 +379,18 @@
       var a = seat.activity;
       if (seat.running) {
         add(line, el("span", "running", "running, " + doing));
-      } else if (seat.stopped && seat.stopped.reason === "waiting") {
-        // A stop's words are the status's (`crate::status::Stopped`).
-        add(line, el("span", "quiet", seat.stopped.words + ", " + doing));
       } else if (seat.stopped) {
-        add(line, el("span", "stopped", "stopped: " + seat.stopped.words + ", " + doing));
+        // A stop's words are the summary's (`crate::status::stop_said`);
+        // a wait is drawn quiet, as nothing needs doing for it.
+        var waits = seat.stopped.reason === "waiting";
+        add(line, el("span", waits ? "quiet" : "stopped", seat.stop_said + ", " + doing));
       } else {
         add(line, el("span", "quiet", (seat.attended ? "attended, " : "not started, ") + doing));
       }
-      if (!seat.running && seat.next) { add(line, el("span", "quiet", "; " + seat.next)); }
+      // What brings it back is the summary's words (`crate::status::back_said`).
+      if (!seat.running && seat.next_said) {
+        add(line, el("span", "quiet", "; " + seat.next_said));
+      }
       // The check and the stuck words are drawn for every seat whose
       // handed-over work runs, as `ris status` draws them
       // (`crate::status::seat_lines`): a seat ends its session after
@@ -398,8 +401,11 @@
         add(r, el("div", "row last", "last " + ago(a.quiet_seconds) + " ago: " +
           (a.last || "(nothing said yet)")));
       }
+      // Where each item handed over stands is the status's words
+      // (`crate::status::stage_said`), with the check it runs beneath.
       seat.work.forEach(function (w) {
-        if (w.check) { add(r, el("div", "row check", checkWords(w.item, w.check))); }
+        add(r, el("div", "row work", w.item + " handed over: " + w.said));
+        if (w.check) { add(r, el("div", "row check", checkWords(w.check))); }
       });
     });
     return s;
