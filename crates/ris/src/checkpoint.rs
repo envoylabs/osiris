@@ -188,21 +188,49 @@ pub fn in_worktree(l: &Loaded, item: ItemId, seat: &AgentName) -> Vec<String> {
         .collect()
 }
 
+/// The checkpoints of `item` whose work the one that stands
+/// ([`standing`]) holds or keeps, as commits, in the order to take them
+/// in: the standing one, then the one it keeps, then the one that one
+/// keeps, and so on through the log `l`'s `CheckpointMade` events, to
+/// one that keeps nothing. A checkpoint keeps the one before it because
+/// its own tree does not hold that one's work ([`earlier`]), so a run of
+/// them, each keeping the one before, holds the work of all, and of no
+/// fewer. `None` where no checkpoint stands. Each kept checkpoint is a
+/// parent of the one that keeps it, so the run has no cycle.
+pub fn chain(l: &Loaded, item: ItemId) -> Option<Vec<String>> {
+    let stands = standing(l, item)?;
+    Some(std::iter::successors(Some(stands.commit.0), |commit| kept_by(l, item, commit)).collect())
+}
+
+/// The checkpoint of `item` that the checkpoint `commit` keeps, as the
+/// log `l` records its making, where it keeps one.
+fn kept_by(l: &Loaded, item: ItemId, commit: &str) -> Option<String> {
+    l.log
+        .iter()
+        .find_map(|e| match &e.structure {
+            Structure::CheckpointMade {
+                item: i,
+                commit: c,
+                keeps,
+                ..
+            } if *i == item && c.0 == commit => Some(keeps.as_ref().map(|k| k.0.clone())),
+            _ => None,
+        })
+        .flatten()
+}
+
 /// The checkpoints of `item` whose work the worktree of `seat` has yet
 /// to take in to hold all the work of the one that stands ([`standing`]),
-/// as commits, in the order to take them: the standing one, then the one
-/// it keeps, where it keeps one, without those the log `l` says the
-/// worktree holds ([`in_worktree`]). `None` where no checkpoint stands.
+/// as commits, in the order to take them: those of its [`chain`],
+/// without those the log `l` says the worktree holds ([`in_worktree`]).
+/// `None` where no checkpoint stands.
 pub fn to_take(l: &Loaded, item: ItemId, seat: &AgentName) -> Option<Vec<String>> {
-    let stands = standing(l, item)?;
     let has = in_worktree(l, item, seat);
-    Some(
-        std::iter::once(stands.commit)
-            .chain(stands.keeps)
-            .map(|commit| commit.0)
+    chain(l, item).map(|all| {
+        all.into_iter()
             .filter(|commit| !has.contains(commit))
-            .collect(),
-    )
+            .collect()
+    })
 }
 
 /// The checkpoint that stands for `item` ([`standing`]), where the log

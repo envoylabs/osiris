@@ -180,13 +180,16 @@ pub fn reset_said(passed: &schema::PassedOn) -> String {
 /// How a seat that takes the passed-on item `item` builds on its
 /// checkpoint, in words: the command that puts the checkpoint's work in
 /// its worktree (`crate::checkpoint::take_in`), which also takes in the
-/// checkpoint made before it where the standing one keeps one (`keeps`),
-/// and records that the worktree holds it.
-pub fn build_on(item: ItemId, keeps: bool) -> String {
-    let kept = if keeps {
-        ", with the work of the earlier checkpoint it keeps"
-    } else {
-        ""
+/// `earlier` checkpoints the standing one keeps, in turn, that the
+/// worktree does not hold (`crate::checkpoint::to_take`), and records
+/// that the worktree holds each.
+pub fn build_on(item: ItemId, earlier: usize) -> String {
+    let kept = match earlier {
+        0 => String::new(),
+        1 => ", with the work of the earlier checkpoint it keeps".to_owned(),
+        n => format!(
+            ", with the work of the {n} earlier checkpoints it keeps, each kept by the one after it"
+        ),
     };
     format!(
         "`ris checkpoint take {item}`, run in your worktree, puts its work there \

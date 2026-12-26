@@ -371,19 +371,30 @@ enum Note {
     Whole,
 }
 
+/// How many checkpoints of `item` that the standing one keeps, in turn,
+/// `ris checkpoint take` puts in the worktree of `reader` after the
+/// standing one: those of its list (`crate::checkpoint::to_take`) other
+/// than the standing one. For the person, who has no worktree, those of
+/// the whole run (`crate::checkpoint::chain`), as a seat new to the item
+/// has them to take in.
+fn earlier_to_take(l: &Loaded, item: ItemId, reader: &Actor) -> usize {
+    let chain = crate::checkpoint::chain(l, item).unwrap_or_default();
+    let list = match reader {
+        Actor::Agent(seat) => crate::checkpoint::to_take(l, item, seat).unwrap_or_default(),
+        Actor::Person => chain.clone(),
+    };
+    list.iter().filter(|c| chain.first() != Some(*c)).count()
+}
+
 /// The lines that say where the work on item `i` stood when ris passed
 /// it on (`passed`): from which seat and when, the reset of its limit,
 /// the check runs recorded for it until then, the files its checkpoint
 /// changes, the last of the seat's own words, and how to build on the
-/// checkpoint that stands for it (`checkpoint`). For `Note::Brief`, at most [`PASSED_ON_FILES`] files and
-/// the start of the words, with where to read the rest.
-fn passed_on_lines(
-    passed: &schema::PassedOn,
-    checkpoint: Option<&schema::Checkpoint>,
-    i: &Item,
-    note: Note,
-) -> String {
-    let keeps = checkpoint.is_some_and(|c| c.keeps.is_some());
+/// checkpoint that stands for it, which keeps `earlier` more for the
+/// reader to take in ([`earlier_to_take`]). For `Note::Brief`, at most
+/// [`PASSED_ON_FILES`] files and the start of the words, with where to
+/// read the rest.
+fn passed_on_lines(passed: &schema::PassedOn, earlier: usize, i: &Item, note: Note) -> String {
     let in_full = format!(" (in full: ris show {})", i.id);
     let files = match &passed.files {
         None => "not recorded".to_owned(),
@@ -415,7 +426,7 @@ fn passed_on_lines(
         crate::status::clock(passed.at),
         crate::pass_on::reset_said(passed),
         crate::pass_on::checks_said(passed, &i.check_runs),
-        crate::pass_on::build_on(i.id, keeps),
+        crate::pass_on::build_on(i.id, earlier),
     )
 }
 

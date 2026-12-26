@@ -304,6 +304,69 @@ fn the_brief_of_a_passed_on_item_says_its_command_takes_in_a_kept_checkpoint() {
     assert!(format!("{}\n", shown.text).contains(line), "{}", shown.text);
 }
 
+/// Where the checkpoint of a passed-on item keeps one that keeps one in
+/// turn, the brief and `ris show` count both as the earlier checkpoints
+/// the command takes in; a seat that has taken one of them in is told of
+/// the one left.
+#[test]
+fn the_brief_of_a_passed_on_item_counts_each_earlier_checkpoint_it_has_to_take_in() {
+    let made_as = |commit: &str, keeps: Option<&str>| {
+        checkpoint(Checkpointed::Made {
+            commit: CommitHash(commit.to_owned()),
+            left_unmerged: false,
+            keeps: keeps.map(|k| CommitHash(k.to_owned())),
+        })
+    };
+    let l = written::after(
+        written::loaded(running()),
+        [
+            made_as("aaa", None),
+            made_as("bbb", Some("aaa")),
+            made_keeping(false, Some("bbb")),
+            passed(None, None, None),
+            written::claim(1, "kite"),
+        ],
+    );
+    let line = |kept: &str| {
+        format!(
+            "\n    to build on it: `ris checkpoint take I-1`, run in your worktree, puts its work \
+             there uncommitted, with the work of {kept}; the item still lands as one commit of \
+             yours\n"
+        )
+    };
+    let two = line("the 2 earlier checkpoints it keeps, each kept by the one after it");
+    let brief = |l: &crate::project::Loaded| {
+        crate::render::brief::brief(
+            l,
+            ItemId(1),
+            &written::agent("kite"),
+            "builder",
+            &crate::render::brief::Rules {
+                path: None,
+                content: "",
+            },
+        )
+        .0
+    };
+    let text = brief(&l);
+    assert!(format!("{text}\n").contains(&two), "{text}");
+    let shown = crate::render::show(&l, "I-1", &Actor::Person, crate::style::Styling::PLAIN)
+        .expect("the item is shown");
+    assert!(format!("{}\n", shown.text).contains(&two), "{}", shown.text);
+
+    let took = written::after(
+        l,
+        [Command::CheckpointTake {
+            item: ItemId(1),
+            seat: written::seat("kite"),
+            commit: CommitHash("bbb".to_owned()),
+        }],
+    );
+    let text = brief(&took);
+    let one = line("the earlier checkpoint it keeps");
+    assert!(format!("{text}\n").contains(&one), "{text}");
+}
+
 /// The brief names at most so many files, with where to read the rest.
 #[test]
 fn the_brief_names_the_first_files_and_counts_the_rest() {
