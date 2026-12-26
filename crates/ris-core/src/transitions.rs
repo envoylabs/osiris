@@ -113,6 +113,10 @@ pub enum CommandKind {
     JudgeRisk,
     SpotPick,
     SpotFinding,
+    /// The person drawing places in the code to read.
+    LeapDraw,
+    /// The person saying what is wrong at a place a leap drew.
+    LeapAnswer,
     /// An auditor recording a review of one kind over the phase.
     RecordReview,
     /// The person's close recording the kinds of review it goes without.
@@ -187,6 +191,8 @@ impl CommandKind {
         Self::JudgeRisk,
         Self::SpotPick,
         Self::SpotFinding,
+        Self::LeapDraw,
+        Self::LeapAnswer,
         Self::RecordReview,
         Self::SkipReviews,
         Self::FollowUpTake,

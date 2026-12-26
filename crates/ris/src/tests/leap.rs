@@ -1,0 +1,141 @@
+use super::*;
+use crate::written::{after, loaded_with, open, seat, text};
+use ris_core::command::Command;
+use ris_core::ids::{Actor, CommitHash};
+
+fn place(path: &str, function: &str, start: u64, end: u64) -> Place {
+    Place {
+        path: path.to_owned(),
+        function: function.to_owned(),
+        start,
+        end,
+        changed: false,
+    }
+}
+
+/// A place's code is its lines, first to last, each with its newline.
+#[test]
+fn a_places_code_is_its_lines_first_to_last() {
+    let tree = [(
+        "src/lib.rs".to_owned(),
+        "fn a() {}\nfn b() {\n    1\n}\nfn c() {}".to_owned(),
+    )]
+    .into_iter()
+    .collect();
+    assert_eq!(
+        code(&tree, &place("src/lib.rs", "b", 2, 4)),
+        "fn b() {\n    1\n}\n"
+    );
+    assert_eq!(code(&tree, &place("src/lib.rs", "c", 5, 5)), "fn c() {}\n");
+    assert_eq!(code(&tree, &place("src/gone.rs", "d", 1, 1)), "");
+}
+
+/// Of the commits blame names, the one with the latest committer time;
+/// a line of the file that looks like a commit is not one, and a line
+/// not committed yet names none.
+#[test]
+fn the_latest_commit_blamed_is_the_last_to_change_a_line() {
+    let older = "a".repeat(40);
+    let newer = "b".repeat(40);
+    let zeros = "0".repeat(40);
+    let lookalike = "c".repeat(40);
+    let blame = format!(
+        "{older} 1 1 1\nauthor x\ncommitter-time 100\nfilename f.rs\n\t{lookalike} 1 1\n\
+         {newer} 2 2 1\ncommitter-time 300\nfilename f.rs\n\tline two\n\
+         {zeros} 3 3 1\ncommitter-time 900\nfilename f.rs\n\tline three\n\
+         {older} 4 4 1\nfilename f.rs\n\tline four\n"
+    );
+    assert_eq!(latest_blamed(&blame), Some(newer.as_str()));
+    assert_eq!(latest_blamed(""), None);
+}
+
+/// A spot check that drew a function is a reading of it, with what its
+/// findings at that place added; a function no pick drew has none.
+#[test]
+fn a_spot_reading_is_a_pick_that_drew_the_function_with_its_findings() {
+    let drawn = serde_json::to_string(&[
+        place("src/lib.rs", "a", 1, 1),
+        place("src/lib.rs", "b", 2, 4),
+    ])
+    .unwrap();
+    let l = after(
+        loaded_with(crate::config::SpotScope::Codebase, [open("the work")]),
+        [
+            Command::SpotPick {
+                by: seat("wren"),
+                phase: PhaseId(1),
+                previous: None,
+                tip: CommitHash("c1".to_owned()),
+                places: text(&drawn),
+                count: 2,
+            },
+            Command::SpotFinding {
+                by: seat("wren"),
+                phase: PhaseId(1),
+                pick: 2,
+                place: 2,
+                about: None,
+                goal: text("b says too little"),
+                checks: Vec::new(),
+            },
+        ],
+    );
+    let b = spot_reads(&l, &place("src/lib.rs", "b", 2, 4));
+    assert_eq!(b.len(), 1);
+    assert_eq!((b[0].pick, b[0].seat.0.as_str()), (2, "wren"));
+    assert_eq!(
+        b[0].found
+            .iter()
+            .map(|f| (f.item, f.goal.as_str()))
+            .collect::<Vec<_>>(),
+        [(ItemId(1), "b says too little")]
+    );
+    let a = spot_reads(&l, &place("src/lib.rs", "a", 1, 1));
+    assert!(a[0].found.is_empty());
+    assert!(spot_reads(&l, &place("src/main.rs", "a", 1, 1)).is_empty());
+}
+
+/// A phase's leaps count their draws, the places drawn and the items
+/// the answers added; another phase's are not counted.
+#[test]
+fn a_phases_leaps_count_draws_places_and_items() {
+    let leap = |count| Command::LeapDraw {
+        by: Actor::Person,
+        phase: PhaseId(1),
+        tip: CommitHash("c1".to_owned()),
+        places: text("[]"),
+        count,
+    };
+    let l = after(
+        loaded_with(crate::config::SpotScope::Codebase, [open("the work")]),
+        [
+            leap(2),
+            leap(3),
+            Command::LeapAnswer {
+                by: Actor::Person,
+                phase: PhaseId(1),
+                draw: 2,
+                place: 1,
+                about: None,
+                goal: text("wrong"),
+                checks: Vec::new(),
+            },
+        ],
+    );
+    assert_eq!(
+        totals(&l, PhaseId(1)),
+        LeapTotals {
+            draws: 2,
+            places: 5,
+            items: 1
+        }
+    );
+    assert_eq!(
+        totals(&l, PhaseId(2)),
+        LeapTotals {
+            draws: 0,
+            places: 0,
+            items: 0
+        }
+    );
+}

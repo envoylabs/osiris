@@ -233,7 +233,11 @@ fn blamed_commit(blame: &str) -> Option<&str> {
 /// naming an item not merged (a done commit in a seat's worktree) names
 /// no item: its work is not merged work, which is what an item that
 /// reworks it must name.
-fn item_of_commit(l: &ris::project::Loaded, commit: &str, named: Option<ItemId>) -> Option<ItemId> {
+pub(super) fn item_of_commit(
+    l: &ris::project::Loaded,
+    commit: &str,
+    named: Option<ItemId>,
+) -> Option<ItemId> {
     let merged_at = l
         .state
         .items

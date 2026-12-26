@@ -28,6 +28,7 @@ pub mod home;
 pub mod hook;
 pub mod import;
 pub mod install;
+pub mod leap;
 pub mod lock;
 pub mod log_follower;
 pub mod log_wait;

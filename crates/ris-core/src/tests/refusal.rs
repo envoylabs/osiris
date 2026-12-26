@@ -96,6 +96,28 @@ fn a_seat_that_supersedes_is_told_that_only_the_person_does() {
     );
 }
 
+/// A seat that leaps is told the person does; an answer to a leap that
+/// is not one of the open phase is told so, and how a leap is drawn.
+#[test]
+fn a_leap_refused_says_whose_it_is_or_which_leap_it_needs() {
+    assert_eq!(
+        Refusal::LeapIsForThePerson.to_string(),
+        "refused: only the person leaps"
+    );
+    assert_eq!(
+        Refusal::LeapPhaseChanged(PhaseId(2)).to_string(),
+        "refused: the leap was drawn in P-2, which is no longer the open phase"
+    );
+    assert_eq!(
+        Refusal::NotALeap(7).to_string(),
+        "refused: no leap of the open phase was drawn at event 7"
+    );
+    for r in [Refusal::LeapPhaseChanged(PhaseId(2)), Refusal::NotALeap(7)] {
+        let next = r.next_step();
+        assert!(next.contains("`ris leap`"), "{next}");
+    }
+}
+
 /// A supersede that would close a cycle names the two items.
 #[test]
 fn a_replacement_that_cannot_replace_is_named_with_the_item() {

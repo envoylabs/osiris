@@ -282,6 +282,8 @@ fn item_command(kind: CommandKind) -> Option<Command> {
         | CommandKind::JudgeRisk
         | CommandKind::SpotPick
         | CommandKind::SpotFinding
+        | CommandKind::LeapDraw
+        | CommandKind::LeapAnswer
         | CommandKind::RecordReview
         | CommandKind::SkipReviews
         | CommandKind::FollowUpTake
@@ -2488,6 +2490,103 @@ fn a_spot_finding_citing_a_finding_about_merged_work_reworks_only_what_it_is_abo
         let h = h.must(spot_finding(pick, about, "Read again what M-1 found."));
         let added = *h.state.items.last().unwrap().0;
         assert_eq!(h.state.items[&added].reworks, reworks, "{about:?}");
+        h
+    });
+    assert_eq!(State::fold(&h.log).unwrap(), h.state);
+}
+
+/// A leap into the code of P-1 by `by`, of one place.
+fn leap(by: Actor) -> Command {
+    Command::LeapDraw {
+        by,
+        phase: PhaseId(1),
+        tip: CommitHash("abc".into()),
+        places: t("1. a place"),
+        count: 1,
+    }
+}
+
+/// The person's answer at place 1 of the leap `draw`, about `about`.
+fn leap_answer(by: Actor, draw: u64, about: Option<ItemId>) -> Command {
+    Command::LeapAnswer {
+        by,
+        phase: PhaseId(1),
+        draw,
+        place: 1,
+        about,
+        goal: t("The function reads its input twice."),
+        checks: vec![],
+    }
+}
+
+#[test]
+fn a_leap_and_its_answer_are_the_persons_alone() {
+    let h = with_phase_and_item();
+    assert_eq!(
+        h.answer(&leap(Actor::Agent(agent("wren")))),
+        Err(Refusal::LeapIsForThePerson)
+    );
+    let h = h.must(leap(Actor::Person));
+    let draw = h.log.last().unwrap().seq;
+    assert_eq!(h.state.leaps[&PhaseId(1)], vec![draw]);
+    assert_eq!(
+        h.answer(&leap_answer(Actor::Agent(agent("wren")), draw, None)),
+        Err(Refusal::LeapIsForThePerson)
+    );
+    assert_eq!(State::fold(&h.log).unwrap(), h.state);
+}
+
+#[test]
+fn a_leap_answer_names_a_leap_of_the_open_phase() {
+    let h = with_phase_and_item();
+    assert_eq!(
+        h.answer(&leap_answer(Actor::Person, 1, None)),
+        Err(Refusal::NotALeap(1))
+    );
+    let h = h.must(leap(Actor::Person));
+    let draw = h.log.last().unwrap().seq;
+    let elsewhere = Command::LeapAnswer {
+        by: Actor::Person,
+        phase: PhaseId(2),
+        draw,
+        place: 1,
+        about: None,
+        goal: t("The function reads its input twice."),
+        checks: vec![],
+    };
+    assert_eq!(
+        h.answer(&elsewhere),
+        Err(Refusal::LeapPhaseChanged(PhaseId(2)))
+    );
+}
+
+#[test]
+fn a_leap_answer_adds_its_item_where_a_spot_finding_would() {
+    // About no item, the backlog; about a phase item, the phase, and a
+    // rework of it where it has merged; each recorded as the leap's.
+    let h = findings_sent().must(leap(Actor::Person));
+    let draw = h.log.last().unwrap().seq;
+    let h = [
+        (None, None, None),
+        (Some(ItemId(2)), Some(PhaseId(1)), None),
+        (Some(ItemId(1)), Some(PhaseId(1)), Some(ItemId(1))),
+    ]
+    .into_iter()
+    .fold(h, |h, (about, phase, reworks)| {
+        let h = h.must(leap_answer(Actor::Person, draw, about));
+        let added = *h.state.items.last().unwrap().0;
+        assert_eq!(h.state.items[&added].phase, phase, "{about:?}");
+        assert_eq!(h.state.items[&added].reworks, reworks, "{about:?}");
+        assert_eq!(
+            h.log.last().unwrap().structure,
+            Structure::LeapFinding {
+                phase: PhaseId(1),
+                draw,
+                place: 1,
+                item: added,
+                about,
+            }
+        );
         h
     });
     assert_eq!(State::fold(&h.log).unwrap(), h.state);

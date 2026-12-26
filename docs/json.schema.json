@@ -1622,6 +1622,16 @@
           "type": "string"
         },
         {
+          "const": "LeapDraw",
+          "description": "The person drawing places in the code to read.",
+          "type": "string"
+        },
+        {
+          "const": "LeapAnswer",
+          "description": "The person saying what is wrong at a place a leap drew.",
+          "type": "string"
+        },
+        {
           "const": "RecordReview",
           "description": "An auditor recording a review of one kind over the phase.",
           "type": "string"
@@ -2594,6 +2604,21 @@
       ],
       "type": "object"
     },
+    "FoundItem": {
+      "properties": {
+        "goal": {
+          "type": "string"
+        },
+        "item": {
+          "$ref": "#/$defs/ItemId"
+        }
+      },
+      "required": [
+        "item",
+        "goal"
+      ],
+      "type": "object"
+    },
     "Graph": {
       "description": "What waits on what.",
       "properties": {
@@ -3545,6 +3570,50 @@
       ],
       "type": "object"
     },
+    "LastChange": {
+      "description": "The commit that last changed a place, and the item whose work it is.",
+      "properties": {
+        "commit": {
+          "type": "string"
+        },
+        "goal": {
+          "description": "That item's goal; null where `item` is.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ItemId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The merged item whose work the commit is; null where it is no\nitem's."
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PhaseId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "That item's phase; null where `item` is or it has none."
+        }
+      },
+      "required": [
+        "commit",
+        "item",
+        "goal",
+        "phase"
+      ],
+      "type": "object"
+    },
     "LastLine": {
       "description": "The last line of a run that stopped, as a stopped seat's line shows\nit.",
       "properties": {
@@ -3560,6 +3629,217 @@
       "required": [
         "text",
         "own_words"
+      ],
+      "type": "object"
+    },
+    "Leap": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LeapDrawn"
+        },
+        {
+          "$ref": "#/$defs/LeapAnswered"
+        }
+      ],
+      "description": "`ris leap`: a leap drawn, or the person's answer at one of its places."
+    },
+    "LeapAnswered": {
+      "description": "The person's answer at a place of a leap: the item it added, and\nwhat spot checks found at the same place, given only now so that\nthe two readings can be compared.",
+      "properties": {
+        "about": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ItemId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "draw": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "goal": {
+          "type": "string"
+        },
+        "item": {
+          "$ref": "#/$defs/ItemId"
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PhaseId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The open phase where the item went into it; null for the backlog."
+        },
+        "place": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "spot": {
+          "items": {
+            "$ref": "#/$defs/SpotReading"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "goal",
+        "draw",
+        "place",
+        "item",
+        "about",
+        "phase",
+        "spot"
+      ],
+      "type": "object"
+    },
+    "LeapDrawn": {
+      "description": "A leap drawn: the places, at the commit they were read at.",
+      "properties": {
+        "commit": {
+          "type": "string"
+        },
+        "draw": {
+          "description": "The leap's number, the event that recorded it, as an answer\nnames it with `--draw`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "phase": {
+          "$ref": "#/$defs/PhaseId"
+        },
+        "places": {
+          "items": {
+            "$ref": "#/$defs/LeapPlace"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "phase",
+        "draw",
+        "commit",
+        "places"
+      ],
+      "type": "object"
+    },
+    "LeapPlace": {
+      "description": "One place of a leap, with what ris holds about it.",
+      "properties": {
+        "changed": {
+          "type": "boolean"
+        },
+        "code": {
+          "description": "The function's lines, `start` to `end`, at the leap's commit,\neach ending in a newline.",
+          "type": "string"
+        },
+        "dependents": {
+          "description": "How many other files on the map have an edge to the file.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "end": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "function": {
+          "type": "string"
+        },
+        "last_changed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LastChange"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The commit that last changed one of its lines; null where git\nnames none."
+        },
+        "path": {
+          "type": "string"
+        },
+        "place": {
+          "description": "Its number in the leap, from 1, as an answer names it with\n`--place`.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "risk": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Risk"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How closely the file's change should be read, as `ris map` gives\nit; null for a file the phase did not change."
+        },
+        "spot_picks": {
+          "description": "The spot checks, of any phase, that drew this function, by pick;\nempty where none has. What they found is given with the answer.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "start": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "place",
+        "path",
+        "function",
+        "start",
+        "end",
+        "changed",
+        "code",
+        "last_changed",
+        "risk",
+        "dependents",
+        "spot_picks"
+      ],
+      "type": "object"
+    },
+    "LeapTotals": {
+      "description": "The person's leaps in a phase.",
+      "properties": {
+        "draws": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "items": {
+          "description": "The items the person's answers added.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "places": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "draws",
+        "places",
+        "items"
       ],
       "type": "object"
     },
@@ -4934,6 +5214,10 @@
         "largest_prompt": {
           "$ref": "#/$defs/RunSizes"
         },
+        "leaps": {
+          "$ref": "#/$defs/LeapTotals",
+          "description": "The person's leaps in the phase, and the items their answers\nadded."
+        },
         "phase": {
           "$ref": "#/$defs/PhaseId"
         },
@@ -5015,6 +5299,7 @@
         "phase",
         "reviews",
         "spot_check_review",
+        "leaps",
         "review_items",
         "items",
         "totals",
@@ -5917,6 +6202,39 @@
           "const": "no_open_phase",
           "description": "The command needs an open phase and there is none.",
           "type": "string"
+        },
+        {
+          "const": "leap_is_for_the_person",
+          "description": "A leap is the person's: it puts code before them to read.",
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A leap was drawn for this phase, which is no longer the open one.",
+          "properties": {
+            "leap_phase_changed": {
+              "$ref": "#/$defs/PhaseId"
+            }
+          },
+          "required": [
+            "leap_phase_changed"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "No leap of the open phase was drawn at this event.",
+          "properties": {
+            "not_a_leap": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "not_a_leap"
+          ],
+          "type": "object"
         },
         {
           "const": "phase_already_open",
@@ -8355,6 +8673,33 @@
       ],
       "type": "object"
     },
+    "SpotReading": {
+      "description": "A spot check that drew a place, and what its findings there added.",
+      "properties": {
+        "found": {
+          "description": "Empty where it found nothing there.",
+          "items": {
+            "$ref": "#/$defs/FoundItem"
+          },
+          "type": "array"
+        },
+        "pick": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "seat": {
+          "$ref": "#/$defs/AgentName",
+          "description": "The auditor seat that drew it."
+        }
+      },
+      "required": [
+        "pick",
+        "seat",
+        "found"
+      ],
+      "type": "object"
+    },
     "SpotTotals": {
       "properties": {
         "items": {
@@ -9831,6 +10176,79 @@
             "event",
             "phase",
             "pick",
+            "place",
+            "item",
+            "about"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The person leapt into the code of `phase`'s tree at `tip`: the\n`count` places drawn are in the scanned text field `places`, as\na spot check's are.",
+          "properties": {
+            "count": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "event": {
+              "const": "leap_drawn",
+              "type": "string"
+            },
+            "phase": {
+              "$ref": "#/$defs/PhaseId"
+            },
+            "tip": {
+              "$ref": "#/$defs/CommitHash"
+            }
+          },
+          "required": [
+            "event",
+            "phase",
+            "tip",
+            "count"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The person said what is wrong at numbered `place` of the leap\n`draw`, and `item` was added for it; `about` is the phase item\nit bears on, or none for a finding that went to the backlog.",
+          "properties": {
+            "about": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ItemId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "draw": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "event": {
+              "const": "leap_finding",
+              "type": "string"
+            },
+            "item": {
+              "$ref": "#/$defs/ItemId"
+            },
+            "phase": {
+              "$ref": "#/$defs/PhaseId"
+            },
+            "place": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "event",
+            "phase",
+            "draw",
             "place",
             "item",
             "about"
@@ -11452,6 +11870,9 @@
     "data.item_supersede": {
       "$ref": "#/$defs/Superseded"
     },
+    "data.leap": {
+      "$ref": "#/$defs/Leap"
+    },
     "data.log": {
       "$ref": "#/$defs/Event"
     },
@@ -11687,6 +12108,9 @@
             },
             {
               "$ref": "#/$defs/data.audit"
+            },
+            {
+              "$ref": "#/$defs/data.leap"
             },
             {
               "$ref": "#/$defs/data.action_raise"

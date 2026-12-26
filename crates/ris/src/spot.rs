@@ -5,7 +5,7 @@ use ris_core::event::Structure;
 use ris_core::ids::PhaseId;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema, PartialEq, Eq)]
 pub struct Place {
@@ -21,20 +21,34 @@ pub fn recorded(l: &Loaded, pick: u64) -> Result<Vec<Place>, CliError> {
         .map_err(|_| CliError::Other(format!("locations for spot check {pick} are unavailable")))
 }
 
+/// The numbered `place`, from 1, of the places of `drawn` (`the pick`,
+/// `the leap`), for a finding there. Refused where it has no such
+/// place, and where the phase changed the place's file and `about`
+/// names no phase item: such a finding bears on the phase's work.
+pub fn finding_at<'a>(
+    places: &'a [Place],
+    place: usize,
+    about: Option<ris_core::ids::ItemId>,
+    drawn: &str,
+) -> Result<&'a Place, CliError> {
+    let entry = place
+        .checked_sub(1)
+        .and_then(|i| places.get(i))
+        .ok_or_else(|| CliError::Other(format!("choose a numbered place in {drawn}")))?;
+    if entry.changed && about.is_none() {
+        return Err(CliError::Other(
+            "a finding in the change set needs --about I-n naming the phase item it bears on"
+                .into(),
+        ));
+    }
+    Ok(entry)
+}
+
+/// An auditor's spot check of `phase`: the commit drawn at, and the
+/// configured number of places, none of them a function an earlier
+/// pick of the phase holds.
 pub fn draw(p: &Project, l: &Loaded, phase: PhaseId) -> Result<(String, Vec<Place>), CliError> {
-    let range = crate::map::range(p, l, Some(phase))?;
-    // Tests are tracked source too; the map ordinarily hides them.
-    let config = crate::config::MapConfig {
-        tests: Vec::new(),
-        ..p.config.map.clone()
-    };
-    let (map, tree) = crate::map::read(&p.work, &config, &BTreeMap::new(), &range)?;
-    let changed = map
-        .nodes
-        .iter()
-        .filter(|node| node.changed())
-        .map(|n| n.path.as_str())
-        .collect();
+    let survey = survey(p, l, phase)?;
     let seen = l
         .state
         .spot_picks
@@ -47,15 +61,62 @@ pub fn draw(p: &Project, l: &Loaded, phase: PhaseId) -> Result<(String, Vec<Plac
         .flatten()
         .map(|p| (p.path, p.function))
         .collect();
-    let seed = getrandom::u64()
-        .map_err(|e| CliError::Other(format!("cannot seed the spot check: {e}")))?;
-    Ok((
-        range.tip,
-        choose(&tree, &changed, &seen, &p.config.spot_check, seed),
-    ))
+    let places = choose(
+        &survey.tree,
+        &survey.changed(),
+        &seen,
+        &p.config.spot_check,
+        seed()?,
+    );
+    Ok((survey.tip, places))
 }
 
-fn choose(
+/// What a draw reads of `phase`: the map of its change set, with the
+/// judgements auditors recorded, and the tracked source at its tip.
+pub struct Survey {
+    pub tip: String,
+    pub map: crate::schema::Map,
+    pub tree: crate::map::Tree,
+}
+
+impl Survey {
+    /// The paths of the files the phase changed.
+    pub fn changed(&self) -> BTreeSet<&str> {
+        self.map
+            .nodes
+            .iter()
+            .filter(|node| node.changed())
+            .map(|n| n.path.as_str())
+            .collect()
+    }
+}
+
+/// [`Survey`] of `phase`, read from the project's checkout.
+pub fn survey(p: &Project, l: &Loaded, phase: PhaseId) -> Result<Survey, CliError> {
+    let range = crate::map::range(p, l, Some(phase))?;
+    // Tests are tracked source too; the map ordinarily hides them.
+    let config = crate::config::MapConfig {
+        tests: Vec::new(),
+        ..p.config.map.clone()
+    };
+    let judged = crate::map::judgements(l, Some(phase));
+    let (map, tree) = crate::map::read(&p.work, &config, &judged, &range)?;
+    Ok(Survey {
+        tip: range.tip,
+        map,
+        tree,
+    })
+}
+
+/// A random seed for a draw.
+pub fn seed() -> Result<u64, CliError> {
+    getrandom::u64().map_err(|e| CliError::Other(format!("cannot seed the draw: {e}")))
+}
+
+/// Up to `config.count` places of `tree` in `config.scope`, none of
+/// them a function `seen` holds, drawn by the sequence `seed` gives: the
+/// same seed gives the same places.
+pub fn choose(
     tree: &crate::map::Tree,
     changed: &BTreeSet<&str>,
     seen: &BTreeSet<(String, String)>,

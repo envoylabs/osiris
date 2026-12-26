@@ -781,6 +781,102 @@ pub struct SpotTotals {
     pub items: usize,
 }
 
+/// `ris leap`: a leap drawn, or the person's answer at one of its places.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum Leap {
+    Drawn(LeapDrawn),
+    Answered(LeapAnswered),
+}
+
+/// A leap drawn: the places, at the commit they were read at.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct LeapDrawn {
+    pub phase: PhaseId,
+    /// The leap's number, the event that recorded it, as an answer
+    /// names it with `--draw`.
+    pub draw: u64,
+    pub commit: String,
+    pub places: Vec<LeapPlace>,
+}
+
+/// One place of a leap, with what ris holds about it.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct LeapPlace {
+    /// Its number in the leap, from 1, as an answer names it with
+    /// `--place`.
+    pub place: usize,
+    #[serde(flatten)]
+    pub at: crate::spot::Place,
+    /// The function's lines, `start` to `end`, at the leap's commit,
+    /// each ending in a newline.
+    pub code: String,
+    /// The commit that last changed one of its lines; null where git
+    /// names none.
+    pub last_changed: Option<LastChange>,
+    /// How closely the file's change should be read, as `ris map` gives
+    /// it; null for a file the phase did not change.
+    pub risk: Option<crate::map::Risk>,
+    /// How many other files on the map have an edge to the file.
+    pub dependents: usize,
+    /// The spot checks, of any phase, that drew this function, by pick;
+    /// empty where none has. What they found is given with the answer.
+    pub spot_picks: Vec<u64>,
+}
+
+/// The commit that last changed a place, and the item whose work it is.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct LastChange {
+    pub commit: String,
+    /// The merged item whose work the commit is; null where it is no
+    /// item's.
+    pub item: Option<ItemId>,
+    /// That item's goal; null where `item` is.
+    pub goal: Option<String>,
+    /// That item's phase; null where `item` is or it has none.
+    pub phase: Option<PhaseId>,
+}
+
+/// The person's answer at a place of a leap: the item it added, and
+/// what spot checks found at the same place, given only now so that
+/// the two readings can be compared.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct LeapAnswered {
+    pub goal: String,
+    pub draw: u64,
+    pub place: usize,
+    pub item: ItemId,
+    pub about: Option<ItemId>,
+    /// The open phase where the item went into it; null for the backlog.
+    pub phase: Option<PhaseId>,
+    pub spot: Vec<SpotReading>,
+}
+
+/// A spot check that drew a place, and what its findings there added.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct SpotReading {
+    pub pick: u64,
+    /// The auditor seat that drew it.
+    pub seat: AgentName,
+    /// Empty where it found nothing there.
+    pub found: Vec<FoundItem>,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct FoundItem {
+    pub item: ItemId,
+    pub goal: String,
+}
+
+/// The person's leaps in a phase.
+#[derive(Clone, Debug, Serialize, JsonSchema, PartialEq, Eq)]
+pub struct LeapTotals {
+    pub draws: usize,
+    pub places: usize,
+    /// The items the person's answers added.
+    pub items: usize,
+}
+
 /// `ris claim`: the brief.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct Brief {
@@ -2168,6 +2264,7 @@ pub fn commands(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
         ("release", g.subschema_for::<ItemRef>()),
         ("checkpoint take", g.subschema_for::<CheckpointTaken>()),
         ("audit", g.subschema_for::<Audit>()),
+        ("leap", g.subschema_for::<Leap>()),
         ("action raise", g.subschema_for::<ActionRaised>()),
         ("action check", g.subschema_for::<ActionChecked>()),
         ("action done", g.subschema_for::<ActionDone>()),

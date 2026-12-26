@@ -83,7 +83,7 @@ const COMMAND_AREAS: &[(&str, &[&str])] = &[
     ),
     ("talk", &["inbox", "send"]),
     ("read", &["show", "summary", "report", "metrics"]),
-    ("review", &["audit", "map", "ui"]),
+    ("review", &["audit", "map", "leap", "ui"]),
     ("safety", &["scan", "verify"]),
 ];
 
@@ -315,6 +315,30 @@ enum Cmd {
         /// found. Give it once for each.
         #[arg(long, value_name = "ITEM", requires = "review")]
         raised: Vec<ItemId>,
+    },
+    /// The person's own spot check: draw places in the code at random,
+    /// as the spot check draws them, and print each with what ris holds
+    /// about it; with --answer, say what is wrong at one, which ris adds
+    /// as an item, in the open phase about the item --about names or in
+    /// the backlog, then shows what spot checks found at the place.
+    Leap {
+        /// How many places to draw; the spot check's count where not
+        /// given.
+        #[arg(long, value_parser = clap::value_parser!(u16).range(1..), conflicts_with = "answer")]
+        count: Option<u16>,
+        /// What is wrong at a place of a leap, in a line.
+        #[arg(long, requires_all = ["draw", "place"])]
+        answer: Option<String>,
+        /// The leap's number, as `ris leap` printed it.
+        #[arg(long, requires = "answer")]
+        draw: Option<u64>,
+        /// The one-based number of the place in that leap.
+        #[arg(long, requires = "answer")]
+        place: Option<usize>,
+        /// Phase item whose work the answer bears on; needed where the
+        /// phase changed the place's file.
+        #[arg(long, requires = "answer")]
+        about: Option<ItemId>,
     },
     /// Something only the person can do: raise one, or record it done.
     Action {
@@ -1578,6 +1602,14 @@ fn run_as(cli: &Cli, p: Project, actor: &Actor, styling: Styling) -> Result<Outp
             reason,
             ..
         } => cmd::audit::risk(p, actor, path, risk.map(Into::into), reason.as_deref()),
+        Cmd::Leap {
+            answer: Some(goal),
+            draw: Some(draw),
+            place: Some(place),
+            about,
+            ..
+        } => cmd::leap::answer(p, actor, *draw, *place, *about, goal),
+        Cmd::Leap { count, .. } => cmd::leap::draw(p, actor, count.map(usize::from)),
         Cmd::Inbox { all } => cmd::message::inbox(p, actor, *all, styling),
         Cmd::Send {
             to,

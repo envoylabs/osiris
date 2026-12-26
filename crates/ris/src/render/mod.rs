@@ -20,6 +20,7 @@ mod decisions;
 pub mod help;
 pub mod ids;
 pub mod item_calls;
+pub mod leap;
 pub mod merge_line;
 pub mod metrics;
 mod progress;

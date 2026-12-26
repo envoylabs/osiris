@@ -510,6 +510,25 @@ fn every_command_s_real_output_fits_the_committed_schema() {
     r.ok(None, &["verify"]);
     let map = r.ok(None, &["map"]);
     assert_eq!(map["nodes"][0]["path"], "src/lib.rs", "{map}");
+    // The person's leap into the code, and an answer at its place.
+    let leap = r.ok(None, &["leap", "--count", "1"]);
+    assert_eq!(leap["places"][0]["path"], "src/lib.rs", "{leap}");
+    let draw = leap["draw"].to_string();
+    let answered = r.ok(
+        None,
+        &[
+            "leap",
+            "--answer",
+            "too clever",
+            "--draw",
+            &draw,
+            "--place",
+            "1",
+            "--about",
+            "I-1",
+        ],
+    );
+    assert_eq!(answered["about"], "I-1", "{answered}");
     r.ok(None, &["scan", "src"]);
     // The canary is assembled at runtime: the exit scan has no
     // exceptions, so the literal is never in the tree.

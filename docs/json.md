@@ -351,6 +351,19 @@ is `plugins and MCP servers: not named in this tool's output`.
   backlog. The phase report includes sampled place and finding item
   counts under `spot_check`. Phase review includes the recorded picks
   and findings under `spot_checks` and `spot_findings`.
+- `ris leap`, the person's: a leap drawn, `phase`, `draw` (the event
+  number, which an answer gives as `--draw`), `commit` and `places`.
+  Each place gives its one-based number `place`, the fields of a spot
+  check's place (`path`, `function`, `start`, `end`, `changed`), `code`
+  (those lines at `commit`, each ending in a newline), `last_changed`
+  (`commit`, and `item`, `goal` and `phase` of the merged item whose
+  work it is, each null where it is no item's; null where git blames no
+  commit), `risk` as the map gives the file, null for a file the phase
+  did not change, `dependents`, and `spot_picks`, the picks of any
+  phase that drew the function. `ris leap --answer` returns `goal`,
+  `draw`, `place`, the new `item`, `about`, `phase` (null for the
+  backlog) and `spot`: each pick that drew the place, with `pick`,
+  `seat` and `found`, the `item` and `goal` its findings there added.
 - `ris status`: `follow_ups`, how many taken decisions wait for a
   follow-up, as the phase state counts them; `reviews`, the auditor's
   three reviews of the open phase as `phase_state` gives them in `ris
@@ -1017,7 +1030,9 @@ or skipped. `spot_check_review` is the spot check as one more such row,
 with kind `spot_check`: done, with the seat that recorded it; skipped at
 the close; or neither, for a phase still open or one closed with the
 spot check off. The spot check follows no skill, so its row's `skill`
-holds the words `spot check`, which `ris skill` does not take. The
+holds the words `spot check`, which `ris skill` does not take.
+`leaps` counts the person's leaps in the phase: `draws`, the `places`
+they drew and the `items` their answers added. The
 `review_items` rows link each item to the kinds that
 raised it and report its current state. Usage notes identify incomplete reports. Omitting
 the ID selects the open phase or the most recently closed phase.
