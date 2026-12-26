@@ -278,8 +278,8 @@ is `plugins and MCP servers: not named in this tool's output`.
   is to attach again for an auditor's failed reading, in the order of
   `messages`, each its `decision`, `finding` (the message that carried
   the reading's finding) and `next`, the words the text gives under
-  that message, ending in `ris decision explain D-n` (left out where
-  there is none);
+  that message, holding the command that attaches the case again,
+  `ris decision explain D-n` (left out where there is none);
   `messages`, every message sent to it, oldest first; `current`, the
   ids of those that are current, newest first: about an item not yet
   merged, retired or superseded, or sent since the open phase opened;
@@ -710,8 +710,8 @@ is `plugins and MCP servers: not named in this tool's output`.
   attach the case again, while the decision is in the person's queue
   and has no case attached since the reading; once the case is
   attached again or the decision leaves the queue, no such line; its
-  JSON gives the same, under `case_again`. A finding sent before `finding` was recorded keeps that line in its
-  body. A reading is of the case the decision had: once a
+  JSON gives the same, under `case_again`. A finding sent before
+  `finding` was recorded keeps that line in its body. A reading is of the case the decision had: once a
   `decision_explained` follows it, the decision is unread again. The
   refusals: `{"read_is_of_a_seats_decision": "D-n"}` (the person raised
   it), `{"read_own_decision": "D-n"}`, `{"no_case_to_read": "D-n"}`,

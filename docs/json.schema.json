@@ -1112,7 +1112,7 @@
           "description": "The message that carried the reading's finding."
         },
         "next": {
-          "description": "In words, ending in the command that attaches the case again,\nas the text gives it under the finding.",
+          "description": "In words, holding the command that attaches the case again,\nas the text gives it under the finding.",
           "type": "string"
         }
       },

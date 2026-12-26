@@ -428,7 +428,7 @@ pub struct CaseAgain {
     pub decision: DecisionId,
     /// The message that carried the reading's finding.
     pub finding: MessageId,
-    /// In words, ending in the command that attaches the case again,
+    /// In words, holding the command that attaches the case again,
     /// as the text gives it under the finding.
     pub next: String,
 }
