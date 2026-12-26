@@ -711,8 +711,9 @@ is `plugins and MCP servers: not named in this tool's output`.
   and has no case attached since the reading; once the case is
   attached again or the decision leaves the queue, no such line; its
   JSON gives the same, under `case_again`. A finding sent before
-  `finding` was recorded keeps that line in its body. A reading is of the case the decision had: once a
-  `decision_explained` follows it, the decision is unread again. The
+  `finding` was recorded keeps that line in its body. A reading is of
+  the case the decision had: once a `decision_explained` follows it,
+  the decision is unread again. The
   refusals: `{"read_is_of_a_seats_decision": "D-n"}` (the person raised
   it), `{"read_own_decision": "D-n"}`, `{"no_case_to_read": "D-n"}`,
   `{"failed_reading_names_no_point": "D-n"}`, and
