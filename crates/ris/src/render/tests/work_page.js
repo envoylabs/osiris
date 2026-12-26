@@ -49,8 +49,14 @@ function __expand(path) {
 // with `type` fired there (a `click`, a `mousemove`). False where they
 // write the word nowhere.
 function __pointWord(ids, word, type) {
-  var leaves = [].concat.apply([], ids.map(function (id) {
-    var el = document.getElementById(id);
+  return __pointIn(ids.map(function (id) { return document.getElementById(id); }), word, type);
+}
+
+// The pointer on the word `word` where the elements `els` (each with
+// what is drawn in it, in turn) first write it, at the word's middle,
+// with `type` fired there. False where they write the word nowhere.
+function __pointIn(els, word, type) {
+  var leaves = [].concat.apply([], els.map(function (el) {
     return [el].concat(el.all());
   })).filter(function (e) {
     return e.childNodes.length === 0 && e.textContent.indexOf(word) >= 0;
@@ -58,6 +64,34 @@ function __pointWord(ids, word, type) {
   if (leaves.length === 0) { return false; }
   __pointAt(leaves[0], leaves[0].textContent.indexOf(word) + Math.floor(word.length / 2), type);
   return true;
+}
+
+// The first row that opens (one with the class `opens`) in the element
+// `id` and what is drawn in it, with its key: `{ row, key }`, or null
+// where it has none.
+function __openingRow(id) {
+  var rows = document.getElementById(id).having("opens");
+  return rows.length === 0 ? null : { row: rows[0], key: rows[0].getAttribute("data-key") };
+}
+
+// Whether the row that opens what `key` names is open, as its
+// `aria-expanded` says; null where no row in the element `id` has it.
+function __rowOpen(id, key) {
+  var rows = document.getElementById(id).having("opens").filter(function (r) {
+    return r.getAttribute("data-key") === key;
+  });
+  return rows.length === 0 ? null : rows[0].getAttribute("aria-expanded") === "true";
+}
+
+// The pointer on the id `word` where the first row that opens in the
+// element `id` writes it, with a click there; or, where `word` is null,
+// a click on the row itself, away from any text. The key of the row
+// clicked, or null where there is none or it writes no such word.
+function __clickInRow(id, word) {
+  var at = __openingRow(id);
+  if (at === null) { return null; }
+  if (word === null) { __fire(at.row, "click", { clientX: 0, clientY: 0 }); return at.key; }
+  return __pointIn([at.row], word, "click") ? at.key : null;
 }
 
 // What a reader sees of the pane that shows the record an id names.

@@ -3569,6 +3569,50 @@ fn the_record_closes_by_a_key_or_its_button_and_another_id_swaps_it() {
     assert_eq!(record(&page)["hidden"], true);
 }
 
+/// A click on an id in a row that opens shows the id's record and
+/// leaves the row as it was, open or closed; a click on the row away
+/// from its id still opens it, and closes it again.
+#[test]
+fn a_click_on_an_id_in_a_row_that_opens_leaves_the_row_as_it_was() {
+    let page = open_naming();
+    let in_row = |word: Option<&str>| -> String {
+        let key = read(
+            &page,
+            &format!("JSON.stringify(__clickInRow('page', {}))", json!(word)),
+        );
+        key.as_str()
+            .expect("the page has a row that opens and it writes the id")
+            .to_owned()
+    };
+    let open = |key: &str| {
+        read(
+            &page,
+            &format!("JSON.stringify(__rowOpen('page', {key:?}))"),
+        )
+    };
+    let key = in_row(Some("I-1"));
+    assert_eq!(record(&page)["id"], "I-1");
+    assert_eq!(
+        open(&key),
+        json!(false),
+        "the click on its id leaves the row closed"
+    );
+    page.act("__key('Escape');");
+
+    assert_eq!(in_row(None), key);
+    assert_eq!(open(&key), json!(true), "a click on the row opens it");
+    assert_eq!(record(&page)["hidden"], true, "and opens no record");
+    assert_eq!(in_row(Some("I-1")), key);
+    assert_eq!(record(&page)["id"], "I-1");
+    assert_eq!(
+        open(&key),
+        json!(true),
+        "the click on its id leaves the row open"
+    );
+    assert_eq!(in_row(None), key);
+    assert_eq!(open(&key), json!(false));
+}
+
 /// When the window has read the records again, the page asks again for
 /// the record the open pane shows and shows what the window holds now,
 /// and a record it no longer holds is said to be gone. With the pane

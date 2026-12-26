@@ -10,7 +10,8 @@
 // again for the record it shows when that changes. A click on another
 // id, in a view or in the pane, shows its record in place of the first;
 // Escape and the pane's button close it. Only a click opens one: the
-// pointer passing over an id shows nothing.
+// pointer passing over an id shows nothing. A click on an id opens its
+// record and does nothing else where it falls.
 //
 // Which id was clicked is read from where the click fell in the text
 // the browser gives for that point (`caretRangeFromPoint`, or
@@ -92,14 +93,19 @@ function idAt(text, offset) {
     return null;
   };
 
+  // A click on an id does that and nothing else: the page listens before
+  // the elements below it (the capture phase) and stops the click there,
+  // so a row that opens, or picks what it writes, is left as it was. The
+  // rest of such a row still opens it.
   document.addEventListener("click", function (event) {
     var t = event.target;
     if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) { return; }
     var at = clicked(event);
     var word = at === null ? null : idAt(at.text, at.offset);
     if (word === null) { return; }
+    event.stopPropagation();
     ask(word, function (held) { if (held !== null) { show(held.id, held); } });
-  });
+  }, true);
   byId("record-close").addEventListener("click", function () { asks += 1; show(null, null); });
   // Escape closes the pane before anything below it takes the key, so
   // the map's diff pane stays open behind it.
