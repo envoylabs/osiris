@@ -652,9 +652,7 @@ fn start_once(
     // started, the run ends itself with its agent when the log has the
     // seat brought down at once (`ris down --now`, `ris::process`).
     let lock_path = ris::status::run_lock_file(p, seat);
-    if let Some(runs) = lock_path.parent() {
-        std::fs::create_dir_all(runs)?;
-    }
+    ris::parent_dir::made(&lock_path)?;
     let Some(held) = ris::lock::own(&lock_path)? else {
         return Err(CliError::Other(format!(
             "{seat}'s run lock is held by another process"

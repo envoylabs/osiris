@@ -208,9 +208,7 @@ pub fn place(root: &Path, cfg: &InstallConfig, staged: Staged) -> Result<String,
 /// Record the build of `full` as failed, so it is not retried on every
 /// command, and the error that says so.
 fn failed(paths: &Paths, full: &str, e: &str) -> CliError {
-    if let Some(parent) = paths.failed.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
+    let _ = crate::parent_dir::made(&paths.failed);
     let _ = fs::write(&paths.failed, format!("{full}\n"));
     CliError::Other(format!(
         "could not install the build of {}: {e}\n  next: fix the build on the phase branch, then `ris install`",
