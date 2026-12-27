@@ -44,11 +44,16 @@ seat's. Never set `RIS_SEAT` in your profile.
 ## 1. Install and initialise
 
 ```sh
-cargo install --path crates/ris        # from the osiris repository
-                                       # --features window: `ris ui` and `ris map` in a native window
+cargo install --locked --path crates/ris   # from the osiris repository
+                                           # --features window: `ris ui` and `ris map` in a native window
 cd your-repo
 ris init --local
 ```
+
+`--locked` builds with the dependency versions in the repository's
+`Cargo.lock`, the ones its checks ran on. Without it `cargo install`
+leaves the lock file aside and takes the newest version of each
+dependency that the manifests allow.
 
 `--local` leaves nothing tracked: `.osiris/` and `CLAUDE.local.md` are
 listed in `.git/info/exclude`, which git never commits, and the rules

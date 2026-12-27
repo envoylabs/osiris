@@ -103,6 +103,10 @@ pub(crate) mod written;
 pub(crate) mod scratch;
 
 #[cfg(test)]
+#[path = "tests/release.rs"]
+mod release;
+
+#[cfg(test)]
 #[path = "tests/git_apart.rs"]
 pub(crate) mod git_apart;
 

@@ -17,7 +17,7 @@ rules hold throughout:
 ## 1. Preconditions
 
 1. `ris --version` works. If not, stop: the person installs it from the
-   osiris repository with `cargo install --path crates/ris`.
+   osiris repository with `cargo install --locked --path crates/ris`.
 2. In the repository root, if there is no `.osiris/`, run
    `ris init --local`. Then `git status --porcelain` must print
    nothing; if it prints anything, stop and tell the person. Show them

@@ -27,7 +27,7 @@ is queued for the review. Design: `DESIGN.md`.
 ## Quickstart
 
 ```
-cargo install --path crates/ris          # --features window: `ris ui` and the map in a native window
+cargo install --locked --path crates/ris # --features window: `ris ui` and the map in a native window
 export RIS_AGENT=person                  # you; agents get their seat's name
 cd your-repo && ris init --local         # nothing tracked changes
 # .osiris/config.toml: the denylist, the seats, what agents may do
