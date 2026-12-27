@@ -5,9 +5,10 @@ use ris_core::ids::ItemId;
 
 use crate::schema::ItemDepends;
 
-/// The item and what it now depends on; then, where a dependency has
-/// not merged, what it waits on; then, where a seat holds it, what that
-/// seat does next.
+/// The item and every item it now depends on, those it depended on
+/// before with those just added; then, where a dependency has not
+/// merged, what it waits on; then, where a seat holds it, what that seat
+/// does next.
 pub fn recorded(r: &ItemDepends) -> String {
     let item = r.item;
     let waits = (!r.waiting_on.is_empty()).then(|| {
@@ -24,7 +25,7 @@ pub fn recorded(r: &ItemDepends) -> String {
     let next = r.holder.as_ref().map(|holder| {
         format!("  next: {holder} holds it, and releases it with `ris release {item}`")
     });
-    std::iter::once(format!("{item} depends on {}", listed(&r.added)))
+    std::iter::once(format!("{item} depends on {}", listed(&r.depends_on)))
         .chain(waits)
         .chain(next)
         .collect::<Vec<_>>()
