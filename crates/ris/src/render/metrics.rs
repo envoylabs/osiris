@@ -497,7 +497,12 @@ fn phase_metrics(l: &Loaded, phase: PhaseId) -> PhaseMetrics {
     let growth = super::growth::growth(l, phase, tally(phase));
     let cost_before = before(l, phase).map(|before| CostBefore {
         phase: before,
-        cost: cost::of(l, before, tally(before).merged),
+        cost: cost::of(
+            l,
+            before,
+            tally(before).merged,
+            crate::seats_running::of(&l.log, before).running_ms(),
+        ),
     });
     phase_of_items(l, phase, &items_of(l, phase), counts, growth, cost_before)
 }
@@ -606,7 +611,8 @@ fn phase_of_items(
     growth: Growth,
     cost_before: Option<CostBefore>,
 ) -> PhaseMetrics {
-    let cost = cost::of(l, phase, growth.tally.merged);
+    let seats = crate::seats_running::of(&l.log, phase);
+    let cost = cost::of(l, phase, growth.tally.merged, seats.running_ms());
     let ((to_done_ms, to_done_covers), (to_merge_ms, to_merge_covers)) =
         to_done_and_merge(l, items);
     let totals = Totals {
@@ -665,7 +671,6 @@ fn phase_of_items(
         .keys()
         .map(|run| reports.get(run).and_then(|(_, u)| u.largest_prompt))
         .collect();
-    let seats = crate::seats_running::of(&l.log, phase);
     PhaseMetrics {
         by_seats_running: seats.by_seats_running,
         waiting_to_merge: seats.waiting_to_merge,

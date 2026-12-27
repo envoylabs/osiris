@@ -797,6 +797,39 @@ fn limits_phase() -> Loaded {
     ])
 }
 
+/// A stop that records that its run ended on a usage limit and no time
+/// of reset, as one whose tool gave no single instant does, is a stop on
+/// a limit for the restarts as it is for the cost lines: the start at a
+/// reset after it is a restart. A stop that records that its run did not
+/// end on one is not, whatever follows it.
+#[test]
+fn a_start_at_a_reset_after_a_stop_on_a_limit_with_no_time_is_a_restart() {
+    let stopped = |seat: &str, usage_limit| Structure::RunStopped {
+        seat: AgentName(seat.into()),
+        status: Some(1),
+        resets_at: None,
+        ended_at: None,
+        held_back_until: None,
+        unreachable: false,
+        usage_limit: Some(usage_limit),
+    };
+    let l = loaded(vec![
+        Structure::PhaseOpened { phase: PhaseId(1) },
+        run_started("rook", &[], false),
+        stopped("rook", true),
+        run_started("rook", &[], true),
+        run_started("heron", &[], false),
+        stopped("heron", false),
+        run_started("heron", &[], true),
+    ]);
+    let m = phase_metrics(&l, PhaseId(1));
+    assert_eq!(m.usage_limits.restarts, 1);
+    assert_eq!(
+        m.cost.ended_on_limit,
+        BTreeMap::from([(AgentName("rook".into()), 1)])
+    );
+}
+
 #[test]
 fn a_phase_counts_its_restarts_at_a_reset_its_checkpoints_and_its_items_passed_on() {
     let limits = phase_metrics(&limits_phase(), PhaseId(1)).usage_limits;
@@ -823,6 +856,14 @@ fn a_phase_counts_its_restarts_at_a_reset_its_checkpoints_and_its_items_passed_o
             ],
             held_back: BTreeMap::new(),
         }
+    );
+    // The cost lines count the same stop, rook's, as ended on a limit:
+    // the restarts and they read a stop by one function.
+    assert_eq!(
+        phase_metrics(&limits_phase(), PhaseId(1))
+            .cost
+            .ended_on_limit,
+        BTreeMap::from([(AgentName("rook".into()), 1)])
     );
     // The JSON and the text say the same.
     let out = phase(&limits_phase(), PhaseId(1));

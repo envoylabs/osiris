@@ -1,6 +1,6 @@
 //! What a phase cost, in the few figures its measurements open with:
-//! its spend, the spend, the runs and the agent time for each merge,
-//! whose spend it was by model and by seat, how much of its tokens were
+//! its spend, the spend, the runs and the writing seats' agent time for
+//! each merge, whose spend it was by model and by seat, how much of its tokens were
 //! cache reads, and how many of its runs ended on a usage limit. Each is
 //! worked out from the events the log records for the phase's runs: a
 //! run's usage report, its stop, and the merges made beside them.
@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 
 use itertools::Itertools;
-use ris_core::event::{Event, Structure};
+use ris_core::event::Event;
 use ris_core::ids::{AgentName, PhaseId};
 use ris_core::primitives::RunUsage;
 
@@ -34,8 +34,10 @@ type Spent<'a> = Vec<(Option<&'a str>, u64)>;
 /// it says of a cost.
 type Figure = (&'static str, fn(&Cost) -> String);
 
-/// What `phase` cost, `merged` being the merges its tally counts.
-pub(super) fn of(l: &Loaded, phase: PhaseId, merged: usize) -> Cost {
+/// What `phase` cost, `merged` being the merges its tally counts and
+/// `running_ms` the time its writing seats had a run going
+/// (`crate::seats_running::Figures::running_ms`).
+pub(super) fn of(l: &Loaded, phase: PhaseId, merged: usize, running_ms: u64) -> Cost {
     let during: Vec<&Event> = during(&l.log, phase).collect();
     let runs = runs_of(&during);
     let reports = usage_reports(l);
@@ -54,11 +56,6 @@ pub(super) fn of(l: &Loaded, phase: PhaseId, merged: usize) -> Cost {
         .filter_map(|run| tokens_of(&reports, run))
         .collect();
     let stops = stops(&during);
-    let running_ms: u64 = crate::seats_running::of(&l.log, phase)
-        .waiting_to_merge
-        .values()
-        .map(|seat| seat.running_ms)
-        .sum();
     Cost {
         merged,
         spend_per_merged_nano_usd: match &spend {
@@ -153,21 +150,11 @@ fn tokens_of(reports: &Reports<'_>, run: &u64) -> Option<(u64, u64)> {
 }
 
 /// Each stop among `during`, with its seat and whether its run ended on
-/// a usage limit: as the stop records it, or true for a stop that
-/// records when its limit resets, as one written before stops recorded
-/// the first does; none where it records neither.
+/// a usage limit, as [`Event::run_ended_on_limit`] reads it.
 fn stops<'a>(during: &[&'a Event]) -> Vec<(&'a AgentName, Option<bool>)> {
     during
         .iter()
-        .filter_map(|e| match &e.structure {
-            Structure::RunStopped {
-                seat,
-                usage_limit,
-                resets_at,
-                ..
-            } => Some((seat, usage_limit.or(resets_at.map(|_| true)))),
-            _ => None,
-        })
+        .filter_map(|e| e.run_ended_on_limit())
         .collect()
 }
 
@@ -215,11 +202,14 @@ pub(super) fn opening(phase: PhaseId, cost: &Cost, before: Option<&CostBefore>) 
         ("runs for each merged item", |c| {
             known(&c.runs_per_merged, |n| format!("{n:.2}"))
         }),
-        ("agent time for each merged item", |c| {
-            known(&c.agent_ms_per_merged, |ms| {
-                format!("{:.2} h", *ms as f64 / crate::seats_running::HOUR_MS)
-            })
-        }),
+        (
+            "agent time of the writing seats for each merged item",
+            |c| {
+                known(&c.agent_ms_per_merged, |ms| {
+                    format!("{:.2} h", *ms as f64 / crate::seats_running::HOUR_MS)
+                })
+            },
+        ),
         ("spend by model", |c| {
             by(c.spend_by_model.iter().map(|m| {
                 let model = m.model.as_deref().unwrap_or("model not recorded");

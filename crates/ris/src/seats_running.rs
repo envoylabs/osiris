@@ -88,6 +88,17 @@ pub struct Figures {
     pub waiting_to_merge: BTreeMap<AgentName, SeatWaiting>,
 }
 
+impl Figures {
+    /// The time the phase's writing seats had a run going, summed over
+    /// the seats.
+    pub fn running_ms(&self) -> u64 {
+        self.waiting_to_merge
+            .values()
+            .map(|seat| seat.running_ms)
+            .sum()
+    }
+}
+
 /// The figures of `phase`, from `log`.
 pub fn of(log: &[Event], phase: PhaseId) -> Figures {
     let windows: Vec<Span> = crate::project::phase_spans(log)

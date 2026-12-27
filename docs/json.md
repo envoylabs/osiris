@@ -1185,8 +1185,9 @@ is when ris first saw the work on the remote, not when it arrived.
 `usage_limits` counts, from the events written while the phase was
 open, what the agent tools' usage limits came to: `restarts`, the runs
 the supervisor started at a limit's reset (a `run_started` with
-`at_reset` whose seat's previous `run_stopped` carries `resets_at`; a
-start once a hold near the limit ends is not one); `checkpoints` and
+`at_reset` whose seat's previous `run_stopped` ended on a usage limit,
+by its `usage_limit` or, where it does not say, by carrying
+`resets_at`; a start once a hold near the limit ends is not one); `checkpoints` and
 `checkpoints_refused`, the `checkpoint_made` and `checkpoint_refused`
 events; and `passed_on`, the `item_passed_on` events. `held` has a row
 for each item a seat held when its run ended on a usage limit (each

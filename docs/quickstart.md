@@ -1017,7 +1017,9 @@ Click a phase in the list, or press `n` and `p` for the next and the
 previous one, to show it. For the phase shown it opens, as `ris metrics
 P-n` does in the terminal, with what the phase cost, each figure with
 that of the phase before beside it: its spend, the spend, the runs and
-the agent time for each merged item, whose spend it was by model and by
+the writing seats' agent time for each merged item (the runs count
+every seat's, the agent time only the lead's and the builders'), whose
+spend it was by model and by
 seat, the share of its tokens that were cache reads, and how many of
 its runs ended on a usage limit, by seat. A figure that some runs do
 not record is given for the rest, with how many it leaves out; a run

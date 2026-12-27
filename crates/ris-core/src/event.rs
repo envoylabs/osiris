@@ -788,6 +788,25 @@ impl Event {
             _ => None,
         }
     }
+
+    /// For a `run_stopped`, its seat and whether the run ended on its
+    /// agent tool's usage limit: as the stop's `usage_limit` records it,
+    /// or true for a stop that records when its limit resets
+    /// (`resets_at`), as one written before stops recorded the first
+    /// does; not known where it records neither. `None` for any other
+    /// event. Stated here once, for every count of the runs that ended on
+    /// a limit and of the starts that followed one.
+    pub fn run_ended_on_limit(&self) -> Option<(&AgentName, Option<bool>)> {
+        match &self.structure {
+            Structure::RunStopped {
+                seat,
+                usage_limit,
+                resets_at,
+                ..
+            } => Some((seat, usage_limit.or(resets_at.map(|_| true)))),
+            _ => None,
+        }
+    }
 }
 
 /// How a record moves the line of merges: a merge joins it by the

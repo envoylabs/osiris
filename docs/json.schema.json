@@ -12533,7 +12533,7 @@
           "type": "integer"
         },
         "restarts": {
-          "description": "The runs the supervisor started because the time a seat's\nprevious run, stopped on its usage limit, recorded for the limit\nto reset had come (`at_reset` on `run_started`, after a\n`run_stopped` with `resets_at`). A start once a hold near the\nlimit ends is not among them.",
+          "description": "The runs the supervisor started at the reset of the usage limit a\nseat's previous run stopped on (`at_reset` on `run_started`, after\na `run_stopped` recorded as on a limit by `usage_limit`, or one\nthat does not say and records `resets_at`). A start once a hold\nnear the limit ends is not among them.",
           "format": "uint",
           "minimum": 0,
           "type": "integer"

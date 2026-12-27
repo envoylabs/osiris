@@ -350,11 +350,11 @@ pub struct LineUse {
 /// counted from the events written in it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct UsageLimits {
-    /// The runs the supervisor started because the time a seat's
-    /// previous run, stopped on its usage limit, recorded for the limit
-    /// to reset had come (`at_reset` on `run_started`, after a
-    /// `run_stopped` with `resets_at`). A start once a hold near the
-    /// limit ends is not among them.
+    /// The runs the supervisor started at the reset of the usage limit a
+    /// seat's previous run stopped on (`at_reset` on `run_started`, after
+    /// a `run_stopped` recorded as on a limit by `usage_limit`, or one
+    /// that does not say and records `resets_at`). A start once a hold
+    /// near the limit ends is not among them.
     pub restarts: usize,
     /// The checkpoints made of work a seat left unfinished when its run
     /// ended on a usage limit (`checkpoint_made`).

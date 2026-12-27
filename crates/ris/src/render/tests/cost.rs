@@ -146,7 +146,7 @@ fn a_phase_opens_with_what_it_cost_and_the_phase_before_beside_it() {
         "  spend: $10.00, over 2 run(s), and 1 more reported no spend; P-1: $4.00, over 1 run(s)",
         "  spend for each merged item: $5.00; P-1: $4.00",
         "  runs for each merged item: 1.50; P-1: 1.00",
-        "  agent time for each merged item: 0.00 h; P-1: 0.00 h",
+        "  agent time of the writing seats for each merged item: 0.00 h; P-1: 0.00 h",
         "  spend by model: alpha 60%, beta 40%; P-1: alpha 100%",
         "  spend by seat: finch 80%, rook 20%; P-1: finch 100%",
         "  tokens that are cache reads: 80.0%, over 2 run(s), and 1 more reported no count of \

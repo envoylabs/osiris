@@ -179,6 +179,53 @@ fn a_run_ends_at_its_stops_ended_at_or_else_at_the_stop() {
     assert_eq!(not_a_stop.run_ended(), None);
 }
 
+/// Whether a run ended on a usage limit is what its stop's `usage_limit`
+/// says, with or without a time of reset; a stop that does not say is
+/// read by its `resets_at`, as one written before the key existed, and
+/// one with neither is not known; an event that is no stop gives none.
+#[test]
+fn a_run_ended_on_a_limit_as_its_stop_says_or_else_by_its_reset() {
+    let heron = AgentName("heron".into());
+    let stop = |usage_limit, resets_at| {
+        Event::new(
+            1,
+            Hash::ZERO,
+            AT,
+            Structure::RunStopped {
+                seat: heron.clone(),
+                status: Some(1),
+                resets_at,
+                ended_at: None,
+                held_back_until: None,
+                unreachable: false,
+                usage_limit,
+            },
+            text(&[]),
+            salt(1),
+        )
+    };
+    let cases = [
+        (Some(true), None, Some(true)),
+        (Some(true), Some(AT), Some(true)),
+        (Some(false), None, Some(false)),
+        (Some(false), Some(AT), Some(false)),
+        (None, Some(AT), Some(true)),
+        (None, None, None),
+    ];
+    for (usage_limit, resets_at, on_limit) in cases {
+        assert_eq!(
+            stop(usage_limit, resets_at).run_ended_on_limit(),
+            Some((&heron, on_limit)),
+            "usage_limit {usage_limit:?}, resets_at {resets_at:?}"
+        );
+    }
+    let not_a_stop = sample_log()
+        .into_iter()
+        .find(|e| !matches!(e.structure, Structure::RunStopped { .. }))
+        .unwrap();
+    assert_eq!(not_a_stop.run_ended_on_limit(), None);
+}
+
 #[test]
 fn every_kind_this_build_writes_is_known_and_no_other() {
     for e in sample_log() {
