@@ -489,7 +489,7 @@ pub(crate) fn spawn(p: &Project, args: &[&str], file: std::fs::File) -> Result<C
         .spawn()?)
 }
 
-/// Where the log holds an event of a kind this build does not know, the
+/// Where the log holds an event a newer build wrote, the
 /// supervisor hands itself over to the installed ris, with the
 /// arguments it was started with ([`ARGS`]): it carries on from the log,
 /// and what this one appended is not appended again. Any other error is
@@ -498,11 +498,11 @@ fn handed_on(e: CliError, started: Option<u64>) -> CliError {
     if matches!(e, CliError::HandOver { .. }) {
         return e;
     }
-    let Some((kind, seq)) = e.newer_log().map(|met| (met.kind.to_owned(), met.seq)) else {
+    let Some((unknown, seq)) = e.newer_log().map(|met| (met.unknown.clone(), met.seq)) else {
         return e;
     };
     CliError::HandOver {
-        kind,
+        unknown,
         seq,
         args: ARGS
             .iter()

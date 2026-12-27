@@ -16,6 +16,7 @@ pub mod state;
 pub mod store;
 pub mod text;
 pub mod transitions;
+pub mod unknown;
 
 pub use command::{Choice, Command, Effect, apply, seal};
 pub use event::{Event, RawEvent, Salt, Structure, TextPart, upgrade, verify};

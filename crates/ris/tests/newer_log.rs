@@ -136,13 +136,19 @@ impl Rig {
     /// Append an event of [`KIND`] after the last, as a newer build
     /// would store it, and return its number.
     fn plant(&self) -> u64 {
+        self.plant_structure(&format!("{{\"event\":\"{KIND}\"}}"))
+    }
+
+    /// Append an event whose structure is `structure` after the last, as
+    /// a newer build would store it, and return its number.
+    fn plant_structure(&self, structure: &str) -> u64 {
         let store = self.store();
         store
             .execute(
                 "INSERT INTO events (seq, version, prev, at, structure, text_hash, salt, text, hash)
                  SELECT seq + 1, version, hash, at, ?1, text_hash, NULL, NULL, hash
                  FROM events ORDER BY seq DESC LIMIT 1",
-                [format!("{{\"event\":\"{KIND}\"}}")],
+                [structure],
             )
             .unwrap();
         store
@@ -254,6 +260,24 @@ fn a_log_with_no_such_event_reads_as_it_did() {
 fn a_command_meeting_an_unknown_kind_is_handed_to_the_installed_program() {
     let rig = Rig::new("handed", true);
     rig.plant();
+    let out = rig.ris(&["status"]);
+    assert!(out.status.success(), "{}", said(&out));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "the installed ris ran\n"
+    );
+    assert_eq!(
+        rig.handed().unwrap(),
+        vec!["--handed-over".to_owned(), "status".to_owned()]
+    );
+}
+
+/// A newer ris adds a field to a kind this one knows, as it may at any
+/// time: the command meeting it is handed over as for a kind.
+#[test]
+fn a_command_meeting_a_field_it_does_not_know_is_handed_to_the_installed_program() {
+    let rig = Rig::new("field", true);
+    rig.plant_structure(r#"{"event":"phase_opened","phase":"P-9","a_field_no_build_has":1}"#);
     let out = rig.ris(&["status"]);
     assert!(out.status.success(), "{}", said(&out));
     assert_eq!(

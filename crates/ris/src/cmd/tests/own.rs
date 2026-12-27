@@ -111,8 +111,13 @@ pub(crate) fn newer_writes_after(p: &Project, event: &str) {
 /// newer ris and run again from its start; that is a failure here.
 pub(crate) fn stopped_having_appended<T>(result: Result<T, CliError>, events: &[&str]) {
     match result {
-        Err(CliError::Interrupted { kind, recorded, .. }) => {
-            assert_eq!(kind, newer_kind::KIND);
+        Err(CliError::Interrupted {
+            unknown, recorded, ..
+        }) => {
+            assert_eq!(
+                unknown,
+                ris_core::unknown::Unknown::Kind(newer_kind::KIND.into())
+            );
             let kinds: Vec<&str> = recorded
                 .iter()
                 .map(|named| named.split(' ').next().unwrap_or_default())

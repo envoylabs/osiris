@@ -431,8 +431,9 @@ fn carried(e: &CliError) -> Option<Vec<&str>> {
 fn a_seat_s_process_that_has_appended_is_still_handed_over_to_carry_on() {
     // What a read fails with once the process has appended its run's
     // start: no other command is handed over then.
+    let spot_picked = ris_core::unknown::Unknown::Kind("spot_picked".into());
     let interrupted = CliError::Interrupted {
-        kind: "spot_picked".into(),
+        unknown: spot_picked.clone(),
         seq: 42,
         recorded: vec!["run_started (event 40)".into()],
     };
@@ -449,7 +450,7 @@ fn a_seat_s_process_that_has_appended_is_still_handed_over_to_carry_on() {
         ])
     );
     let met = handed.newer_log().unwrap();
-    assert_eq!((met.kind, met.seq), ("spot_picked", 42));
+    assert_eq!((met.unknown, met.seq), (&spot_picked, 42));
     assert!(met.recorded.is_empty());
 }
 
@@ -459,7 +460,7 @@ fn a_hand_over_already_made_keeps_its_own_arguments() {
     assert!(matches!(handed, CliError::Other(_)));
     let first = handed_on(
         CliError::Interrupted {
-            kind: "spot_picked".into(),
+            unknown: ris_core::unknown::Unknown::Kind("spot_picked".into()),
             seq: 42,
             recorded: vec!["run_started (event 40)".into()],
         },

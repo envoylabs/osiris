@@ -558,7 +558,7 @@ fn handed_on(e: CliError, seat: &str, quiet: bool, status: Option<i32>) -> CliEr
         return e;
     };
     CliError::HandOver {
-        kind: met.kind.to_owned(),
+        unknown: met.unknown.clone(),
         seq: met.seq,
         args: carry_on_args(seat, quiet, status),
     }

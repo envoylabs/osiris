@@ -440,9 +440,9 @@ fn every_refusal_of_a_merge_ends_with_what_to_do_next() {
     // says itself what finishes it, and is left as it is.
     let newer = with_next(
         item,
-        CliError::Store(StoreError::UnknownKind {
+        CliError::Store(StoreError::Newer {
             seq: 9,
-            kind: "a_kind_no_build_has".into(),
+            unknown: ris_core::unknown::Unknown::Kind("a_kind_no_build_has".into()),
         }),
     );
     assert!(matches!(newer, CliError::Store(_)), "{newer}");

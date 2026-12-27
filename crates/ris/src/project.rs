@@ -15,6 +15,7 @@ use ris_core::refusal::{Refusal, refused};
 use ris_core::state::State;
 use ris_core::store::{Store, StoreError};
 use ris_core::text::{Policy, Text};
+use ris_core::unknown::Unknown;
 use ris_store_sqlite::SqliteStore;
 
 use crate::config::{CHECKS_FILE, CONFIG_FILE, ChecksConfig, Config};
@@ -164,21 +165,21 @@ pub enum CliError {
     Io(std::io::Error),
     /// Anything else, in one line.
     Other(String),
-    /// The log holds event `seq`, of a `kind` this build does not know,
-    /// and the command is handed over (`crate::newer`) with `args` in
-    /// place of its own: for a seat's process, which carries on from
-    /// where it was rather than starting again.
+    /// The log holds event `seq`, which holds what this build does not
+    /// know (`unknown`), and the command is handed over (`crate::newer`)
+    /// with `args` in place of its own: for a seat's process, which
+    /// carries on from where it was rather than starting again.
     HandOver {
-        kind: String,
+        unknown: Unknown,
         seq: u64,
         args: Vec<String>,
     },
-    /// The log holds event `seq`, of a `kind` this build does not know,
-    /// and this process had already appended `recorded`: the command is
-    /// not handed over (`crate::newer`), since run from the start it
-    /// would append them a second time.
+    /// The log holds event `seq`, which holds what this build does not
+    /// know (`unknown`), and this process had already appended
+    /// `recorded`: the command is not handed over (`crate::newer`), since
+    /// run from the start it would append them a second time.
     Interrupted {
-        kind: String,
+        unknown: Unknown,
         seq: u64,
         recorded: Vec<String>,
     },
@@ -231,23 +232,24 @@ impl CliError {
         }
     }
 
-    /// For a failure because the log holds an event of a kind this build
-    /// does not know: the event as the command met it.
+    /// For a failure because the log holds an event a newer build wrote,
+    /// with what this build does not know in it: the event as the
+    /// command met it.
     pub fn newer_log(&self) -> Option<crate::newer::Met<'_>> {
-        let met = |kind, seq, own, recorded| crate::newer::Met {
-            kind,
+        let met = |unknown, seq, own, recorded| crate::newer::Met {
+            unknown,
             seq,
             own,
             recorded,
         };
         match self.cause() {
-            Self::Store(StoreError::UnknownKind { seq, kind }) => Some(met(kind, *seq, None, &[])),
-            Self::HandOver { kind, seq, args } => Some(met(kind, *seq, Some(args), &[])),
+            Self::Store(StoreError::Newer { seq, unknown }) => Some(met(unknown, *seq, None, &[])),
+            Self::HandOver { unknown, seq, args } => Some(met(unknown, *seq, Some(args), &[])),
             Self::Interrupted {
-                kind,
+                unknown,
                 seq,
                 recorded,
-            } => Some(met(kind, *seq, None, recorded)),
+            } => Some(met(unknown, *seq, None, recorded)),
             _ => None,
         }
     }
@@ -378,14 +380,9 @@ impl std::fmt::Display for CliError {
             Self::Io(e) => write!(f, "{e}"),
             Self::Other(e) => write!(f, "{e}"),
             Self::Next { error, next } => write!(f, "{error}\n  next: {next}"),
-            Self::HandOver { kind, seq, .. } | Self::Interrupted { kind, seq, .. } => write!(
-                f,
-                "{}",
-                StoreError::UnknownKind {
-                    seq: *seq,
-                    kind: kind.clone()
-                }
-            ),
+            Self::HandOver { unknown, seq, .. } | Self::Interrupted { unknown, seq, .. } => {
+                write!(f, "{}", crate::newer::met(unknown, *seq))
+            }
         }
     }
 }
@@ -893,8 +890,8 @@ impl Project {
         events: &[Event],
     ) -> Result<Loaded, CliError> {
         match self.load_after(appended) {
-            Err(CliError::Interrupted { seq, kind, .. }) => {
-                eprintln!("{}", crate::newer::appended_unread(&kind, seq));
+            Err(CliError::Interrupted { seq, unknown, .. }) => {
+                eprintln!("{}", crate::newer::appended_unread(&unknown, seq));
                 with_own(before, events, self.config.spot_check.scope)
             }
             after => after,
@@ -908,13 +905,13 @@ impl Project {
 }
 
 /// A failure `e` to read the log, as a process that has appended
-/// `appended` fails with it: an event of a kind this build does not
-/// know, met once the process has appended, is
-/// [`CliError::Interrupted`], saying what it appended.
+/// `appended` fails with it: an event a newer build wrote, met once the
+/// process has appended, is [`CliError::Interrupted`], saying what it
+/// appended.
 fn unread(appended: &Appended, e: StoreError) -> CliError {
     match e {
-        StoreError::UnknownKind { seq, kind } if !appended.0.is_empty() => CliError::Interrupted {
-            kind,
+        StoreError::Newer { seq, unknown } if !appended.0.is_empty() => CliError::Interrupted {
+            unknown,
             seq,
             recorded: appended.0.iter().map(crate::newer::recorded).collect(),
         },

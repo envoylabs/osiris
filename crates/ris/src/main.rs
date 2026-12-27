@@ -1351,8 +1351,9 @@ fn main() -> ExitCode {
     ExitCode::from(code)
 }
 
-/// A command that failed because the log holds an event of a kind this
-/// build does not know is handed over to the installed program, which
+/// A command that failed because the log holds an event a newer build
+/// wrote, with what this one does not know in it, is handed over to the
+/// installed program, which
 /// runs it in this process's place (D-236, `ris::newer`); where it
 /// cannot be, or is not because this process has appended (D-268), the
 /// failure says why in plain words. Any other failure is returned as it
@@ -1362,14 +1363,14 @@ fn hand_over(cli: &Cli, e: CliError) -> CliError {
     let Some(met) = e.newer_log() else {
         return e;
     };
-    let (kind, seq) = (met.kind, met.seq);
+    let (unknown, seq) = (met.unknown, met.seq);
     let args: Vec<std::ffi::OsString> = match met.own {
         Some(args) => args.iter().map(Into::into).collect(),
         None => std::env::args_os().skip(1).collect(),
     };
     let program = installed_program();
-    let next = ris::newer::after_unknown_kind(
-        kind,
+    let next = ris::newer::after_unknown(
+        unknown,
         seq,
         met.recorded,
         cli.handed_over,
@@ -1387,7 +1388,7 @@ fn hand_over(cli: &Cli, e: CliError) -> CliError {
             // `exec` returns only when the program could not be run.
             let failed = std::process::Command::new(&program).args(&with).exec();
             CliError::Other(ris::newer::hand_over_failed(
-                kind,
+                unknown,
                 seq,
                 &program,
                 &failed.to_string(),

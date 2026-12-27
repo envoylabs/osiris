@@ -91,7 +91,7 @@ fn each_final_round_records_its_reason_and_only_a_completed_handover_is_recorded
     );
     assert_eq!(
         end_record(&Err(CliError::HandOver {
-            kind: "future".into(),
+            unknown: ris_core::unknown::Unknown::Kind("future".into()),
             seq: 1,
             args: vec![]
         })),

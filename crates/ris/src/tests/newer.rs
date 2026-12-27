@@ -4,12 +4,46 @@ fn args(words: &[&str]) -> Vec<OsString> {
     words.iter().map(OsString::from).collect()
 }
 
+/// A kind of event no build of this ris has.
+fn spot_picked() -> Unknown {
+    Unknown::Kind("spot_picked".into())
+}
+
+/// A field on a known kind, met as a kind no build has is met: the
+/// command is handed over the same way, and says what it met in the
+/// store's own words.
+#[test]
+fn a_command_meeting_a_field_it_does_not_know_is_handed_over_as_for_a_kind() {
+    let program = Path::new("bin").join("ris");
+    let field = Unknown::Field {
+        kind: "item_added".into(),
+        field: "by".into(),
+    };
+    assert_eq!(
+        after_unknown(&field, 42, &[], false, Some(&program), &args(&["status"])),
+        Next::HandOver {
+            program: program.clone(),
+            args: args(&[HANDED_OVER, "status"]),
+        }
+    );
+    assert_eq!(
+        after_unknown(&field, 42, &[], false, None, &args(&["status"])),
+        Next::Say(
+            "event 42 of the log is of a kind this ris knows (`item_added`), with a field it does \
+             not know (`by`): a newer ris wrote it, and no installed ris was found to hand the \
+             command to\n  \
+             next: run `ris status` again with the newer ris"
+                .into()
+        )
+    );
+}
+
 #[test]
 fn a_command_is_handed_to_the_installed_program_with_its_own_arguments() {
     let program = Path::new("bin").join("ris");
     assert_eq!(
-        after_unknown_kind(
-            "spot_picked",
+        after_unknown(
+            &spot_picked(),
             42,
             &[],
             false,
@@ -26,8 +60,8 @@ fn a_command_is_handed_to_the_installed_program_with_its_own_arguments() {
 #[test]
 fn a_handed_over_command_is_not_handed_on_and_says_what_to_do() {
     let program = Path::new("bin").join("ris");
-    let Next::Say(text) = after_unknown_kind(
-        "spot_picked",
+    let Next::Say(text) = after_unknown(
+        &spot_picked(),
         42,
         &[],
         true,
@@ -48,7 +82,7 @@ fn a_handed_over_command_is_not_handed_on_and_says_what_to_do() {
 #[test]
 fn with_no_program_to_hand_to_the_command_says_so() {
     assert_eq!(
-        after_unknown_kind("spot_picked", 42, &[], false, None, &args(&["status"])),
+        after_unknown(&spot_picked(), 42, &[], false, None, &args(&["status"])),
         Next::Say(
             "event 42 of the log is of a kind this ris does not know (`spot_picked`): a newer ris wrote it, \
              and no installed ris was found to hand the command to\n  \
@@ -60,8 +94,8 @@ fn with_no_program_to_hand_to_the_command_says_so() {
 
 #[test]
 fn the_command_to_run_again_leaves_out_the_flags_only_ris_gives() {
-    let Next::Say(text) = after_unknown_kind(
-        "spot_picked",
+    let Next::Say(text) = after_unknown(
+        &spot_picked(),
         42,
         &[],
         true,
@@ -86,8 +120,8 @@ fn a_command_whose_process_has_appended_is_not_handed_over_and_says_what_it_reco
         "check_ran of test (event 41)".to_owned(),
     ];
     assert_eq!(
-        after_unknown_kind(
-            "spot_picked",
+        after_unknown(
+            &spot_picked(),
             42,
             &recorded,
             false,
@@ -144,7 +178,7 @@ fn an_appended_event_is_named_by_its_kind_and_number_and_a_check_run_by_its_chec
 #[test]
 fn a_command_whose_events_are_in_the_log_says_so_and_not_to_run_it_again() {
     assert_eq!(
-        appended_unread("spot_picked", 42),
+        appended_unread(&spot_picked(), 42),
         "event 42 of the log is of a kind this ris does not know (`spot_picked`): a newer ris wrote it; \
          this command's events are in the log, and the state after them could not be read by this build\n  \
          next: install a ris that knows it; the events are recorded, and the command is not to be run \
@@ -155,7 +189,13 @@ fn a_command_whose_events_are_in_the_log_says_so_and_not_to_run_it_again() {
 #[test]
 fn a_failed_hand_over_names_the_program_and_the_cause() {
     let program = Path::new("bin").join("ris");
-    let text = hand_over_failed("spot_picked", 42, &program, "not found", &args(&["status"]));
+    let text = hand_over_failed(
+        &spot_picked(),
+        42,
+        &program,
+        "not found",
+        &args(&["status"]),
+    );
     assert!(
         text.contains(&format!(
             "handing the command to {} failed: not found",
