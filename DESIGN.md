@@ -250,8 +250,9 @@ phase has one branch, and every item of the phase merges onto it.
   the result. Those include the checks of every item merged before it,
   so the later one builds on the earlier: undoing an earlier change
   fails that change's falsifier. A merge that conflicts or fails the
-  checks is refused and the item returns to its author, who has
-  meanwhile taken another.
+  checks is refused and the item returns to its author, who still holds
+  it: an item handed over and not merged is finished before its author
+  claims another.
 - **A change is protected by its falsifier, not by its branch.** At
   phase close `verify all` re-runs every claim asserted in the phase
   against the final tree. The protection is as strong as the checks: a
@@ -292,30 +293,21 @@ phase has one branch, and every item of the phase merges onto it.
   merge runs as an item's merge does: the full checks run on the merged
   result before it goes in. Passing messages between harnesses, so that
   their agents coordinate, is not designed.
-- **A phase closes when its work is on the main line.** The closing
-  merge made here puts it there. Where the merge is left to a git
-  server (`merge_on_close = false`), the person pushes the branch, the
-  server merges it, the person pulls, and `ris phase close` looks for
-  the work on the local main line: the branch's tip in its history (a
-  merge commit or a fast-forward), a commit making the same change for
-  each of the branch's (a rebase), or one commit making the branch's
-  whole change (a squash), compared by git's patch id. Until it is
-  found the close is refused and the phase stays open, so what the
-  server's build or review asks for is still work of that phase. The
-  close records the first and last commits of the work on the main
-  line as a `phase_merged` event, which is what the closed phase's map
-  reads; a merge resolved by hand makes a different change, and the
-  person names its commit (`--merged-at`). `ris` fetches and pushes
-  nothing.
-- **A phase's branch is named once, when the phase opens.** It is
-  `phase/P-n`, or the name `ris phase open --branch <name>` gives where
-  a project's convention needs another. A given name is kept as the
-  `branch` text of the phase's opening event, beside its goal, and is
-  read back in one place, so merges, `ris up`, `ris status`, `ris map`
-  and the closing merge cannot disagree about which branch the phase's
-  work is on. It is text, not structure: it is scanned as it goes in
-  and can be removed like any other, and a phase whose name was removed
-  is read as having the default.
+- **A phase closes when its work is on the main line.** Whether the
+  closing merge is made by the harness or left to a git server, the
+  phase stays open until its work is found on the local main line, so
+  what a server's build or review asks for is still work of that phase,
+  and the closed phase records where on the main line its work lies.
+  `ris` fetches and pushes nothing. How the close finds the work, and
+  the configuration and flags for a server's merge, are in
+  `docs/quickstart.md`; the event it records is in `docs/json.md`.
+- **A phase's branch is given once, when the phase opens,** and is read
+  back in one place, so merges, `ris up`, `ris status`, `ris map` and
+  the closing merge cannot disagree about which branch the phase's work
+  is on. It is text, not structure: it is scanned as it goes in and can
+  be removed like any other, and a phase whose branch text was removed
+  is read as having the default. The default and how to give another
+  are in `docs/quickstart.md`.
 - **Commits carry the git identity configured on the machine.** That is
   the user's to set, and the harness does not override it for agents'
   commits. Which agent wrote an item is in the log, under the agent's
@@ -385,8 +377,10 @@ What audit adds to the harness:
   auditor runs on a different model from the author, so the two are
   less likely to share a blind spot.
 - **The author does not wait.** It marks the item done on its checks
-  and takes the next. A finding the author accepts reopens the item. A
-  finding the author disputes is queued for the person as a decision,
+  and takes the next. A finding about work not yet merged is fixed by
+  its author before the item lands; one about merged work is fixed
+  forward, by an item that names the work it reworks. A finding the
+  author disputes is queued for the person as a decision,
   inside the budget. Audit therefore costs agent time, and the person's
   only through disputed findings, which the budget caps.
 - **A finding is evidence, not a falsifier.** It is a judgement and
