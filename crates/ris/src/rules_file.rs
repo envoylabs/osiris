@@ -24,9 +24,7 @@ const HEADER: &str = "<!-- Rendered by `ris rules --render ";
 pub fn seed(dir: &Path, source: &Path) -> Result<bool, CliError> {
     named(source)?;
     let path = dir.join(source);
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
+    crate::parent_dir::made(&path)?;
     match fs::File::create_new(path) {
         // Mutable by interface: `std::io::Write::write_all` writes
         // through `&mut self`.

@@ -81,9 +81,7 @@ pub fn said(text: &str, started: u64) -> Vec<String> {
 /// The file at `out`, cut to [`KEPT`] bytes ([`kept`]) and opened to be
 /// appended to, its directory made where there is none.
 pub fn open(out: &Path) -> std::io::Result<std::fs::File> {
-    if let Some(dir) = out.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
+    crate::parent_dir::made(out)?;
     match std::fs::read(out) {
         Ok(bytes) if bytes.len() > KEPT => {
             let text = String::from_utf8_lossy(&bytes);

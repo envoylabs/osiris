@@ -178,9 +178,7 @@ pub fn run(
     root: &Path,
     out: &Outputs,
 ) -> std::io::Result<Option<i32>> {
-    if let Some(parent) = out.log.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
+    crate::parent_dir::made(out.log)?;
     // Mutable by interface: `std::io::Write` writes through `&mut self`.
     let mut file = std::fs::File::create(out.log)?;
     let path = path_with_ris(std::env::current_exe().ok().as_deref());

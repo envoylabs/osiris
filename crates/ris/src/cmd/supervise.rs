@@ -467,9 +467,7 @@ pub(crate) fn start_file(p: &Project, seat: &str) -> PathBuf {
 /// The file at `out` made afresh, empty, its directory made where there
 /// is none: for the output of a process whose whole output is read.
 pub(crate) fn afresh(out: &Path) -> std::io::Result<std::fs::File> {
-    if let Some(dir) = out.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
+    ris::parent_dir::made(out)?;
     std::fs::File::create(out)
 }
 

@@ -101,9 +101,7 @@ pub fn held(file: &Path) -> bool {
 /// are not there (`crate::lock::own`). The lock is held for as long as
 /// what is returned lives; `None` when another process holds it.
 pub fn take(file: &Path) -> std::io::Result<Option<File>> {
-    if let Some(dir) = file.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
+    crate::parent_dir::made(file)?;
     crate::lock::own(file)
 }
 

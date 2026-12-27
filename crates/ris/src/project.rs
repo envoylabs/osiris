@@ -69,9 +69,7 @@ pub fn exclude_locally(root: &Path, lines: &[&str]) -> Result<(), CliError> {
         ],
     )
     .ok_or_else(|| CliError::Other("cannot find git's info/exclude".into()))?;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
+    crate::parent_dir::made(&path)?;
     let existing = fs::read_to_string(&path).unwrap_or_default();
     fs::write(&path, with_lines(&existing, lines))?;
     Ok(())

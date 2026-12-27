@@ -751,6 +751,41 @@ fn up_twice_leaves_one_supervisor_and_only_it_starts_the_seats() {
     assert_eq!(v["data"]["supervisor"]["alive"], true);
 }
 
+/// A supervisor killed outright records no end, and `ris status` shows
+/// what it printed last, found in its output file by the start the log
+/// records for it. The supervisor prints that start itself
+/// (`ris::supervisor_out::start_line`, in `round_lock`), so a
+/// supervisor that printed no start line, another number than the
+/// log's, or printed it where the file does not receive it, leaves
+/// status with nothing to show and fails this test.
+#[test]
+fn status_finds_what_a_supervisor_killed_outright_printed_by_its_logged_start() {
+    let rig = Rig::new("up-supervisor-said", WAITING_AGENT);
+    rig.ok(None, &["up"]);
+    let printed =
+        || fs::read_to_string(rig.repo.join(".osiris/runs/supervisor.out")).unwrap_or_default();
+    let started_rook = "rook: started (brought up by the person)";
+    rig.until("the supervisor says it started rook", |_| {
+        printed().contains(started_rook)
+    });
+    let started = rig
+        .events("supervisor_started")
+        .last()
+        .expect("up records the supervisor's start")["seq"]
+        .clone();
+    rig.kill("supervisor.lock");
+    let v: Value = serde_json::from_slice(&rig.ris(None, &["--json", "status"]).stdout).unwrap();
+    let run = &v["data"]["supervisor"]["latest_run"];
+    assert_eq!(run["started"], started, "{v}");
+    assert_eq!(run["end"], Value::Null, "{v}");
+    let said = run["said"].as_array().expect("said is a list");
+    assert!(
+        said.iter().any(|l| l.as_str() == Some(started_rook)),
+        "status shows what the supervisor printed after its start: {v}\n{}",
+        printed()
+    );
+}
+
 /// A run whose process is gone does not count as running in `ris
 /// summary`, though the log still has it as running until `ris up`
 /// clears it.

@@ -73,9 +73,7 @@ pub(crate) fn make_worktree(p: &Project, l: &Loaded, seat: &str) -> Result<PathB
         let pattern = format!("/{}/", inside.to_string_lossy().replace('\\', "/"));
         ris::project::exclude_locally(&p.root, &[&pattern])?;
     }
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
+    ris::parent_dir::made(&path)?;
     let has_branch = branch_exists(&p.root, seat);
     let target = path.to_string_lossy().into_owned();
     // A new seat branch starts from the phase's work, not from whatever

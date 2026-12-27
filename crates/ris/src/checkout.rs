@@ -18,9 +18,7 @@ pub fn detached(root: &Path, dir: &Path, commit: &str) -> Result<(), String> {
         own_link(root, dir)?;
         step(dir, &["checkout", "-q", "--detach", "--force", commit])?;
     } else {
-        if let Some(parent) = dir.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
+        crate::parent_dir::made(dir).map_err(|e| e.to_string())?;
         // A checkout removed by hand leaves its registration behind.
         step(root, &["worktree", "prune"])?;
         let to = dir.to_string_lossy();
