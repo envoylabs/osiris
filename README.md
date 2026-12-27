@@ -22,7 +22,7 @@
 A harness for directing several coding agents in four steps: you open a
 phase, bring the agents up, review, and close the phase. Agents build
 and test in between and never wait for you; what needs your judgement
-is queued for the review. Design: `PLAN.md`.
+is queued for the review. Design: `DESIGN.md`.
 
 ## Quickstart
 

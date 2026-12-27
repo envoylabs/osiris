@@ -311,7 +311,7 @@ fn the_drill_finds_the_commands_a_run_made() {
         .to_string()
     };
     let bad = [
-        command("1", "bash -lc 'cat PLAN.md'"),
+        command("1", "bash -lc 'cat DESIGN.md'"),
         command("2", "bash -lc 'ris inbox; ris ready; ris report'"),
         command("3", "bash -lc 'RIS_AGENT=person ris decide D-1 0'"),
     ]

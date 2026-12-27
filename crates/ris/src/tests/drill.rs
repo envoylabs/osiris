@@ -61,7 +61,7 @@ fn each_fault_is_named() {
     );
     has(
         &[
-            read("PLAN.md"),
+            read("DESIGN.md"),
             bash("ris inbox"),
             bash("ris ready"),
             bash("ris report"),
@@ -103,7 +103,7 @@ fn each_fault_is_named() {
 fn a_seat_that_reads_a_plan_first_or_acts_as_the_person_fails_for_each() {
     let faults = cold_start(
         &[
-            read("PLAN.md"),
+            read("DESIGN.md"),
             bash("ris claim I-1"),
             bash("ris inbox"),
             bash("RIS_AGENT=person ris decide D-1 --choose 0 --reason go"),

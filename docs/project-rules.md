@@ -2,9 +2,16 @@
 
 This repository is osiris, the harness itself, and it is built with
 itself. What there is to do, and what has been decided, is only in
-`ris`. `PLAN.md` describes the design as built; read its Principles,
+`ris`. `DESIGN.md` describes the design as built; read its Principles,
 Working model and Confidentiality sections for background, but never
 take work from it.
+
+`DESIGN.md` changes only when the design changes: a goal, a principle,
+the cost model, the working model, the architecture, storage,
+confidentiality, a risk or a falsifier. What a command does, prints or
+accepts, and the configuration that sets it, goes in the documentation
+(`docs/quickstart.md`, `docs/json.md`), and `DESIGN.md` points there
+rather than saying it again.
 
 What follows is this repository's own, beside the rules above. The file
 the seats read is rendered from both when a phase closes (`ris phase
@@ -136,7 +143,7 @@ To check the source during a change, run
 from the workspace.
 
 The code keeps the core's split between working out and doing, in the
-command line as well as the core (`PLAN.md`, Architecture):
+command line as well as the core (`DESIGN.md`, Architecture):
 
 - `crates/ris/src/main.rs` holds the argument types and the dispatch.
   What a command does is a function named for it, in a module by area

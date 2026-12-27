@@ -1,5 +1,5 @@
 //! An interruption is an ordinary event, and ris comes back from one by
-//! itself (`PLAN.md`, Principles). Any process that ris starts or is run
+//! itself (`DESIGN.md`, Principles). Any process that ris starts or is run
 //! by can be cut at any moment: the agent tool, a check, a command of
 //! ris, the process that started a run. After a cut four statements
 //! hold:
