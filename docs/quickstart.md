@@ -390,7 +390,12 @@ checks file that sets none has them all run. A check with `when =
 "after-merge"` is left out of both, which say so in their output, and
 is run by ris after a merge lands: the supervisor runs `ris after-merge`
 on the head of the phase's branch, in a worktree of its own under
-`.osiris/after-merge`, with no agent. One run goes at a time, on the
+`.osiris/after-merge`, with no agent. Its checks run with `CARGO_HOME`
+set to a cargo home of their own, `.osiris/after-merge-cargo`, which no
+seat may write: the run is outside any sandbox, and cargo builds the
+dependency sources it has unpacked in its home, which in the home the
+seats share as a build cache a seat could have changed. The first run
+downloads what the build needs into it. One run goes at a time, on the
 newest commit, so the merges that land while one runs share the next.
 Each run is recorded with the commit it ran on, and `ris status`, `ris
 summary` and `ris phase review` say where each such check stands. Put

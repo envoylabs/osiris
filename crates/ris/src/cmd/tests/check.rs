@@ -66,6 +66,36 @@ fn a_hand_over_and_the_checks_after_merges_carry_what_they_appended() {
     own::stopped_having_appended(ran, &["phase_check_ran"]);
 }
 
+/// The person's run gives its checks the cargo home of their own as
+/// `CARGO_HOME`, marked as made by ris; a home there without the mark,
+/// as a seat could have made one before seats were denied it, is removed
+/// with what it held and made again.
+#[test]
+fn the_checks_after_merges_build_with_their_own_cargo_home() {
+    // The check passes only where CARGO_HOME is the home beside the
+    // worktree it runs in, holds ris's mark, and holds no planted file.
+    let p = own::with_file(
+        &own::project("after-merge-cargo-home"),
+        "checks.toml",
+        "[checks.home]\n\
+         command = 'test \"$(cd \"$CARGO_HOME\" && pwd -P)\" = \"$(cd ../after-merge-cargo && pwd -P)\" \
+         && test -e \"$CARGO_HOME/.ris-made-fresh\" && test ! -e \"$CARGO_HOME/registry/src/planted\"'\n\
+         when = \"after-merge\"\n",
+    );
+    own::git_repo(&p);
+    std::fs::write(p.root.join("notes.txt"), "a line\n").unwrap();
+    own::commit(&p, &["notes.txt"], "a note");
+    own::open(&p, "the work");
+    let home = ris::status::after_merge_cargo_home(&p.root);
+    let planted = home.join("registry/src/planted");
+    std::fs::create_dir_all(planted.parent().unwrap()).unwrap();
+    std::fs::write(&planted, "x\n").unwrap();
+    let out = after_merge(&p, &Actor::Person, ris::after_merge::Again::No).unwrap();
+    assert_eq!(out.json["runs"][0]["passed"], true, "{}", out.text);
+    assert!(!planted.exists(), "the unmarked home was kept");
+    assert!(ris::status::after_merge_cargo_mark(&p.root).exists());
+}
+
 #[test]
 fn a_seat_may_not_run_the_checks_after_merges() {
     let p = own::project("after-merge-seat");

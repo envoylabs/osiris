@@ -24,6 +24,32 @@ fn a_run_says_where_its_worktree_had_no_mark_and_was_made_again() {
     assert_eq!(ran_said(false, &[]), "");
 }
 
+/// The checks after merges build with a cargo home that every seat is
+/// denied, whatever its grants: were it the seats' shared home, the
+/// person's run, outside any sandbox, would build dependency sources a
+/// seat could have changed there.
+#[test]
+fn the_checks_after_merges_build_with_a_cargo_home_no_seat_may_write() {
+    let root = std::path::Path::new("/r");
+    let env = environment(root);
+    let home = env
+        .iter()
+        .find(|(k, _)| *k == "CARGO_HOME")
+        .map(|(_, v)| v.clone());
+    assert_eq!(
+        home.as_deref(),
+        Some(std::path::Path::new("/r/.osiris/after-merge-cargo"))
+    );
+    let denied = crate::runner::protected(
+        root,
+        std::path::Path::new("/r/.osiris/OSIRIS.md"),
+        std::path::Path::new("/r-rook"),
+    );
+    for (_, path) in &env {
+        assert!(denied.contains(path), "{} in {denied:?}", path.display());
+    }
+}
+
 /// A project in a directory of the test's own, named in its canonical
 /// form, with a phase open.
 fn project(name: &str) -> Project {

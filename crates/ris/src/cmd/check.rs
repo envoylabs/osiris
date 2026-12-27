@@ -132,7 +132,8 @@ fn after_merge_held(p: &Project, again: ris::after_merge::Again) -> Result<Outpu
         ));
     }
     let dir = ris::status::after_merge_dir(&p.root);
-    let remade = remove_unmarked(&p.root)?;
+    let remade = remove_unmarked(&dir, &ris::status::after_merge_mark(&p.root))?;
+    fresh_cargo_home(&p.root)?;
     let checkout = ris::checkout::detached(&p.root, &dir, &tip.0).and_then(|()| {
         std::fs::write(ris::status::after_merge_mark(&p.root), "").map_err(|e| e.to_string())
     });
@@ -154,18 +155,28 @@ fn after_merge_held(p: &Project, again: ris::after_merge::Again) -> Result<Outpu
     ))
 }
 
-/// Remove the worktree the checks after merges run in, in the project at
-/// `root`, where it is there without the mark ris writes in it
-/// (`ris::status::after_merge_mark`), so that it is made again: one made
-/// before seats were denied it may hold what a seat planted in its build
-/// cache, which `git clean` keeps as ignored. Whether it was removed.
-fn remove_unmarked(root: &Path) -> std::io::Result<bool> {
-    let dir = ris::status::after_merge_dir(root);
-    let unmarked = dir.exists() && !ris::status::after_merge_mark(root).exists();
+/// Remove `dir`, a directory the checks after merges use, where it is
+/// there without `mark`, the file ris writes in it once it has made it,
+/// so that it is made again: one made before seats were denied it may
+/// hold what a seat planted there (in the worktree, its build cache,
+/// which `git clean` keeps as ignored). Whether it was removed.
+fn remove_unmarked(dir: &Path, mark: &Path) -> std::io::Result<bool> {
+    let unmarked = dir.exists() && !mark.exists();
     if unmarked {
-        std::fs::remove_dir_all(&dir)?;
+        std::fs::remove_dir_all(dir)?;
     }
     Ok(unmarked)
+}
+
+/// Make the cargo home the checks after merges build with, in the project
+/// at `root` (`ris::status::after_merge_cargo_home`), where it is not
+/// there or was not made by ris, and mark it as made.
+fn fresh_cargo_home(root: &Path) -> std::io::Result<()> {
+    let home = ris::status::after_merge_cargo_home(root);
+    let mark = ris::status::after_merge_cargo_mark(root);
+    remove_unmarked(&home, &mark)?;
+    std::fs::create_dir_all(&home)?;
+    std::fs::write(&mark, "")
 }
 
 /// What `ris after-merge` says when it runs nothing, on `commit` where
@@ -200,7 +211,8 @@ fn run_after_merge(
     let check = named_check(p, name)?;
     let (passed, evidence) = match unready {
         None => {
-            let outcome = checks::run_check(dir, name, &check, &p.evidence)?;
+            let env = ris::after_merge::environment(&p.root);
+            let outcome = checks::run_check(dir, name, &check, &env, &p.evidence)?;
             (outcome.passed, outcome.evidence)
         }
         Some(why) => (
@@ -465,7 +477,7 @@ fn run_recorded(
             stage,
         },
     )?;
-    let outcome = checks::run_check(&p.work, name, &check, &p.evidence)?;
+    let outcome = checks::run_check(&p.work, name, &check, &[], &p.evidence)?;
     let (_, _, appended) = p.run_after(
         &appended,
         &Command::CheckRan {

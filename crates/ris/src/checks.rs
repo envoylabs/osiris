@@ -24,11 +24,13 @@ pub struct CheckOutcome {
     pub evidence: EvidenceId,
 }
 
-/// Run `check` in `root`, store its output, and say whether it passed.
+/// Run `check` in `root`, with the variables `env` set beside those of
+/// this process, store its output, and say whether it passed.
 pub fn run_check(
     root: &Path,
     name: &str,
     check: &CheckConfig,
+    env: &[(&str, std::path::PathBuf)],
     evidence: &EvidenceStore,
 ) -> Result<CheckOutcome, CliError> {
     let started = std::time::Instant::now();
@@ -36,6 +38,7 @@ pub fn run_check(
         .arg("-c")
         .arg(&check.command)
         .current_dir(root)
+        .envs(env.iter().map(|(k, v)| (k, v)))
         .output()?;
     let header = evidence_header(name, &check.command, out.status.code(), started.elapsed());
     let stderr: &[u8] = if out.stderr.is_empty() {

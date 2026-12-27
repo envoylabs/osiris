@@ -135,16 +135,21 @@ fn a_check_records_its_output_as_evidence() {
         &dir,
         "ok",
         &CheckConfig {
-            command: "echo fine".into(),
+            command: "echo fine \"$GIVEN\"".into(),
             when: When::WithTheItem,
         },
+        &[("GIVEN", std::path::PathBuf::from("by-the-caller"))],
         &store,
     )
     .unwrap();
     assert!(ok.passed);
     let blob = store.get(ok.evidence).unwrap().unwrap();
     let text = String::from_utf8(blob).unwrap();
-    assert!(text.starts_with("check: ok\ncommand: echo fine\nexit: 0\ntook: "));
+    assert!(text.starts_with("check: ok\ncommand: echo fine \"$GIVEN\"\nexit: 0\ntook: "));
+    assert!(
+        text.contains("fine by-the-caller"),
+        "the variables given are set: {text}"
+    );
     let took = text.lines().nth(3).unwrap();
     assert!(
         took.strip_prefix("took: ")
@@ -160,6 +165,7 @@ fn a_check_records_its_output_as_evidence() {
             command: "echo boom >&2; exit 3".into(),
             when: When::WithTheItem,
         },
+        &[],
         &store,
     )
     .unwrap();

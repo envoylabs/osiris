@@ -129,7 +129,10 @@ pub fn rebase_unfinished(branch: &str, onto: &str) -> String {
 /// own, or leave a file in its build cache for the person's checks to
 /// use. With it, the `.cargo` directory in `.osiris/`, a parent of that
 /// worktree: cargo reads the configuration in every parent of where it
-/// runs, and what it names it runs (see [`cargo_protected`]). The store
+/// runs, and what it names it runs (see [`cargo_protected`]). And the
+/// cargo home that run builds with (`crate::status::after_merge_cargo_home`),
+/// whose unpacked dependency sources it compiles and runs the build
+/// scripts of. The store
 /// and evidence beside them stay writable; the chain shows any
 /// tampering with the store.
 pub fn protected(root: &Path, rules: &Path, dir: &Path) -> Vec<PathBuf> {
@@ -146,6 +149,7 @@ pub fn protected(root: &Path, rules: &Path, dir: &Path) -> Vec<PathBuf> {
         osiris.join(crate::project::RULES_FILE),
         rules.to_path_buf(),
         crate::status::after_merge_dir(root),
+        crate::status::after_merge_cargo_home(root),
         osiris.join(".cargo"),
     ]
     .into_iter()
@@ -598,6 +602,26 @@ pub fn git_protected(git: &GitDirs, dir: &Path) -> Vec<PathBuf> {
 /// credential files without the `.toml` extension"; the guide's "Cargo
 /// Home" page says "The bin directory contains executables of crates
 /// that were installed via `cargo install` or `rustup`".
+///
+/// The rest of the home stays writable as the seats' build cache, and
+/// the person's run of the checks after merges does not build with it:
+/// it has a home of its own (`crate::after_merge::environment`). The same
+/// "Cargo Home" page, read 2026-12-27, says of `registry/src` "If a
+/// downloaded `.crate` archive is required by a package, it is unpacked
+/// into `registry/src` folder where rustc will find the `.rs` files",
+/// and of `git/checkouts` that the commit of a git dependency "is
+/// checked out from the bare repo inside `git/db` into this directory";
+/// no page of the book (the copy rustup installs with the stable
+/// toolchain) says that cargo checks an unpacked source against the
+/// registry's checksum again before it builds from it. The one guard
+/// against changed sources it states is for directory sources (the
+/// reference's "Source Replacement" page: a `.cargo-checksum.json` "to
+/// protect against accidental modifications"). So a source a seat edited
+/// there may be built as it is, and it is the seats' own builds, in
+/// their sandboxes, that use it. Denying `registry/src` and
+/// `git/checkouts` instead would fail every seat's build from the first
+/// merge that brings in a dependency not unpacked yet, since cargo
+/// unpacks it there when a build first needs it.
 const CARGO_HOME_PROTECTED: [&str; 5] = [
     "config.toml",
     "config",
@@ -610,7 +634,11 @@ const CARGO_HOME_PROTECTED: [&str; 5] = [
 /// a project may let it write the home as a build cache
 /// (`[runner] write`): the files cargo reads as configuration, its
 /// credentials, and the programs installed there. The person's run of
-/// the checks after merges runs cargo outside any sandbox, and the
+/// the checks after merges runs cargo outside any sandbox, with a home
+/// of its own, but still reads this home's configuration where this home
+/// is the `.cargo` of a parent of the project (the Configuration page's
+/// "Hierarchical structure": cargo "looks for configuration files in the
+/// current directory and all parent directories"), and the
 /// configuration names programs cargo runs (the Configuration page,
 /// read 2026-12-27, under `build.rustc-wrapper`: "Sets a wrapper to
 /// execute instead of `rustc`"), so a seat that wrote it would have

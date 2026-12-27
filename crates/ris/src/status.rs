@@ -1114,7 +1114,32 @@ pub fn after_merge_dir(root: &Path) -> PathBuf {
 /// written by a seat before that deny, in what git ignores and so keeps,
 /// and is removed and made again before the checks run in it.
 pub fn after_merge_mark(root: &Path) -> PathBuf {
-    after_merge_dir(root).join(".ris-made-fresh")
+    made_mark(&after_merge_dir(root))
+}
+
+/// The cargo home the checks that run after merges build with, in the
+/// main checkout at `root` (`crate::after_merge::environment`). The
+/// person's run builds outside any sandbox, and cargo compiles and runs
+/// the build scripts of the dependency sources it has unpacked in its
+/// home, so no seat may write it (`crate::runner::protected`), and the
+/// seats' own cargo home, which they may write as a build cache, is not
+/// the one that run uses.
+pub fn after_merge_cargo_home(root: &Path) -> PathBuf {
+    root.join(crate::project::DIR).join("after-merge-cargo")
+}
+
+/// The file ris writes in the cargo home at [`after_merge_cargo_home`]
+/// when it makes it, which marks the home as made by a ris that denies it
+/// to seats; a home without it is removed and made again, as the
+/// worktree without its mark is.
+pub fn after_merge_cargo_mark(root: &Path) -> PathBuf {
+    made_mark(&after_merge_cargo_home(root))
+}
+
+/// The mark ris writes in a directory of the checks after merges that it
+/// made itself, once seats were denied it.
+fn made_mark(dir: &Path) -> PathBuf {
+    dir.join(".ris-made-fresh")
 }
 
 /// Whether a run of the checks that run after merges is going: whether
