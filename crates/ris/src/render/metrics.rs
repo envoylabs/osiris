@@ -37,9 +37,10 @@ pub fn phase(l: &Loaded, phase: PhaseId) -> Output {
 }
 
 /// A phase's measurements as text: the lines they open with, then every
-/// field but `opening` itself and `cost_before`, which those lines say.
+/// field but `opening` itself and `cost_before`, which those lines say,
+/// with the ratios `as_the_text_gives` rounds.
 fn phase_text(data: &PhaseMetrics) -> String {
-    let rest: serde_json::Map<String, Value> = serde_json::to_value(data)
+    let rest: serde_json::Map<String, Value> = serde_json::to_value(as_the_text_gives(data))
         .expect("metric record serializes")
         .as_object()
         .into_iter()
@@ -85,20 +86,43 @@ fn fields(value: &Value, indent: &str) -> Vec<String> {
                     .collect(),
                 Value::Null => vec![format!("{line}: not recorded")],
                 Value::String(s) => vec![format!("{line}: {s}")],
-                Value::Number(n) => vec![format!("{line}: {}", to_a_hundredth(n))],
                 _ => vec![format!("{line}: {value}")],
             }
         })
         .collect()
 }
 
-/// `n` as the text gives it: a whole number as it is, and a fraction,
-/// such as a ratio, to a hundredth, as the cost lines give theirs. The
-/// JSON keeps every digit.
-fn to_a_hundredth(n: &serde_json::Number) -> Value {
-    match n.as_f64().filter(|_| n.is_f64()) {
-        Some(f) => Value::from((f * 100.).round() / 100.),
-        None => Value::Number(n.clone()),
+/// `data` as the text gives it: each ratio that is not rounded where it
+/// is made (the growth's two, and how full the line of merges was) to a
+/// hundredth, as the cost lines give theirs, and every other number as
+/// it is made, a share worked out to a thousandth among them. The JSON
+/// keeps every digit.
+fn as_the_text_gives(data: &PhaseMetrics) -> PhaseMetrics {
+    let wtw = &data.where_time_went;
+    PhaseMetrics {
+        growth: Growth {
+            merged_per_opened_with: to_a_hundredth(&data.growth.merged_per_opened_with),
+            reworks_per_merged: to_a_hundredth(&data.growth.reworks_per_merged),
+            ..data.growth.clone()
+        },
+        where_time_went: WhereTimeWent {
+            line: match &wtw.line {
+                Measure::Known(line) => Measure::Known(LineUse {
+                    busy_share: crate::seats_running::hundredths(line.busy_share),
+                    ..line.clone()
+                }),
+                unknown => unknown.clone(),
+            },
+            ..wtw.clone()
+        },
+        ..data.clone()
+    }
+}
+
+fn to_a_hundredth(ratio: &Measure<f64>) -> Measure<f64> {
+    match ratio {
+        Measure::Known(n) => Measure::Known(crate::seats_running::hundredths(*n)),
+        unknown => unknown.clone(),
     }
 }
 

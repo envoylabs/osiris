@@ -973,3 +973,43 @@ fn the_text_gives_a_ratio_to_a_hundredth_and_the_json_every_digit() {
         serde_json::json!(2. / 3.)
     );
 }
+
+/// A share worked out to a thousandth is given to a thousandth in the
+/// text, beside a ratio the text rounds to a hundredth: the phase of
+/// the test above, with its cache reads 0.973 of its tokens, a seat
+/// with 0.004 of its spend and a turn running 400 ms of its 1100 ms
+/// window.
+#[test]
+fn the_text_gives_a_share_to_a_thousandth_as_it_is_worked_out() {
+    use crate::written::{add, claim, done, merge, open, reworking};
+    use ris_core::command::Tag;
+    let l = crate::written::loaded(
+        [open("first")]
+            .into_iter()
+            .chain((1..=3).map(|n| add(&format!("item {n}"), Tag::Open)))
+            .chain((1..=3).flat_map(|n| [claim(n, "heron"), done(n, "heron"), merge(n)]))
+            .chain([reworking("a fix of one", 1), reworking("a fix of two", 2)]),
+    );
+    let data = phase_metrics(&l, PhaseId(1));
+    let text = phase_text(&PhaseMetrics {
+        cost: Cost {
+            cache_read_share: Measure::Known(0.973),
+            spend_by_seat: [(AgentName("rook".into()), 0.004)].into(),
+            ..data.cost.clone()
+        },
+        where_time_went: WhereTimeWent {
+            line: Measure::Known(LineUse {
+                window_ms: 1_100,
+                busy_ms: 400,
+                busy_share: 400. / 1_100.,
+            }),
+            ..data.where_time_went.clone()
+        },
+        ..data
+    });
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(lines.contains(&"  cache read share: 0.973"), "{text}");
+    assert!(lines.contains(&"    rook: 0.004"), "{text}");
+    assert!(lines.contains(&"  reworks per merged: 0.67"), "{text}");
+    assert!(lines.contains(&"    busy share: 0.36"), "{text}");
+}
