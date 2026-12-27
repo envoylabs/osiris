@@ -75,6 +75,17 @@ function __state() {
     focused: __focused(),
     details: __texts(__section("items").having("detail")),
     seats: __texts(__section("seats").having("seat")),
+    // Each line of a seat's handed-over work, and of the check it runs,
+    // with the states it is drawn in.
+    work: __section("seats").having("row").filter(function (r) {
+      return r.classList.contains("work") || r.classList.contains("check");
+    }).map(function (r) {
+      return {
+        text: r.textContent,
+        running: r.classList.contains("running"),
+        pending: r.classList.contains("pending")
+      };
+    }),
     decisions: __texts(__section("decisions").having("row")),
     failed: __section("failed").having("failed").map(function (r) {
       return { text: r.textContent, passed: r.classList.contains("passed") };

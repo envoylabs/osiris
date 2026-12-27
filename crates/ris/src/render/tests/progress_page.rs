@@ -498,6 +498,102 @@ fn a_stopped_seat_row_names_the_check_its_work_runs_and_marks_it_from_the_check(
     assert_eq!(row(running_test(true)), format!("{held}; {stuck}{named}"));
 }
 
+/// The lines of the first seat's handed-over work, and of the check it
+/// runs, in `doc`: each one's words and whether it is drawn running and
+/// whether pending.
+fn work_rows(doc: &Value) -> Vec<(String, bool, bool)> {
+    run(doc).state()["work"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            (
+                r["text"].as_str().unwrap().to_owned(),
+                r["running"].as_bool().unwrap(),
+                r["pending"].as_bool().unwrap(),
+            )
+        })
+        .collect()
+}
+
+/// A seat's handed-over work is drawn in the colour of its stage, as the
+/// document gives it and not from its words: running, with the check it
+/// runs, while its checks run and while its merge holds the merge lock;
+/// pending while its merge waits its turn in the line of merges; and a
+/// seat with no work handed over draws no such line.
+#[test]
+fn a_seats_handed_over_work_is_drawn_in_the_colour_of_its_stage() {
+    use crate::schema::{SeatMergeLine, SeatMergeLock, SeatWork, WorkStage};
+    use ris_core::primitives::CheckStage;
+    let with_work = |work: SeatWork| {
+        set(
+            &stopped_checking(running_test(false)),
+            "/seats/0/work",
+            json!([work]),
+        )
+    };
+    let check = crate::status::check_said(&running_test(false));
+
+    let at_checks = heron_work(running_test(false));
+    assert_eq!(
+        work_rows(&with_work(at_checks.clone())),
+        [
+            (format!("I-3 handed over: {}", at_checks.said), true, false),
+            (check.trim_start().to_owned(), true, false),
+        ]
+    );
+
+    let lock = SeatMergeLock {
+        holds: true,
+        holder: "I-3".into(),
+        holder_seat: "heron".into(),
+    };
+    let merge_check = crate::schema::RunningCheck {
+        stage: CheckStage::Merge,
+        ..running_test(false)
+    };
+    let merging = SeatWork {
+        stage: WorkStage::Merging,
+        said: crate::status::stage_said(WorkStage::Merging, None, Some(&lock)),
+        merge_lock: Some(lock),
+        check: Some(merge_check.clone()),
+        ..at_checks.clone()
+    };
+    assert_eq!(
+        work_rows(&with_work(merging.clone())),
+        [
+            (format!("I-3 handed over: {}", merging.said), true, false),
+            (
+                crate::status::check_said(&merge_check)
+                    .trim_start()
+                    .to_owned(),
+                true,
+                false
+            ),
+        ]
+    );
+
+    let line = SeatMergeLine {
+        ahead: 1,
+        merging: ris_core::ids::ItemId(9),
+        merging_seat: "kite".into(),
+        merging_seconds: 240,
+    };
+    let in_line = SeatWork {
+        stage: WorkStage::MergeLine,
+        said: crate::status::stage_said(WorkStage::MergeLine, Some(&line), None),
+        merge_line: Some(line),
+        check: None,
+        ..at_checks
+    };
+    assert_eq!(
+        work_rows(&with_work(in_line.clone())),
+        [(format!("I-3 handed over: {}", in_line.said), false, true)]
+    );
+
+    assert_eq!(work_rows(&first()), []);
+}
+
 /// A seat that waits says what `ris summary` and `ris status` say of
 /// it: with an item handed over, that it is and where it stands; that
 /// it starts again by itself, with the command only as what starts it
