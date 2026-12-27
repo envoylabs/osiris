@@ -56,6 +56,13 @@ fn latest_passed<'a>(l: &'a Loaded, phase: PhaseId, check: &'a str) -> Option<&'
     runs(l, phase, check).rev().find(|r| r.passed)
 }
 
+/// The latest run of `check` in `phase`, if it has run: the one run of
+/// the check a view lists ([`standing`]), and so the one whose evidence
+/// the window holds (`crate::records`).
+pub fn last_run<'a>(l: &'a Loaded, phase: PhaseId, check: &'a str) -> Option<&'a PhaseCheck> {
+    runs(l, phase, check).last()
+}
+
 /// A run as the JSON gives it.
 pub fn run_json(r: &PhaseCheck) -> schema::AfterMergeRun {
     schema::AfterMergeRun {
@@ -163,7 +170,7 @@ pub fn standing(
                     None => OnTip::Waiting,
                 },
                 tip: tip.cloned(),
-                last_run: runs(l, phase, check).last().map(run_json),
+                last_run: last_run(l, phase, check).map(run_json),
                 last_passed: latest_passed(l, phase, check).map(|r| r.commit.clone()),
             }
         })

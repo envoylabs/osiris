@@ -97,17 +97,18 @@ pub fn lookup(latest: &Latest<Held>, asked: &str) -> String {
 
 /// The evidence the window can open, each once: that of each failed run
 /// the Progress view lists (`crate::render::failed_runs`), in the order
-/// it lists them, and then that of each failed run of a check after the
-/// open phase's merges, oldest first. None with no phase open.
-pub fn evidence_shown(l: &Loaded) -> Vec<EvidenceId> {
-    let after_merges = l
-        .state
-        .open_phase()
-        .and_then(|p| l.state.phase_checks.get(&p.id))
-        .into_iter()
-        .flatten()
-        .filter(|r| !r.passed)
-        .map(|r| r.evidence);
+/// it lists them, and then that of the run the views list for each of
+/// `after_merge`, the checks the project runs after merges
+/// (`crate::after_merge::last_run` in the open phase), where that run
+/// failed, in the order given. None with no phase open.
+pub fn evidence_shown(l: &Loaded, after_merge: &[String]) -> Vec<EvidenceId> {
+    let after_merges = l.state.open_phase().into_iter().flat_map(|p| {
+        after_merge
+            .iter()
+            .filter_map(|check| crate::after_merge::last_run(l, p.id, check))
+            .filter(|r| !r.passed)
+            .map(|r| r.evidence)
+    });
     crate::render::failed_runs(l)
         .into_iter()
         .map(|run| run.evidence)
@@ -148,11 +149,12 @@ pub struct Reading {
 
 impl Build<Held> for Reading {
     fn build(self, p: &Project, l: &Arc<Loaded>, at: u64) -> (Self, Result<Held, CliError>) {
-        let read: Result<Vec<(EvidenceId, Vec<u8>)>, CliError> = evidence_shown(l)
-            .into_iter()
-            .filter_map(|id| p.evidence.get(id).map(|b| b.map(|b| (id, b))).transpose())
-            .map(|r| r.map_err(CliError::from))
-            .collect();
+        let read: Result<Vec<(EvidenceId, Vec<u8>)>, CliError> =
+            evidence_shown(l, &p.checks.after_merge())
+                .into_iter()
+                .filter_map(|id| p.evidence.get(id).map(|b| b.map(|b| (id, b))).transpose())
+                .map(|r| r.map_err(CliError::from))
+                .collect();
         let doc = read.map(|evidence| held(Arc::clone(l), evidence, self.reader.clone(), at));
         (self, doc)
     }

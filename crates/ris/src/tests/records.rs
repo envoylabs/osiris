@@ -7,10 +7,11 @@ use std::sync::Arc;
 
 use itertools::Itertools;
 use ris_core::command::{Command, Tag};
-use ris_core::ids::{Actor, CheckId, EvidenceId, Hash, ItemId};
+use ris_core::ids::{Actor, CheckId, CommitHash, EvidenceId, Hash, ItemId};
 use serde_json::{Value, json};
 
 use super::{evidence_shown, held, lookup, unread};
+use crate::after_merge::standing;
 use crate::page_schema::validate_page;
 use crate::progress::{Followed, Latest};
 use crate::render::{progress, show};
@@ -83,12 +84,12 @@ fn the_evidence_of_each_failed_run_in_the_open_phase_once() {
         // The same output again: one piece of evidence.
         ran(1, "test", false, 3),
     ]);
-    assert_eq!(evidence_shown(&l), [evidence(3), evidence(5)]);
+    assert_eq!(evidence_shown(&l, &[]), [evidence(3), evidence(5)]);
 }
 
 /// The evidence the window holds is that of the failed runs the Progress
 /// view's document lists, and no other: on a log with a failed run on an
-/// item since retired, which the view leaves out, and none after a merge.
+/// item since retired, which the view leaves out.
 #[test]
 fn the_evidence_held_is_that_of_the_failed_runs_the_progress_view_lists() {
     let l = loaded([
@@ -115,13 +116,57 @@ fn the_evidence_held_is_that_of_the_failed_runs_the_progress_view_lists() {
         .unique()
         .collect();
     assert_eq!(listed, [evidence(5), evidence(3)]);
-    assert_eq!(evidence_shown(&l), listed);
+    assert_eq!(evidence_shown(&l, &[]), listed);
+}
+
+/// A run of `check` after the open phase's merges, on a commit named for
+/// the evidence `n`, passed or not.
+fn ran_after(check: &str, passed: bool, n: u8) -> Command {
+    Command::PhaseCheckRan {
+        check: CheckId(check.into()),
+        commit: CommitHash(format!("c{n}")),
+        passed,
+        evidence: evidence(n),
+        since: Vec::new(),
+    }
+}
+
+/// Of the runs after merges, the window holds the evidence of those the
+/// views list as failed and no other: the last run of each check the
+/// project declares (`crate::after_merge::standing`). So it holds none
+/// for a check that failed twice and then passed, nor for a failed run
+/// before the last, nor for a check the project no longer declares.
+#[test]
+fn the_evidence_held_after_merges_is_that_of_the_last_runs_the_views_list() {
+    let l = loaded([
+        open("the work"),
+        add("Build the thing.", Tag::Open),
+        claim(1, "finch"),
+        ran(1, "build", false, 3),
+        ran_after("e2e", false, 8),
+        ran_after("e2e", false, 9),
+        ran_after("e2e", true, 10),
+        ran_after("slow", false, 11),
+        ran_after("slow", false, 12),
+        ran_after("dropped", false, 13),
+    ]);
+    let declared = ["e2e".to_owned(), "slow".to_owned()];
+    let phase = l.state.open_phase().unwrap().id;
+    let listed: Vec<EvidenceId> = standing(&l, phase, &declared, None)
+        .into_iter()
+        .filter_map(|s| s.last_run)
+        .filter(|r| !r.passed)
+        .map(|r| r.evidence)
+        .collect();
+    assert_eq!(listed, [evidence(12)]);
+    assert_eq!(evidence_shown(&l, &declared), [evidence(3), evidence(12)]);
+    assert_eq!(evidence_shown(&l, &[]), [evidence(3)]);
 }
 
 #[test]
 fn no_evidence_with_no_phase_open() {
     let none = loaded([add("Later.", Tag::None)]);
-    assert_eq!(evidence_shown(&none), []);
+    assert_eq!(evidence_shown(&none, &[]), []);
     let l = after(
         none,
         [
@@ -131,5 +176,5 @@ fn no_evidence_with_no_phase_open() {
             ran(2, "build", false, 6),
         ],
     );
-    assert_eq!(evidence_shown(&l), [evidence(6)]);
+    assert_eq!(evidence_shown(&l, &[]), [evidence(6)]);
 }

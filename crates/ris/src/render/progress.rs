@@ -46,7 +46,7 @@ pub fn progress(
     built_at: u64,
 ) -> schema::Progress {
     let open = l.state.open_phase();
-    let scope = Scope::Open(open.map(|p| p.id));
+    let scope = open_scope(l);
     let items = listed(l, scope);
     schema::Progress {
         phase: open.map(|p| phase_head(l, p)),
@@ -66,7 +66,7 @@ pub fn progress(
             .queued_decisions()
             .map(|d| decision_json(l, d))
             .collect(),
-        failed_checks: failed_checks(l, &items),
+        failed_checks: failed_runs(l),
         events: l
             .log
             .iter()
@@ -169,12 +169,17 @@ fn listed(l: &Loaded, scope: Scope) -> Vec<&Item> {
         .collect()
 }
 
+/// What the document of `l` covers: the open phase alone, and nothing
+/// with no phase open.
+fn open_scope(l: &Loaded) -> Scope {
+    Scope::Open(l.state.open_phase().map(|p| p.id))
+}
+
 /// The failed runs the document of `l` lists ([`progress`]'s
-/// `failed_checks`), for what has to hold what the page writes of them:
-/// the window keeps the evidence of each (`crate::records`).
+/// `failed_checks`): those of the items it lists. The window keeps the
+/// evidence of each (`crate::records`).
 pub fn failed_runs(l: &Loaded) -> Vec<schema::FailedRun> {
-    let scope = Scope::Open(l.state.open_phase().map(|p| p.id));
-    failed_checks(l, &listed(l, scope))
+    failed_checks(l, &listed(l, open_scope(l)))
 }
 
 /// Every failed run of a check on `items`, newest first, each saying
