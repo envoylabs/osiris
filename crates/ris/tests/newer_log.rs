@@ -317,7 +317,7 @@ fn a_command_that_cannot_be_handed_to_a_ris_that_knows_the_kind_says_so_plainly(
     let seq = rig.plant();
     let out = rig.ris(&["status"]);
     assert_eq!(out.status.code(), Some(1), "{}", said(&out));
-    // The words are `newer::after_unknown_kind`'s, tested beside it; the
+    // The words are `newer::after_unknown`'s, tested beside it; the
     // process shows the event's number, the kind, the branch taken, and
     // that the store's own error does not reach the person.
     let text = said(&out);
@@ -387,7 +387,7 @@ fn done_that_has_recorded_a_check_is_not_handed_over_and_says_what_it_recorded()
     assert_eq!(rig.stored(KIND), 1, "{text}");
     assert_eq!(rig.stored("item_done"), 0, "{text}");
     // What the work had recorded, as `newer::recorded` calls each, and
-    // the words around them, `newer::after_unknown_kind`'s.
+    // the words around them, `newer::after_unknown`'s.
     assert!(
         text.contains("this command had recorded check_started of first (event ")
             && text.contains(", check_ran of first (event ")
