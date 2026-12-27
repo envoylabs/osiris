@@ -152,7 +152,12 @@ is `plugins and MCP servers: not named in this tool's output`.
   phase review. Its `state` is `off`, `missing` or `done`. A completed check
   carries the auditor `seat`, the number of `places` read and the number of
   finding `items` recorded by completion. Status gives `null` outside a phase.
-  `skipped` says the phase was closed without the kind. An item merged
+  `skipped` says the phase was closed without the kind. `off` says the
+  project's configuration, as it is read now, turns the kind off: the
+  `reviews` line of `.osiris/config.toml` leaves it out, or, on the spot
+  check's row in `ris metrics`, `[spot_check] scope` is `off`; a kind
+  turned off is not due and `ris phase close` does not ask for it, nor
+  lists it in `skipped_reviews`. An item merged
   after a review does not undo it. `merged`,
   `in_progress`, `set_aside` and `not_started` add up to `items`. It
   is the open phase's whether or not `--all` is given, though only the
@@ -200,7 +205,9 @@ is `plugins and MCP servers: not named in this tool's output`.
   reviews the close went without: those its flags skipped
   (`--skip-code-review`, `--skip-simplify`, `--skip-security-review`,
   `--skip-spot-check`, or `--skip-reviews` for all four) that had no review recorded. A
-  skipped spot check has kind `spot_check`. A kind that was done is not listed. Each is written just before the
+  skipped spot check has kind `spot_check`. A kind that was done is not listed, nor
+  one the configuration's `reviews` line leaves out, which the close does
+  not ask for. Each is written just before the
   close as a `review_skipped` event carrying `phase` and `kind`. With a
   kind neither recorded nor skipped the close fails with an `other`
   error naming the kinds missing, and the phase stays open. The flags
@@ -1060,8 +1067,8 @@ event was introduced have none.
 `ris metrics P-n --json` gives that phase's item totals, run IDs and
 count, largest and median turns and largest-prompt sizes, and usage by
 seat and model. It lists items added during the phase and counts decisions
-and the person's steps. The `reviews` rows show which kinds were done
-or skipped. `spot_check_review` is the spot check as one more such row,
+and the person's steps. The `reviews` rows show which kinds were done,
+skipped or turned off in the configuration. `spot_check_review` is the spot check as one more such row,
 with kind `spot_check`: done, with the seat that recorded it; skipped at
 the close; or neither, for a phase still open or one closed with the
 spot check off. The spot check follows no skill, so its row's `skill`

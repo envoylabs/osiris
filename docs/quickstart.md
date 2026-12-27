@@ -1472,6 +1472,24 @@ else: the close still runs the checks on the merged result, and still
 asks for your own review unless it is given `--unreviewed`. Each kind
 a close went without is recorded with it, and the close says so.
 
+Which of the three reviews a project wants is its configuration's to
+say, in the `reviews` line of `.osiris/config.toml`, by the words `ris
+audit --review` takes:
+
+```toml
+reviews = ["code", "simplify", "security"]
+```
+
+`ris init` writes that line with all three on, and a configuration
+without it asks for all three as well. Leave a kind out and it is not
+due: no auditor is started for it, `ris phase close` does not ask for
+it, and `ris status`, `ris summary` and `ris phase review` show it as
+turned off in the configuration, not as missing. `reviews = []` asks for
+none. The spot check is not in the list: its `[spot_check]` table's
+`scope` turns it off. The flags of `ris phase close` still decide for
+the one close they are given to: a kind that is on is skipped by its
+flag at that close and asked for again in the next phase.
+
 `ris down` has three forms, which differ in how far each seat goes
 before it stops. Each prints, for every seat, what it is doing now and
 how far it will go, and `ris status` shows a seat still finishing

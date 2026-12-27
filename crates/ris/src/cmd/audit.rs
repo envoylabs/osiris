@@ -164,9 +164,9 @@ pub(crate) fn review(
         raised: raised.clone(),
     })?;
     let phase = l.state.require_open_phase()?.id;
-    let left = ris::reviews::due_lines(&l.state.reviews_missing(phase));
+    let left = ris::reviews::due_lines(&ris::reviews::missing(&l, phase));
     let next = if left.is_empty() {
-        "each of the three reviews is recorded".to_owned()
+        "each review the project asks for is recorded".to_owned()
     } else {
         format!("still to do:\n  {}", left.join("\n  "))
     };

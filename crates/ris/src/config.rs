@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 use itertools::Itertools;
+use ris_core::primitives::ReviewKind;
 use ris_core::text::{Policy, scan};
 use serde::{Deserialize, Serialize};
 
@@ -88,6 +89,12 @@ pub struct Config {
     pub map: MapConfig,
     #[serde(default)]
     pub spot_check: SpotCheckConfig,
+    /// The reviews of a phase's whole change set the project asks its
+    /// auditor for, by the words `ris audit --review` takes. All three
+    /// ([`default_reviews`]) when absent. A kind left out is not due and
+    /// `ris phase close` does not ask for it (`crate::reviews::missing`).
+    #[serde(default = "default_reviews")]
+    pub reviews: Vec<ReviewKind>,
     /// Whether ris records when each closed phase's work reached the
     /// remote. Off unless set.
     #[serde(default)]
@@ -487,6 +494,12 @@ fn default_true() -> bool {
     true
 }
 
+/// The reviews a project asks for when its configuration does not say:
+/// all three.
+pub fn default_reviews() -> Vec<ReviewKind> {
+    ReviewKind::ALL.to_vec()
+}
+
 fn default_main_line() -> String {
     "main".to_owned()
 }
@@ -508,6 +521,7 @@ impl Default for Config {
             install: None,
             map: MapConfig::default(),
             spot_check: SpotCheckConfig::default(),
+            reviews: default_reviews(),
             push: PushConfig::default(),
         }
     }
@@ -679,6 +693,13 @@ impl Config {
             return Err("[push] names the remote-tracking branch with both \
                  remote and branch, or with neither for the main line's upstream"
                 .into());
+        }
+        if c.reviews.contains(&ReviewKind::SpotCheck) {
+            return Err(format!(
+                "`reviews` lists the reviews of a phase, {}; the spot check is \
+                 set by [spot_check] scope",
+                ReviewKind::ALL.map(ReviewKind::as_str).join(", ")
+            ));
         }
         for (language, kinds) in &c.map.effects {
             if !crate::syntax::SUPPORTED.contains(&language.as_str()) {
@@ -943,6 +964,17 @@ trailers = true
 # the branch, have it merged, pull main_line, then ris phase close,
 # which closes the phase once its work is on main_line and not before.
 merge_on_close = true
+
+# The reviews of a phase's whole change set an auditor does once the
+# phase's items have merged, each by the word `ris audit --review` takes:
+# code, the review for defects (`ris skill osiris-review`); simplify, the
+# pass for code that could be said more simply (`ris skill
+# osiris-simplify`); security, the review of what the change exposes
+# (`ris skill osiris-security`). All three when this line is absent. A
+# kind left out is not due, starts no auditor, and `ris phase close` does
+# not ask for it; a kind listed can still be skipped at one close with
+# its flag (--skip-code-review, --skip-simplify, --skip-security-review).
+reviews = [\"code\", \"simplify\", \"security\"]
 
 # Where each writing seat's worktree goes: a path template, relative to this
 # checkout unless absolute. {repo} is this checkout's directory name and

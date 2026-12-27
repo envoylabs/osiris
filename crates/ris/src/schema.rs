@@ -670,6 +670,10 @@ pub struct KindReview {
     pub merged_since: Option<u32>,
     /// The phase was closed without it: the close skipped this kind.
     pub skipped: bool,
+    /// The project's configuration, as it is read now, turns this kind
+    /// off: `reviews` leaves it out, or for the spot check `[spot_check]
+    /// scope` is `off`. A kind turned off is not asked for.
+    pub off: bool,
 }
 
 /// An item a review of the phase added for what it found.

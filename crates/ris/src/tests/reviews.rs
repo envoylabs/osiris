@@ -219,7 +219,100 @@ fn standing_of(
         tip: done.map(|(_, tip, _)| tip.to_owned()),
         merged_since: done.map(|(_, _, n)| n),
         skipped,
+        off: false,
     }
+}
+
+#[test]
+fn a_project_that_sets_no_reviews_asks_for_all_three() {
+    // A log loaded with no `wanting`, as a project whose configuration
+    // has no `reviews` line loads it (`config::default_reviews`).
+    let l = phase_with(SpotScope::Off, 1);
+    assert_eq!(l.reviews, crate::config::default_reviews());
+    assert_eq!(l.reviews, ReviewKind::ALL);
+    assert_eq!(missing(&l, P1), ReviewKind::ALL);
+    assert_eq!(due(&l), ReviewKind::ALL);
+    let why = for_close(&l, P1, &[], false, &[]).unwrap_err();
+    assert!(
+        why.starts_with(
+            "refused: P-1 has had no code review, no simplify pass, no security review\n"
+        ),
+        "{why}"
+    );
+    assert!(standing(&l, P1).iter().all(|r| !r.off));
+}
+
+#[test]
+fn a_kind_the_configuration_turns_off_is_neither_due_nor_asked_and_the_others_are() {
+    let wanted = vec![ReviewKind::Code, ReviewKind::Security];
+    let l = phase_with(SpotScope::Off, 1).wanting(wanted.clone());
+    assert_eq!(missing(&l, P1), wanted);
+    assert_eq!(due(&l), wanted);
+
+    // The close asks for the two that are on, not the one turned off.
+    let why = for_close(&l, P1, &[], false, &[]).unwrap_err();
+    assert!(
+        why.starts_with("refused: P-1 has had no code review, no security review\n"),
+        "{why}"
+    );
+    assert!(!why.contains("simplify"), "{why}");
+
+    // A kind that is on is still skipped by its flag for one close, and
+    // the one turned off is not recorded as gone without.
+    let l = after(l, [recorded(ReviewKind::Code, "c1", &[])]);
+    assert_eq!(due(&l), vec![ReviewKind::Security]);
+    assert!(for_close(&l, P1, &[], false, &[]).is_err());
+    assert_eq!(
+        for_close(&l, P1, &[ReviewKind::Security], false, &[]),
+        Ok(vec![ReviewKind::Security])
+    );
+    // --skip-reviews goes without the one on and missing alone.
+    assert_eq!(
+        for_close(&l, P1, &ReviewKind::ALL, false, &[]),
+        Ok(vec![ReviewKind::Security])
+    );
+
+    // With the two on recorded, nothing is due and the close asks for none.
+    let l = after(l, [recorded(ReviewKind::Security, "c1", &[])]);
+    assert!(due(&l).is_empty());
+    assert_eq!(for_close(&l, P1, &[], false, &[]), Ok(Vec::new()));
+
+    // `ris status`, `ris summary` and `ris phase review` say it is turned
+    // off, not missing.
+    let standing = standing(&l, P1);
+    assert_eq!(
+        standing.iter().map(|r| (r.kind, r.off)).collect::<Vec<_>>(),
+        vec![
+            (ReviewKind::Code, false),
+            (ReviewKind::Simplify, true),
+            (ReviewKind::Security, false),
+        ]
+    );
+    assert_eq!(
+        line(&standing),
+        "reviews: code review: done by wren at c1; \
+         simplify pass: turned off in the configuration; \
+         security review: done by wren at c1"
+    );
+    assert!(
+        block(&standing, &[]).contains("  simplify pass: turned off in the configuration\n"),
+        "{}",
+        block(&standing, &[])
+    );
+}
+
+#[test]
+fn a_log_folded_again_keeps_the_reviews_its_project_asks_for() {
+    let l = phase_with(SpotScope::Off, 1).wanting(vec![ReviewKind::Code]);
+    let seq = l.log.last().expect("written").seq;
+    assert_eq!(
+        l.as_at(seq, SpotScope::Off).unwrap().reviews,
+        vec![ReviewKind::Code]
+    );
+    assert_eq!(
+        after(l, [add("more", Tag::Open)]).reviews,
+        vec![ReviewKind::Code]
+    );
 }
 
 #[test]

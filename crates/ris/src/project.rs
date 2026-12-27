@@ -416,6 +416,10 @@ impl From<std::io::Error> for CliError {
 pub struct Loaded {
     pub spot_scope: crate::config::SpotScope,
     pub spot_check_due: Option<ris_core::ids::PhaseId>,
+    /// The reviews of a phase the project asks for, as its configuration
+    /// gives them (`Config::reviews`): all three unless
+    /// [`Loaded::wanting`] gives others.
+    pub reviews: Vec<ris_core::primitives::ReviewKind>,
     pub state: State,
     pub log: Vec<Event>,
     by_seq: BTreeMap<u64, usize>,
@@ -436,7 +440,13 @@ impl Loaded {
             by_seq,
             spot_scope: scope,
             spot_check_due,
+            reviews: crate::config::default_reviews(),
         }
+    }
+
+    /// The same log and state, for a project that asks for `reviews`.
+    pub fn wanting(self, reviews: Vec<ris_core::primitives::ReviewKind>) -> Self {
+        Self { reviews, ..self }
     }
 
     /// The log as it stood when event `seq` was its last, folded again;
@@ -446,7 +456,7 @@ impl Loaded {
         let end = self.by_seq.get(&seq).map_or(self.log.len(), |i| i + 1);
         let log = self.log[..end].to_vec();
         let state = State::fold(&log).map_err(StoreError::Inconsistent)?;
-        Ok(Self::new(log, state, scope))
+        Ok(Self::new(log, state, scope).wanting(self.reviews.clone()))
     }
 
     /// The event at `seq`, if the log has it.
@@ -830,7 +840,8 @@ impl Project {
         let log = self.store.read_all().map_err(|e| unread(appended, e))?;
         ris_core::event::verify(&log).map_err(StoreError::Corrupt)?;
         let state = State::fold(&log).map_err(StoreError::Inconsistent)?;
-        Ok(Loaded::new(log, state, self.config.spot_check.scope))
+        Ok(Loaded::new(log, state, self.config.spot_check.scope)
+            .wanting(self.config.reviews.clone()))
     }
 
     /// Apply a standalone command and return the state and events it produced.
@@ -920,13 +931,10 @@ pub(crate) fn with_own(
     events: &[Event],
     scope: crate::config::SpotScope,
 ) -> Result<Loaded, CliError> {
-    let log: Vec<Event> = before
-        .log
-        .into_iter()
-        .chain(events.iter().cloned())
-        .collect();
+    let Loaded { log, reviews, .. } = before;
+    let log: Vec<Event> = log.into_iter().chain(events.iter().cloned()).collect();
     let state = State::fold(&log).map_err(StoreError::Inconsistent)?;
-    Ok(Loaded::new(log, state, scope))
+    Ok(Loaded::new(log, state, scope).wanting(reviews))
 }
 
 /// Who is acting in the project at `root`, configured by `config`:

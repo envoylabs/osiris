@@ -3548,6 +3548,10 @@
             "null"
           ]
         },
+        "off": {
+          "description": "The project's configuration, as it is read now, turns this kind\noff: `reviews` leaves it out, or for the spot check `[spot_check]\nscope` is `off`. A kind turned off is not asked for.",
+          "type": "boolean"
+        },
         "seat": {
           "description": "The auditor seat that recorded the latest one; null when none.",
           "type": [
@@ -3578,7 +3582,8 @@
         "seat",
         "tip",
         "merged_since",
-        "skipped"
+        "skipped",
+        "off"
       ],
       "type": "object"
     },

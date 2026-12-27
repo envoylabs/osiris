@@ -23,6 +23,36 @@ fn the_templates_parse() {
 }
 
 #[test]
+fn the_reviews_a_project_asks_for_are_all_three_unless_its_configuration_says_otherwise() {
+    // The template writes the line with all three on, and a file without
+    // it asks for the same.
+    let template = Config::parse(Config::TEMPLATE).unwrap();
+    assert_eq!(template.reviews, ReviewKind::ALL);
+    assert!(
+        Config::TEMPLATE.contains("\nreviews = [\"code\", \"simplify\", \"security\"]\n"),
+        "the template states the setting"
+    );
+    assert_eq!(Config::parse("").unwrap().reviews, ReviewKind::ALL);
+
+    // The words are those `ris audit --review` takes.
+    let two = Config::parse("reviews = [\"code\", \"security\"]\n").unwrap();
+    assert_eq!(two.reviews, vec![ReviewKind::Code, ReviewKind::Security]);
+    assert!(Config::parse("reviews = []\n").unwrap().reviews.is_empty());
+    for kind in ReviewKind::ALL {
+        let one = Config::parse(&format!("reviews = [\"{}\"]\n", kind.as_str())).unwrap();
+        assert_eq!(one.reviews, vec![kind]);
+    }
+
+    // The spot check is not one of them: its scope sets it.
+    let why = Config::parse("reviews = [\"code\", \"spot_check\"]\n").unwrap_err();
+    assert!(
+        why.contains("the spot check is set by [spot_check] scope"),
+        "{why}"
+    );
+    assert!(Config::parse("reviews = [\"style\"]\n").is_err());
+}
+
+#[test]
 fn a_check_runs_after_merges_only_where_its_when_line_says_so() {
     let k = ChecksConfig::parse(
         "[checks.unit]\ncommand = \"true\"\n\n[checks.e2e]\ncommand = \"true\"\nwhen = \"after-merge\"\n",

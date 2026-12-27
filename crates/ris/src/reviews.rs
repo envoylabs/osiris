@@ -64,21 +64,32 @@ pub fn skipped(all: bool, each: [bool; 3]) -> Vec<ReviewKind> {
         .collect()
 }
 
-/// The kinds the close of `phase` still asks for: those with no review
-/// recorded that `skip` does not hold.
-pub fn asked(l: &Loaded, phase: PhaseId, skip: &[ReviewKind]) -> Vec<ReviewKind> {
+/// The kinds the project asks for ([`Loaded::reviews`]) that `phase` has
+/// no review recorded for, in the order of [`ReviewKind::ALL`]. A kind
+/// the configuration turns off is never missing. Every place that asks
+/// which reviews a phase still wants asks it here.
+pub fn missing(l: &Loaded, phase: PhaseId) -> Vec<ReviewKind> {
     l.state
         .reviews_missing(phase)
+        .into_iter()
+        .filter(|kind| l.reviews.contains(kind))
+        .collect()
+}
+
+/// The kinds the close of `phase` still asks for: those missing
+/// ([`missing`]) that `skip` does not hold.
+pub fn asked(l: &Loaded, phase: PhaseId, skip: &[ReviewKind]) -> Vec<ReviewKind> {
+    missing(l, phase)
         .into_iter()
         .filter(|kind| !skip.contains(kind))
         .collect()
 }
 
-/// The kinds a close given `skip` goes without: those skipped that have
-/// no review recorded. A kind that was done is not recorded as skipped.
+/// The kinds a close given `skip` goes without: those skipped that are
+/// missing. A kind that was done, or that the configuration turns off,
+/// is not recorded as skipped.
 pub fn gone_without(l: &Loaded, phase: PhaseId, skip: &[ReviewKind]) -> Vec<ReviewKind> {
-    l.state
-        .reviews_missing(phase)
+    missing(l, phase)
         .into_iter()
         .filter(|kind| skip.contains(kind))
         .collect()
@@ -125,8 +136,8 @@ pub fn closed_without(kinds: &[ReviewKind]) -> String {
     )
 }
 
-/// The kinds an auditor has to do now: those the open phase has no
-/// review recorded for, once every item of the phase has merged. Empty
+/// The kinds an auditor has to do now: those the open phase is missing
+/// ([`missing`]), once every item of the phase has merged. Empty
 /// before then, with no phase open, and for a phase with no items. An
 /// item added afterwards, such as one a review raised, does not bring a
 /// recorded kind back.
@@ -144,7 +155,7 @@ pub fn due(l: &Loaded) -> Vec<ReviewKind> {
         .collect();
     let all_merged = !live.is_empty() && live.iter().all(|s| matches!(s, ItemState::Merged { .. }));
     if all_merged {
-        l.state.reviews_missing(phase)
+        missing(l, phase)
     } else {
         Vec::new()
     }
@@ -228,6 +239,17 @@ fn standing_of(l: &Loaded, phase: PhaseId, kind: ReviewKind) -> schema::KindRevi
         tip: done.and_then(|r| r.tip.as_ref().map(|c| c.0.clone())),
         merged_since: done.map(|r| r.merged_since),
         skipped: skipped.is_some_and(|s| s.contains(&kind)),
+        off: turned_off(l, kind),
+    }
+}
+
+/// Whether the project's configuration, as it was read, turns `kind`
+/// off: a review `reviews` leaves out, or the spot check with
+/// `[spot_check] scope = "off"`.
+fn turned_off(l: &Loaded, kind: ReviewKind) -> bool {
+    match kind {
+        ReviewKind::SpotCheck => l.spot_scope == crate::config::SpotScope::Off,
+        kind => !l.reviews.contains(&kind),
     }
 }
 
@@ -290,7 +312,8 @@ pub fn block(standing: &[schema::KindReview], raised: &[schema::RaisedByReview])
 }
 
 /// One line for each kind: done, by whom and where, and how many items
-/// have merged since; or missing.
+/// have merged since; skipped at the close; turned off in the
+/// configuration; or not done.
 pub fn lines(standing: &[schema::KindReview]) -> Vec<String> {
     standing
         .iter()
@@ -309,6 +332,7 @@ pub fn lines(standing: &[schema::KindReview]) -> Vec<String> {
                     format!("{name}: done by {seat}{at}{since}")
                 }
                 _ if r.skipped => format!("{name}: skipped at the close"),
+                _ if r.off => format!("{name}: turned off in the configuration"),
                 _ => format!("{name}: not done"),
             }
         })
