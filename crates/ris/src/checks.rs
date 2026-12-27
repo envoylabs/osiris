@@ -73,20 +73,24 @@ pub fn evidence_header(
 }
 
 /// The variables given to a check that the person's process runs,
-/// outside any sandbox, in the project at `root`: those
-/// `crate::after_merge::environment` states, with the cargo home they
-/// set made fresh first where ris did not make it
-/// (`crate::status::after_merge_cargo_mark`). Two runs are the person's:
-/// the checks after merges (`ris after-merge`) and the closing checks of
-/// `ris phase close`, which both take their variables from here, so that
-/// neither builds a dependency source a seat could have changed in the
-/// cargo home the seats share.
+/// outside any sandbox, in the project at `root`, beside those of the
+/// process that runs it: `CARGO_HOME`, a cargo home of the person's runs'
+/// own (`crate::status::after_merge_cargo_home`), made fresh first where
+/// ris did not make it (`crate::status::after_merge_cargo_mark`). Two
+/// runs are the person's: the checks after merges (`ris after-merge`)
+/// and the closing checks of `ris phase close`, which both take their
+/// variables from here, so that neither builds a dependency source a
+/// seat could have changed in the cargo home the seats share (see
+/// `crate::runner::cargo_protected`). The Cargo Book's "Cargo Home"
+/// page, read 2026-12-27: "You can alter the location of the Cargo home
+/// by setting the `CARGO_HOME` environmental variable".
 pub fn persons_environment(root: &Path) -> std::io::Result<Vec<(&'static str, PathBuf)>> {
     let home = crate::status::after_merge_cargo_home(root);
-    remove_unmarked(&home, &crate::status::after_merge_cargo_mark(root))?;
+    let mark = crate::status::after_merge_cargo_mark(root);
+    remove_unmarked(&home, &mark)?;
     std::fs::create_dir_all(&home)?;
-    std::fs::write(crate::status::after_merge_cargo_mark(root), "")?;
-    Ok(crate::after_merge::environment(root))
+    std::fs::write(&mark, "")?;
+    Ok(vec![("CARGO_HOME", home)])
 }
 
 /// Remove `dir`, a directory the person's checks use, where it is there

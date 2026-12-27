@@ -30,20 +30,20 @@ fn a_run_says_where_its_worktree_had_no_mark_and_was_made_again() {
 /// seat could have changed there.
 #[test]
 fn the_checks_after_merges_build_with_a_cargo_home_no_seat_may_write() {
-    let root = std::path::Path::new("/r");
-    let env = environment(root);
+    let root = crate::scratch::dir("after-merge-persons-cargo-home");
+    let env = crate::checks::persons_environment(&root).unwrap();
     let home = env
         .iter()
         .find(|(k, _)| *k == "CARGO_HOME")
         .map(|(_, v)| v.clone());
     assert_eq!(
         home.as_deref(),
-        Some(std::path::Path::new("/r/.osiris/after-merge-cargo"))
+        Some(root.join(".osiris/after-merge-cargo").as_path())
     );
     let denied = crate::runner::protected(
-        root,
-        std::path::Path::new("/r/.osiris/OSIRIS.md"),
-        std::path::Path::new("/r-rook"),
+        &root,
+        &root.join(".osiris/OSIRIS.md"),
+        &root.with_file_name("after-merge-persons-cargo-home-rook"),
     );
     for (_, path) in &env {
         assert!(denied.contains(path), "{} in {denied:?}", path.display());
