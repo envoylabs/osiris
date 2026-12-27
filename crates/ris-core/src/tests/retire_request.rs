@@ -70,6 +70,25 @@ fn a_request_sets_the_item_aside_until_the_person_retires_it() {
     assert!(h.state.decisions.is_empty());
 }
 
+/// A supersede of an item set aside by a request closes the request,
+/// which neither the retire nor its refusal can answer afterwards.
+#[test]
+fn superseding_the_item_closes_the_request() {
+    let h = item_in(ItemStateKind::Ready)
+        .must(asks_retire(1, "heron"))
+        .must(Command::Supersede {
+            item: ItemId(1),
+            by: ItemId(2),
+            actor: Actor::Person,
+        });
+    let i = &h.state.items[&ItemId(1)];
+    assert_eq!(
+        (&i.state, &i.retire_request),
+        (&ItemState::Superseded { by: ItemId(2) }, &None)
+    );
+    assert_eq!(h.state.retire_requests().count(), 0);
+}
+
 #[test]
 fn the_request_s_blocker_is_stored_by_its_kind_alone() {
     let stored = serde_json::to_value(Blocker::RetireRequest).unwrap();

@@ -314,9 +314,14 @@ impl State {
                 ..self
             },
             Structure::SeatUp { seat, finish } => self.seat_up(seat, *finish),
+            // Superseding an item closes any request to retire it, which
+            // neither the retire nor its refusal could answer after.
             Structure::ItemSuperseded { item, by } => {
-                let superseded =
-                    self.with_item_state(seq, *item, ItemState::Superseded { by: *by })?;
+                let superseded = self.with_item(seq, *item, |i| Item {
+                    state: ItemState::Superseded { by: *by },
+                    retire_request: None,
+                    ..i.clone()
+                })?;
                 Self {
                     index: Index {
                         // In id order, as a scan of the items gives it.
