@@ -330,6 +330,7 @@ fn item_entry(
                 depends_on: depends,
                 carries: Vec::new(),
                 reworks,
+                by: Actor::Person,
             },
         )],
         _ => Vec::new(),

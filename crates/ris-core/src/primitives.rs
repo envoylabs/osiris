@@ -105,6 +105,10 @@ pub struct Item {
     /// added. Unlike `depends_on`, it holds nothing back.
     #[serde(default)]
     pub reworks: Option<ItemId>,
+    /// Who added it, the person or a seat; none where the event that
+    /// added it was written before it recorded that.
+    #[serde(default)]
+    pub added_by: Option<Actor>,
 }
 
 impl Item {

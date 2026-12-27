@@ -197,6 +197,7 @@ fn item_json(l: &Loaded, i: &Item) -> schema::Item {
         },
         carries: i.carries.clone(),
         reworks: i.reworks,
+        added_by: None,
         reworked_by: None,
         decisions: None,
         check_runs: None,

@@ -50,6 +50,7 @@ fn add(dir: &Path, goal: &str) {
             tag: Tag::Open,
             carries: Vec::new(),
             reworks: Rework::Unstated,
+            by: ris_core::ids::Actor::Person,
         },
     );
 }

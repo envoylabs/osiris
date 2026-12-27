@@ -137,6 +137,12 @@ fn show_item(l: &Loaded, i: &Item, reader: &Actor, styling: Styling) -> Output {
         l.text(i.at, "goal")
     );
     let checks = super::checks_line(i);
+    let added_by = format!(
+        "  added by: {}\n",
+        i.added_by
+            .as_ref()
+            .map_or_else(|| "not recorded".to_owned(), ToString::to_string)
+    );
     let depends = (!i.depends_on.is_empty()).then(|| {
         let waiting = l.state.unlanded_dependencies(i);
         format!(
@@ -202,7 +208,7 @@ fn show_item(l: &Loaded, i: &Item, reader: &Actor, styling: Styling) -> Output {
         tokens: None,
         ..whole
     };
-    let s: String = [head, checks]
+    let s: String = [head, checks, added_by]
         .into_iter()
         .chain(depends)
         .chain(carries)
@@ -221,6 +227,7 @@ fn show_item(l: &Loaded, i: &Item, reader: &Actor, styling: Styling) -> Output {
         ])
         .collect();
     let data = schema::Item {
+        added_by: i.added_by.clone(),
         reworked_by: Some(reworked_by.to_vec()),
         decisions: Some(decisions.iter().map(|d| decision_json(l, d)).collect()),
         check_runs: Some(

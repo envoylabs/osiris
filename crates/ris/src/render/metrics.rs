@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use itertools::Itertools;
 use ris_core::event::{Event, Structure};
-use ris_core::ids::{AgentName, ItemId, PhaseId};
+use ris_core::ids::{Actor, AgentName, ItemId, PhaseId};
 use ris_core::primitives::{Item, ItemState, MessageKind, ModelTokens, RunUsage, ShareTo};
 use serde::Serialize;
 use serde_json::Value;
@@ -579,17 +579,22 @@ fn phase_of_items(
         .counts()
         .into_iter()
         .collect();
-    let items_added: Vec<ItemId> = during
+    // Each item added to the phase while it was open, with what it
+    // reworks and who added it.
+    let added: Vec<(ItemId, Option<ItemId>, Option<&Actor>)> = during
         .iter()
         .filter_map(|e| match &e.structure {
             Structure::ItemAdded {
                 item,
                 phase: Some(id),
+                reworks,
+                by,
                 ..
-            } if *id == phase => Some(*item),
+            } if *id == phase => Some((*item, *reworks, by.as_ref())),
             _ => None,
         })
         .collect();
+    let items_added: Vec<ItemId> = added.iter().map(|(item, ..)| *item).collect();
     let reports = usage_reports(l);
     let turns = runs
         .keys()
@@ -638,6 +643,7 @@ fn phase_of_items(
             .collect(),
         usage_notes: usage_notes(&runs, &reports),
         items_added,
+        added_by: added_by(&added),
         decisions_raised,
         decisions_taken,
         decisions_written: crate::standard::by_seat(&l.log, &during),
@@ -658,6 +664,30 @@ fn phase_of_items(
             &items.iter().map(|i| i.item).collect(),
         ),
     }
+}
+
+/// The items `added`, each with what it reworks and who added it,
+/// counted by who added them, in the order [`AddedBy`]'s list gives: the
+/// person, each seat by its name, then those that do not record it.
+fn added_by(added: &[(ItemId, Option<ItemId>, Option<&Actor>)]) -> Vec<AddedBy> {
+    added
+        .iter()
+        .into_group_map_by(|(_, _, by)| by.cloned())
+        .into_iter()
+        .map(|(by, items)| {
+            let reworks = items.iter().filter(|(_, r, _)| r.is_some()).count();
+            AddedBy {
+                items: items.len() - reworks,
+                reworks,
+                by,
+            }
+        })
+        .sorted_by_key(|a| match &a.by {
+            Some(Actor::Person) => (0, String::new()),
+            Some(Actor::Agent(seat)) => (1, seat.0.clone()),
+            None => (2, String::new()),
+        })
+        .collect()
 }
 
 /// How the substantive decisions seats raised while `phase` was open

@@ -64,7 +64,22 @@ impl State {
                 checks,
                 depends_on,
                 reworks,
-            } => self.item_added(seq, *item, *phase, checks, depends_on, *reworks),
+                by,
+            } => self.item_added(Item {
+                id: *item,
+                phase: *phase,
+                added_in: *phase,
+                at: seq,
+                checks: checks.clone(),
+                depends_on: depends_on.clone(),
+                check_runs: Vec::new(),
+                author: None,
+                audited_by: Vec::new(),
+                state: ItemState::Ready,
+                carries: Vec::new(),
+                reworks: *reworks,
+                added_by: by.clone(),
+            }),
             // The phase may be one not opened yet: a tag is a plan.
             Structure::ItemDependencyAdded {
                 item, depends_on, ..
@@ -464,33 +479,15 @@ impl State {
         })
     }
 
-    fn item_added(
-        self,
-        seq: u64,
-        item: ItemId,
-        phase: Option<PhaseId>,
-        checks: &[crate::ids::CheckId],
-        depends_on: &[ItemId],
-        reworks: Option<ItemId>,
-    ) -> Self {
-        let added = Item {
-            id: item,
-            phase,
-            added_in: phase,
-            at: seq,
-            checks: checks.to_vec(),
-            depends_on: depends_on.to_vec(),
-            check_runs: Vec::new(),
-            author: None,
-            audited_by: Vec::new(),
-            state: ItemState::Ready,
-            carries: Vec::new(),
-            reworks,
-        };
-        let dependents = depends_on
+    /// The state with `added`, a new item, in it and in the indexes of
+    /// what waits on an item and what reworks one.
+    fn item_added(self, added: Item) -> Self {
+        let item = added.id;
+        let dependents = added
+            .depends_on
             .iter()
             .fold(self.index.dependents.clone(), |m, d| appended(&m, *d, item));
-        let reworked_by = match reworks {
+        let reworked_by = match added.reworks {
             Some(r) => appended(&self.index.reworked_by, r, item),
             None => self.index.reworked_by.clone(),
         };

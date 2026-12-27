@@ -71,6 +71,7 @@ pub(crate) fn add_for(p: &Project, goal: &str, tag: Tag) {
             tag,
             carries: Vec::new(),
             reworks: ris_core::command::Rework::Unstated,
+            by: ris_core::ids::Actor::Person,
         },
     );
 }

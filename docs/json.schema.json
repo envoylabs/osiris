@@ -191,6 +191,40 @@
         }
       ]
     },
+    "AddedBy": {
+      "description": "How many of a phase's added items one adder added.",
+      "properties": {
+        "by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Actor"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The person or a seat; null for items whose adding was recorded\nbefore the log recorded who added an item."
+        },
+        "items": {
+          "description": "The items it added that correct no merged item's work.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reworks": {
+          "description": "The items it added that correct a merged item's work\n(`ris item add --reworks`), counted apart from `items`.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "by",
+        "items",
+        "reworks"
+      ],
+      "type": "object"
+    },
     "AfterMergeCheck": {
       "description": "Where a check that runs after merges stands on the head of the open\nphase's work, as `ris phase close` reads it.",
       "properties": {
@@ -3098,6 +3132,17 @@
     "Item": {
       "description": "An item.",
       "properties": {
+        "added_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Actor"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Who added it, the person or a seat; in `ris show I-n` only, and\nabsent there where the log does not record it, for an item added\nbefore the log recorded who added one."
+        },
         "agent": {
           "anyOf": [
             {
@@ -5357,6 +5402,13 @@
     },
     "PhaseMetrics": {
       "properties": {
+        "added_by": {
+          "description": "The items of `items_added` counted by who added them: the person\nfirst, then each seat by its name, then those whose adding does\nnot record who added them (`by` null), each present only where it\nadded one.",
+          "items": {
+            "$ref": "#/$defs/AddedBy"
+          },
+          "type": "array"
+        },
         "answers": {
           "additionalProperties": {
             "format": "uint64",
@@ -5522,6 +5574,7 @@
         "by_model",
         "usage_notes",
         "items_added",
+        "added_by",
         "decisions_raised",
         "decisions_taken",
         "decisions_written",
@@ -9550,8 +9603,18 @@
         },
         {
           "additionalProperties": false,
-          "description": "`phase` is the phase open when the item was added, or null when\nnone was: the item then has no phase, which is the backlog.\n`reworks` is the merged item whose work this one corrects, where\nit names one; it holds nothing back, as `depends_on` does. Left\nout of the stored form when absent, so that an event written\nbefore it existed keeps its hash.",
+          "description": "`phase` is the phase open when the item was added, or null when\nnone was: the item then has no phase, which is the backlog.\n`reworks` is the merged item whose work this one corrects, where\nit names one; it holds nothing back, as `depends_on` does. `by`\nis who added it: the person or a seat, and for an item the\nharness adds in the course of a command (the docs item of a phase\nopening, an item an import or a finding adds), whoever ran that\ncommand. Each is left out of the stored form when absent, so that\nan event written before it existed keeps its hash; `by` is absent\nonly on such events, which do not record who added the item.",
           "properties": {
+            "by": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Actor"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "checks": {
               "items": {
                 "$ref": "#/$defs/CheckId"

@@ -79,6 +79,11 @@ pub struct Item {
     /// none. Unlike `depends_on`, it holds nothing back.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reworks: Option<ItemId>,
+    /// Who added it, the person or a seat; in `ris show I-n` only, and
+    /// absent there where the log does not record it, for an item added
+    /// before the log recorded who added one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub added_by: Option<Actor>,
     /// The items added to correct its merged work, in the order added;
     /// in `ris show I-n` only.
     #[serde(skip_serializing_if = "Option::is_none")]

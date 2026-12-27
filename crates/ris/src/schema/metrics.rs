@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use ris_core::ids::{AgentName, CheckId, ItemId, PhaseId};
+use ris_core::ids::{Actor, AgentName, CheckId, ItemId, PhaseId};
 use ris_core::primitives::{CheckStage, ModelTokens, PushSource};
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -119,6 +119,11 @@ pub struct PhaseMetrics {
     pub by_model: Vec<ModelUsage>,
     pub usage_notes: Vec<String>,
     pub items_added: Vec<ItemId>,
+    /// The items of `items_added` counted by who added them: the person
+    /// first, then each seat by its name, then those whose adding does
+    /// not record who added them (`by` null), each present only where it
+    /// added one.
+    pub added_by: Vec<AddedBy>,
     pub decisions_raised: usize,
     pub decisions_taken: BTreeMap<String, usize>,
     /// How the substantive decisions seats raised for the person while
@@ -137,6 +142,19 @@ pub struct PhaseMetrics {
     /// open, how much of that time it had an item done and waiting to
     /// merge.
     pub waiting_to_merge: BTreeMap<AgentName, SeatWaiting>,
+}
+
+/// How many of a phase's added items one adder added.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct AddedBy {
+    /// The person or a seat; null for items whose adding was recorded
+    /// before the log recorded who added an item.
+    pub by: Option<Actor>,
+    /// The items it added that correct no merged item's work.
+    pub items: usize,
+    /// The items it added that correct a merged item's work
+    /// (`ris item add --reworks`), counted apart from `items`.
+    pub reworks: usize,
 }
 
 /// Where the time of a phase's items went between their adding and

@@ -4,13 +4,21 @@ use ris_core::ids::{Actor, AgentName, CheckId, CommitHash, EvidenceId, Hash, Ite
 use ris_core::primitives::{MergeReason, RunUsage, Share};
 use ris_core::state::State;
 
+/// I-<id>'s adding in P-<phase>, written as an event before the log
+/// recorded who added an item.
 pub(in crate::render) fn added(id: u32, phase: u32, reworks: Option<ItemId>) -> Structure {
+    adding(id, phase, reworks, None)
+}
+
+/// I-<id>'s adding in P-<phase>, recorded as by `by` where it is some.
+fn adding(id: u32, phase: u32, reworks: Option<ItemId>, by: Option<Actor>) -> Structure {
     Structure::ItemAdded {
         item: ItemId(id),
         phase: Some(PhaseId(phase)),
         reworks,
         checks: vec![],
         depends_on: vec![],
+        by,
     }
 }
 
@@ -86,6 +94,55 @@ pub(in crate::render) fn two_phases() -> Loaded {
             reason: MergeReason::Conflict,
         },
     ])
+}
+
+/// A phase's added items are counted by who added them, the person
+/// first, then each seat by name, then those that do not record it, with
+/// the items that rework merged work counted apart; an item added to
+/// the backlog while the phase was open is not counted.
+#[test]
+fn a_phase_counts_its_added_items_by_who_added_them() {
+    let p = PhaseId(1);
+    let heron = || Some(Actor::Agent(AgentName("heron".into())));
+    let finch = || Some(Actor::Agent(AgentName("finch".into())));
+    let l = loaded(vec![
+        Structure::PhaseOpened { phase: p },
+        adding(1, 1, None, finch()),
+        adding(2, 1, None, heron()),
+        adding(3, 1, Some(ItemId(1)), heron()),
+        adding(4, 1, Some(ItemId(1)), Some(Actor::Person)),
+        added(5, 1, None),
+        Structure::ItemAdded {
+            item: ItemId(6),
+            phase: None,
+            checks: vec![],
+            depends_on: vec![],
+            reworks: None,
+            by: heron(),
+        },
+    ]);
+    let out = phase(&l, p);
+    assert_eq!(
+        out.json["added_by"],
+        serde_json::json!([
+            {"by": {"kind": "person"}, "items": 0, "reworks": 1},
+            {"by": {"kind": "agent", "seat": "finch"}, "items": 1, "reworks": 0},
+            {"by": {"kind": "agent", "seat": "heron"}, "items": 1, "reworks": 1},
+            {"by": null, "items": 1, "reworks": 0},
+        ])
+    );
+    assert!(
+        out.text
+            .starts_with("added by\n  by\n    kind: person\n  items: 0\n  reworks: 1\n"),
+        "{}",
+        out.text
+    );
+    assert!(
+        out.text
+            .contains("\n  by: not recorded\n  items: 1\n  reworks: 0\n"),
+        "{}",
+        out.text
+    );
 }
 
 #[test]

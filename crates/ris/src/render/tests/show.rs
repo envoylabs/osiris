@@ -92,6 +92,55 @@ fn a_rework_is_shown_at_both_ends() {
     assert_eq!(merged.json["reworked_by"], serde_json::json!(["I-2"]));
 }
 
+/// An item shows who added it, the person or a seat, in the text and as
+/// data, and one whose adding was written before the log recorded that
+/// says it is not recorded, with no key in the data.
+#[test]
+fn an_item_shows_who_added_it_or_that_it_is_not_recorded() {
+    let l = written::loaded([
+        written::open("who added"),
+        written::add("by the person", ris_core::command::Tag::Open),
+        written::added_by("by a seat", Actor::Agent(written::seat("heron"))),
+    ]);
+    let person = shown(&l, "I-1");
+    assert!(
+        person.text.contains("\n  added by: the person\n"),
+        "{}",
+        person.text
+    );
+    assert_eq!(
+        person.json["added_by"],
+        serde_json::json!({"kind": "person"})
+    );
+    let seat = shown(&l, "I-2");
+    assert!(
+        seat.text.contains("\n  added by: agent heron\n"),
+        "{}",
+        seat.text
+    );
+    assert_eq!(
+        seat.json["added_by"],
+        serde_json::json!({"kind": "agent", "seat": "heron"})
+    );
+    let older = crate::render::metrics::tests::loaded(vec![
+        ris_core::event::Structure::PhaseOpened {
+            phase: ris_core::ids::PhaseId(1),
+        },
+        crate::render::metrics::tests::added(1, 1, None),
+    ]);
+    let unrecorded = shown(&older, "I-1");
+    assert!(
+        unrecorded.text.contains("\n  added by: not recorded\n"),
+        "{}",
+        unrecorded.text
+    );
+    assert!(
+        unrecorded.json.get("added_by").is_none(),
+        "{}",
+        unrecorded.json
+    );
+}
+
 /// An item shows the phase it is tagged for, or that it has none, in
 /// its first line and as data.
 #[test]

@@ -126,9 +126,13 @@ pub enum Structure {
     /// `phase` is the phase open when the item was added, or null when
     /// none was: the item then has no phase, which is the backlog.
     /// `reworks` is the merged item whose work this one corrects, where
-    /// it names one; it holds nothing back, as `depends_on` does. Left
-    /// out of the stored form when absent, so that an event written
-    /// before it existed keeps its hash.
+    /// it names one; it holds nothing back, as `depends_on` does. `by`
+    /// is who added it: the person or a seat, and for an item the
+    /// harness adds in the course of a command (the docs item of a phase
+    /// opening, an item an import or a finding adds), whoever ran that
+    /// command. Each is left out of the stored form when absent, so that
+    /// an event written before it existed keeps its hash; `by` is absent
+    /// only on such events, which do not record who added the item.
     ItemAdded {
         item: ItemId,
         phase: Option<PhaseId>,
@@ -136,6 +140,8 @@ pub enum Structure {
         depends_on: Vec<ItemId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reworks: Option<ItemId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<Actor>,
     },
     /// An item's phase tag changed: to the open phase, to a later phase
     /// by number (one not opened yet, which has the item when it

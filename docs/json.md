@@ -246,7 +246,14 @@ is `plugins and MCP servers: not named in this tool's output`.
   `--phase none` named, or `null` with no phase open. `ris item phase
   I-n <P-n|none>` gives the same two keys for an item nobody has
   started. The event `item_added` carries the phase open when the item
-  was added, `null` when none was; every later change of tag is an
+  was added, `null` when none was, and `by`, the actor who added it:
+  the one who ran `ris item add`, `ris phase open` for the docs item it
+  adds, `ris import` for an imported item, or the seat or person whose
+  finding at a drawn place (`ris audit --pick`, `ris leap`) added it. `by`
+  is left out of events written before it existed, which keep their
+  hash. `ris show I-n` gives it as `added_by`, absent where the event
+  does not record it, and its text says `added by:` with the person,
+  the seat, or `not recorded`. Every later change of tag is an
   `item_scoped` event (with `item` and `phase`, `null` for none): one
   for a tag given at `ris item add` that is not the open phase, one
   for `ris item phase` and `ris item bring-in`, one per item whose tag
@@ -1086,7 +1093,14 @@ event was introduced have none.
 `ris metrics P-n --json` gives that phase's item totals, run IDs and
 count, largest and median turns and largest-prompt sizes, and usage by
 seat and model. It lists items added during the phase and counts decisions
-and the person's steps. The `reviews` rows show which kinds were done,
+and the person's steps. `added_by` counts the items of `items_added`
+by who added them, one row for each adder with `by` (the actor, the
+person's row first and then each seat's by its name), `items`, those
+that correct no merged item's work, and `reworks`, those that do
+(`ris item add --reworks`), counted apart. Items whose `item_added`
+event was written before the log recorded who added an item come last,
+in one row whose `by` is `null`, which the text prints as `not
+recorded`. The `reviews` rows show which kinds were done,
 skipped or turned off in the configuration. `spot_check_review` is the spot check as one more such row,
 with kind `spot_check`: done, with the seat that recorded it; skipped at
 the close; or neither, for a phase still open or one closed with the

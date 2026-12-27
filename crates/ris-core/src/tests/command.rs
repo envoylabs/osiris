@@ -90,6 +90,7 @@ fn with_phase_and_item() -> Harness {
             depends_on: vec![],
             carries: vec![],
             reworks: Rework::Unstated,
+            by: Actor::Person,
         })
 }
 
@@ -104,6 +105,7 @@ fn item_in(kind: ItemStateKind) -> Harness {
         depends_on: vec![],
         carries: vec![],
         reworks: Rework::Unstated,
+        by: Actor::Person,
     });
     let claimed = || {
         ready.must(Command::Claim {
@@ -348,6 +350,7 @@ fn backlog_item() -> Harness {
             depends_on: vec![],
             carries: vec![],
             reworks: Rework::Unstated,
+            by: Actor::Person,
         })
 }
 
@@ -939,6 +942,7 @@ fn a_supersede_that_closes_a_cycle_through_the_dependencies_is_refused() {
         depends_on: vec![ItemId(on)],
         carries: vec![],
         reworks: Rework::Unstated,
+        by: Actor::Person,
     };
     let state = item_in(ItemStateKind::Ready)
         .after(&depending("second", 1))
@@ -971,6 +975,7 @@ fn a_superseded_item_is_not_claimed_or_replaced_again_and_replaces_nothing() {
             depends_on: vec![],
             carries: vec![],
             reworks: Rework::Unstated,
+            by: Actor::Person,
         })
         .expect("a third item is added")
         .state;
@@ -1022,6 +1027,7 @@ fn a_dependency_on_a_superseded_item_waits_on_its_replacement() {
         depends_on: vec![ItemId(1)],
         carries: vec![],
         reworks: Rework::Unstated,
+        by: Actor::Person,
     });
     let h = h.must(supersede(ItemId(1), ItemId(2), Actor::Person));
     assert_eq!(
@@ -1154,6 +1160,7 @@ fn a_dependency_that_closes_a_cycle_is_refused() {
         depends_on: vec![ItemId(on)],
         carries: vec![],
         reworks: Rework::Unstated,
+        by: Actor::Person,
     };
     let h = item_in(ItemStateKind::Ready)
         .must(depending(1))
@@ -1289,6 +1296,7 @@ fn an_item_waited_on_through_a_replacement_is_retired_only_with_its_waiter() {
         depends_on: vec![ItemId(1)],
         carries: vec![],
         reworks: Rework::Unstated,
+        by: Actor::Person,
     });
     let h = h.must(supersede(ItemId(1), ItemId(2), Actor::Person));
     assert_eq!(
@@ -1310,6 +1318,7 @@ fn an_item_waited_on_through_a_replacement_is_retired_only_with_its_waiter() {
                 depends_on: vec![dep],
                 carries: vec![],
                 reworks: Rework::Unstated,
+                by: Actor::Person,
             }),
             Err(Refusal::DependsOnRetired(dep))
         );
@@ -1332,6 +1341,7 @@ fn an_item_waited_on_directly_is_retired_only_with_its_waiter() {
             depends_on: vec![ItemId(1)],
             carries: vec![],
             reworks: Rework::Unstated,
+            by: Actor::Person,
         })
         .unwrap();
     assert!(matches!(
@@ -1447,6 +1457,7 @@ fn random_step(h: Harness, rng: Rng) -> (Harness, Rng) {
                 depends_on,
                 carries: vec![],
                 reworks: Rework::Unstated,
+                by: Actor::Person,
             });
             (added, rng)
         }
@@ -1616,6 +1627,7 @@ fn unlinked_item() -> Command {
         depends_on: vec![],
         carries: vec![],
         reworks: Rework::Unstated,
+        by: Actor::Person,
     }
 }
 
@@ -2245,6 +2257,7 @@ fn a_run_start_names_the_items_its_seat_holds() {
                 depends_on: vec![],
                 carries: vec![],
                 reworks: Rework::Unstated,
+                by: Actor::Person,
             })
         });
     let claim = |n, by| Command::Claim {
@@ -2536,6 +2549,7 @@ fn rework_of(reworked: ItemId) -> Command {
         depends_on: vec![],
         carries: vec![],
         reworks: Rework::Of(reworked),
+        by: Actor::Person,
     }
 }
 
@@ -2605,6 +2619,7 @@ fn add_saying(goal: &str, reworks: Rework) -> Command {
         depends_on: vec![],
         carries: vec![],
         reworks,
+        by: Actor::Person,
     }
 }
 
@@ -2848,7 +2863,14 @@ fn an_item_added_before_reworks_existed_loads_and_is_stored_as_written() {
     // loads with none and serialises as it was written.
     let before = r#"{"event":"item_added","item":"I-1","phase":"P-1","checks":[],"depends_on":[]}"#;
     let s: Structure = serde_json::from_str(before).unwrap();
-    assert!(matches!(s, Structure::ItemAdded { reworks: None, .. }));
+    assert!(matches!(
+        s,
+        Structure::ItemAdded {
+            reworks: None,
+            by: None,
+            ..
+        }
+    ));
     assert_eq!(serde_json::to_string(&s).unwrap(), before);
     let with = Structure::ItemAdded {
         item: ItemId(2),
@@ -2856,10 +2878,51 @@ fn an_item_added_before_reworks_existed_loads_and_is_stored_as_written() {
         checks: vec![],
         depends_on: vec![],
         reworks: Some(ItemId(1)),
+        by: Some(Actor::Agent(agent("heron"))),
     };
     let stored = serde_json::to_value(&with).unwrap();
     assert_eq!(stored["reworks"], "I-1");
     assert_eq!(stored["depends_on"], serde_json::json!([]));
+    assert_eq!(
+        stored["by"],
+        serde_json::json!({"kind": "agent", "seat": "heron"})
+    );
+}
+
+/// An item records who added it, the person or a seat, and one added by
+/// an event written before that was recorded has no one.
+#[test]
+fn an_item_records_who_added_it() {
+    let h = with_phase_and_item().must(Command::ItemAdd {
+        tag: Tag::Open,
+        goal: t("added by a seat"),
+        checks: vec![],
+        depends_on: vec![],
+        carries: vec![],
+        reworks: Rework::Unstated,
+        by: Actor::Agent(agent("heron")),
+    });
+    let added_by: Vec<Option<Actor>> = h.state.items.values().map(|i| i.added_by.clone()).collect();
+    assert_eq!(
+        added_by,
+        vec![Some(Actor::Person), Some(Actor::Agent(agent("heron")))]
+    );
+    // The same log with I-1's event as one written before `by` existed.
+    let older = r#"{"event":"item_added","item":"I-1","phase":"P-1","checks":[],"depends_on":[]}"#;
+    let log: Vec<Event> = h
+        .log
+        .iter()
+        .map(|e| match e.structure {
+            Structure::ItemAdded {
+                item: ItemId(1), ..
+            } => Event {
+                structure: serde_json::from_str(older).unwrap(),
+                ..e.clone()
+            },
+            _ => e.clone(),
+        })
+        .collect();
+    assert_eq!(State::fold(&log).unwrap().items[&ItemId(1)].added_by, None);
 }
 
 #[test]
@@ -2920,6 +2983,7 @@ fn dependencies_must_merge_before_a_claim() {
         depends_on: vec![ItemId(1)],
         carries: vec![],
         reworks: Rework::Unstated,
+        by: Actor::Person,
     });
     assert_eq!(h.state.ready().count(), 1);
     assert_eq!(
@@ -3055,6 +3119,7 @@ fn add(tag: Tag) -> Command {
         depends_on: vec![],
         carries: vec![],
         reworks: Rework::Unstated,
+        by: Actor::Person,
     }
 }
 
@@ -3570,6 +3635,7 @@ fn an_item_added_for_a_decision_carries_it_and_is_shown_under_it() {
         depends_on: vec![],
         carries: vec![DecisionId(1), DecisionId(1)],
         reworks: Rework::Unstated,
+        by: Actor::Person,
     });
     assert_eq!(h.state.items[&ItemId(3)].carries, vec![DecisionId(1)]);
     assert_eq!(h.state.carried_by(DecisionId(1)), &[ItemId(3)]);
@@ -3581,6 +3647,7 @@ fn an_item_added_for_a_decision_carries_it_and_is_shown_under_it() {
             depends_on: vec![],
             carries: vec![DecisionId(9)],
             reworks: Rework::Unstated,
+            by: Actor::Person,
         }),
         Err(Refusal::UnknownDecision(DecisionId(9)))
     );

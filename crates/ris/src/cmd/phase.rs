@@ -21,9 +21,11 @@ const DOCS_GOAL: &str = "Docs describe the system as built: the README, the quic
 
 /// `ris phase open`: open the next phase on its branch, with the items
 /// tagged for it (or with their tags moved on), its docs item, and what
-/// the seats would lack to run its checks.
+/// the seats would lack to run its checks. The docs item is recorded as
+/// added by `actor`, who opens the phase.
 pub(crate) fn open(
     p: &Project,
+    actor: &Actor,
     goal: &str,
     move_on: bool,
     given: Option<&str>,
@@ -67,7 +69,7 @@ pub(crate) fn open(
         .chain(look.not_read.as_deref().map(render::push::not_read))
         .map(|line| format!("\n  {line}"))
         .collect();
-    let docs = add_docs_item(p, &appended)?;
+    let docs = add_docs_item(p, actor, &appended)?;
     let of_docs = docs.map_or_else(String::new, |id| {
         format!("\n  {id} brings the docs up to date; close waits for it")
     });
@@ -157,8 +159,13 @@ fn said_of_tagged(l: &Loaded, phase: PhaseId, tagged: &[ItemId], move_on: bool) 
 /// The standing rule: every phase ends with the docs describing what
 /// it built. Adds the item that holds the close to it, where the
 /// project has `docs_item` on, and returns it. `appended` is what the
-/// process has appended before, the phase's opening among it.
-fn add_docs_item(p: &Project, appended: &Appended) -> Result<Option<ItemId>, CliError> {
+/// process has appended before, the phase's opening among it; `actor`
+/// is who opened the phase.
+fn add_docs_item(
+    p: &Project,
+    actor: &Actor,
+    appended: &Appended,
+) -> Result<Option<ItemId>, CliError> {
     if !p.config.docs_item {
         return Ok(None);
     }
@@ -171,6 +178,7 @@ fn add_docs_item(p: &Project, appended: &Appended) -> Result<Option<ItemId>, Cli
             tag: ris_core::command::Tag::Open,
             carries: Vec::new(),
             reworks: ris_core::command::Rework::Unstated,
+            by: actor.clone(),
         },
     )?;
     Ok(Some(*l.state.items.last().expect("just added").0))

@@ -154,6 +154,9 @@ pub enum Command {
         carries: Vec<DecisionId>,
         /// What the item says of the merged work it corrects.
         reworks: Rework,
+        /// Who adds it: the person or a seat, or whoever ran the command
+        /// that adds it in its course.
+        by: Actor,
     },
     /// Take a queued decision's follow-up, so no one else queues work
     /// for it while it is held. A paused seat is refused.
@@ -919,8 +922,10 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             tag,
             carries,
             reworks,
+            by,
         } => item_add(
             state,
+            by,
             goal,
             Links {
                 checks,
@@ -1340,7 +1345,8 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
                 about: *about,
                 item: state.next_item_id(),
             });
-            finding_item(state, *phase, *about, goal, checks, finding)
+            let by = Actor::Agent(by.clone());
+            finding_item(state, &by, *phase, *about, goal, checks, finding)
         }
         Command::LeapDraw {
             by,
@@ -1376,7 +1382,7 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
                 about: *about,
                 item: state.next_item_id(),
             });
-            finding_item(state, *phase, *about, goal, checks, finding)
+            finding_item(state, by, *phase, *about, goal, checks, finding)
         }
         Command::LeapNothingWrong {
             by,
@@ -1634,7 +1640,15 @@ struct Links<'a> {
     reworks: Rework,
 }
 
-fn item_add(state: &State, goal: &Text, links: Links, tag: &Tag) -> Result<Vec<Effect>, Refusal> {
+/// The events that add an item with `goal` and `links`, tagged as `tag`
+/// says, by `by`.
+fn item_add(
+    state: &State,
+    by: &Actor,
+    goal: &Text,
+    links: Links,
+    tag: &Tag,
+) -> Result<Vec<Effect>, Refusal> {
     let Links {
         checks,
         depends_on,
@@ -1677,6 +1691,7 @@ fn item_add(state: &State, goal: &Text, links: Links, tag: &Tag) -> Result<Vec<E
         checks: checks.to_vec(),
         depends_on: depends_on.to_vec(),
         reworks: reworks.item(),
+        by: Some(by.clone()),
     })
     .with("goal", goal);
     let scoped = (to != open).then(|| {
@@ -2457,6 +2472,7 @@ fn check_leap(state: &State, by: &Actor, phase: PhaseId, draw: u64) -> Result<()
 /// --reworks or --no-rework to say otherwise.
 fn finding_item(
     state: &State,
+    by: &Actor,
     phase: PhaseId,
     about: Option<ItemId>,
     goal: &Text,
@@ -2484,7 +2500,7 @@ fn finding_item(
             .filter(|id| matches!(state.items[id].state, ItemState::Merged { .. }))
             .map_or(Rework::Disclaimed, Rework::Of),
     };
-    Ok(item_add(state, goal, links, &tag)?
+    Ok(item_add(state, by, goal, links, &tag)?
         .into_iter()
         .chain([finding])
         .collect())

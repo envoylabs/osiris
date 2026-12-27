@@ -429,6 +429,7 @@ fn the_keys_of_the_data_a_client_reads_most_are_pinned() {
             "show I-1",
             shown(&l, "I-1"),
             &[
+                "added_by",
                 "audited_by",
                 "blocked_on",
                 "check_runs",

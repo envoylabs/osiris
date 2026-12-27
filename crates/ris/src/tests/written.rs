@@ -28,9 +28,24 @@ pub(crate) fn seat(name: &str) -> AgentName {
     AgentName(name.to_owned())
 }
 
-/// `ris item add <goal>` with nothing else given, tagged as `tag` says.
+/// The person's `ris item add <goal>` with nothing else given, tagged as
+/// `tag` says. Every `ris item add` here is the person's but
+/// [`added_by`]'s.
 pub(crate) fn add(goal: &str, tag: Tag) -> Command {
     depending(goal, tag, &[])
+}
+
+/// `ris item add <goal>` in the open phase, run by `by`.
+pub(crate) fn added_by(goal: &str, by: Actor) -> Command {
+    Command::ItemAdd {
+        tag: Tag::Open,
+        goal: text(goal),
+        checks: vec![],
+        depends_on: vec![],
+        carries: vec![],
+        reworks: ris_core::command::Rework::Unstated,
+        by,
+    }
 }
 
 /// `ris item add <goal>` tagged as `tag` says, with `--depends` on each
@@ -43,6 +58,7 @@ pub(crate) fn depending(goal: &str, tag: Tag, on: &[u32]) -> Command {
         depends_on: on.iter().copied().map(ItemId).collect(),
         carries: vec![],
         reworks: ris_core::command::Rework::Unstated,
+        by: Actor::Person,
     }
 }
 
@@ -59,6 +75,7 @@ pub(crate) fn checked(goal: &str, checks: &[&str]) -> Command {
         depends_on: vec![],
         carries: vec![],
         reworks: ris_core::command::Rework::Unstated,
+        by: Actor::Person,
     }
 }
 
@@ -71,6 +88,7 @@ pub(crate) fn carrying(goal: &str, decision: u32) -> Command {
         depends_on: vec![],
         carries: vec![DecisionId(decision)],
         reworks: ris_core::command::Rework::Unstated,
+        by: Actor::Person,
     }
 }
 
@@ -133,6 +151,7 @@ pub(crate) fn reworking(goal: &str, of: u32) -> Command {
         depends_on: vec![],
         carries: vec![],
         reworks: ris_core::command::Rework::Of(ItemId(of)),
+        by: Actor::Person,
     }
 }
 

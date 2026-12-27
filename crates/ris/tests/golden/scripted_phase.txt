@@ -1349,6 +1349,7 @@ $ ris show I-1
 I-1 merged  (phase P-1)
   the event envelope
   checks: test
+  added by: the person
   evidence: E-<hash>
   commit: <hash>
   audited by: rook
@@ -1386,6 +1387,7 @@ $ ris show I-2
 I-2 ready  (phase P-1)
   the fold
   checks: lint, test
+  added by: the person
   depends on: I-1 (all merged)
   decisions:
     D-3   rocksdb or sqlite?  → sqlite now, bench rocksdb later  (agent wren, I-2)

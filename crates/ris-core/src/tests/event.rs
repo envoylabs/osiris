@@ -44,6 +44,7 @@ fn sample_log() -> Vec<Event> {
                 checks: vec![CheckId("cargo-test".into())],
                 depends_on: vec![],
                 reworks: None,
+                by: None,
             },
             text(&[("goal", "the event envelope")]),
         ),

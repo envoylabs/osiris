@@ -1821,7 +1821,7 @@ fn phase(
             goal,
             move_on,
             branch,
-        } => cmd::phase::open(p, goal, *move_on, branch.as_deref()),
+        } => cmd::phase::open(p, actor, goal, *move_on, branch.as_deref()),
         PhaseCmd::Review => cmd::phase::review(p, actor, json, styling),
         PhaseCmd::Close {
             unreviewed,

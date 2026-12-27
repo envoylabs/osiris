@@ -150,7 +150,7 @@ fn project_with(name: &str, setting: &str) -> Project {
 #[test]
 fn a_phase_opens_with_its_docs_item_and_closes_only_with_it_settled() {
     let p = project_with("phase-docs-on", "docs_item = true");
-    let out = open(&p, "with docs", false, None).unwrap();
+    let out = open(&p, &Actor::Person, "with docs", false, None).unwrap();
     assert!(
         out.text
             .contains("\n  I-1 brings the docs up to date; close waits for it"),
@@ -161,6 +161,7 @@ fn a_phase_opens_with_its_docs_item_and_closes_only_with_it_settled() {
     let l = p.load().unwrap();
     let docs = &l.state.items[&ItemId(1)];
     assert_eq!(l.text(docs.at, "goal"), DOCS_GOAL);
+    assert_eq!(docs.added_by, Some(Actor::Person), "added by who opened");
     assert!(DOCS_GOAL.starts_with("Docs describe the system as built"));
     assert_eq!(
         docs.checks,
@@ -226,7 +227,9 @@ fn a_close_is_refused_without_its_reviews_or_naming_a_merge_made_elsewhere() {
 #[test]
 fn a_phase_is_not_opened_on_a_named_branch_where_phase_branches_are_off() {
     let p = project_with("phase-branches-off", "phase_branches = false");
-    let why = refused(&p, |p| open(p, "the work", false, Some("feature/x")));
+    let why = refused(&p, |p| {
+        open(p, &Actor::Person, "the work", false, Some("feature/x"))
+    });
     assert!(why.contains("refused: phase branches are off"), "{why}");
 }
 
@@ -235,7 +238,7 @@ fn a_phase_is_not_opened_on_a_named_branch_where_phase_branches_are_off() {
 #[test]
 fn a_phase_opens_with_no_docs_item_where_it_is_turned_off() {
     let p = project_with("phase-docs-off", "docs_item = false");
-    let out = open(&p, "without docs", false, None).unwrap();
+    let out = open(&p, &Actor::Person, "without docs", false, None).unwrap();
     assert!(!out.text.contains("docs up to date"), "{}", out.text);
     assert!(out.json["docs_item"].is_null(), "{}", out.json);
     let l = p.load().unwrap();
@@ -256,7 +259,7 @@ fn a_phase_opens_with_its_tagged_items_or_moves_them_on_and_its_close_untags_the
     own::add_for(&p, "one", Tag::Phase(PhaseId(1)));
     own::add_for(&p, "two", Tag::Phase(PhaseId(1)));
     own::add_for(&p, "later", Tag::Phase(PhaseId(2)));
-    let out = open(&p, "first", false, None).unwrap();
+    let out = open(&p, &Actor::Person, "first", false, None).unwrap();
     assert!(
         out.text.contains("\n  2 item(s) tagged for it are in it:"),
         "{}",
@@ -299,7 +302,7 @@ fn a_phase_opens_with_its_tagged_items_or_moves_them_on_and_its_close_untags_the
         [None, None, Some(PhaseId(2))]
     );
 
-    let out = open(&p, "second", true, None).unwrap();
+    let out = open(&p, &Actor::Person, "second", true, None).unwrap();
     assert!(
         out.text
             .contains("\n  1 item(s) tagged for it moved on to P-3:"),
@@ -321,7 +324,7 @@ fn a_phase_opens_with_its_tagged_items_or_moves_them_on_and_its_close_untags_the
 #[test]
 fn a_phase_is_not_opened_while_the_denylist_is_empty() {
     let p = own::project("phase-denylist-empty");
-    let why = refused(&p, |p| open(p, "the work", false, None));
+    let why = refused(&p, |p| open(p, &Actor::Person, "the work", false, None));
     assert!(
         why.contains("the denylist in .osiris/config.toml is empty")
             && why.contains("or set confirm_empty_denylist = true"),
@@ -404,7 +407,10 @@ fn an_open_a_review_and_a_close_carry_what_they_appended() {
 
     let p = project_with("phase-open-appended", "docs_item = true");
     own::newer_writes_after(&p, "phase_opened");
-    own::stopped_having_appended(open(&p, "with docs", false, None), &["phase_opened"]);
+    own::stopped_having_appended(
+        open(&p, &Actor::Person, "with docs", false, None),
+        &["phase_opened"],
+    );
 
     let p = own::project("phase-review-appended");
     own::open(&p, "the work");
