@@ -410,9 +410,9 @@ is `plugins and MCP servers: not named in this tool's output`.
   set aside, each thing it is set aside on, each as `item`, `on` (the
   id of what it waits on), `state` (that thing's state in words: for an
   item `done, not merged`, `claimed by` its seat or its state as `ris
-  summary` shows it; for a decision `not taken`, `taken`, `sent back to
-  be written again` or `replaced by` the one that replaced it; for an
-  action `not done` or `done`) and `said` (the wait in the words the
+  summary` shows it; for a decision `open`, `taken`, `sent back to` its
+  raiser `to be written again` or `superseded by` the one that replaced
+  it; for an action `not done` or `done`) and `said` (the wait in the words the
   text gives it, `I-7 waits on I-3 (done, not merged)`), empty where
   nothing waits; and `stopped`, for a seat not running that
   has run, why it stopped (null otherwise): `reason`, the first of

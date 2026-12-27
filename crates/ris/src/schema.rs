@@ -580,9 +580,9 @@ pub struct SeatWait {
     pub on: String,
     /// The state of what it waits on, in words: for an item `done, not
     /// merged`, `claimed by` its seat, or its state as `ris summary`
-    /// shows it; for a decision `not taken`, `taken`, `sent back to be
-    /// written again` or `replaced by` the one that replaced it; for an
-    /// action `not done` or `done`.
+    /// shows it; for a decision `open`, `taken`, `sent back to` its
+    /// raiser `to be written again` or `superseded by` the one that
+    /// replaced it; for an action `not done` or `done`.
     pub state: String,
     /// The wait in words, as `ris status`, `ris summary` and the
     /// Progress view say it.

@@ -906,14 +906,24 @@ fn decision_block(l: &Loaded, d: &Decision, styling: Styling) -> String {
     format!("{head}{options}{outcome}{}", follow_up_lines(l, d))
 }
 
+/// A decision's state, in a few words: `open`, `taken`, `sent back to`
+/// its raiser `to be written again`, or `superseded by` the decision
+/// that replaced it.
+pub fn decision_state(d: &Decision) -> String {
+    match &d.state {
+        DecisionState::Open => "open".to_owned(),
+        DecisionState::SentBack { .. } => format!("sent back to {} to be written again", d.by),
+        DecisionState::Taken { .. } => "taken".to_owned(),
+        DecisionState::Superseded(by) => format!("superseded by {by}"),
+    }
+}
+
 /// Where a decision stands, in a few words: what was chosen, once it is
 /// taken, and otherwise its state.
 fn decision_standing(l: &Loaded, d: &Decision) -> String {
     match &d.state {
-        DecisionState::Open => "open".to_owned(),
-        DecisionState::SentBack { .. } => format!("sent back to {} to be written again", d.by),
         DecisionState::Taken { chosen, at, .. } => answer_text(l, d, *chosen, *at).to_owned(),
-        DecisionState::Superseded(by) => format!("superseded by {by}"),
+        _ => decision_state(d),
     }
 }
 

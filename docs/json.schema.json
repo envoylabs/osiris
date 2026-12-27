@@ -8461,7 +8461,7 @@
           "type": "string"
         },
         "state": {
-          "description": "The state of what it waits on, in words: for an item `done, not\nmerged`, `claimed by` its seat, or its state as `ris summary`\nshows it; for a decision `not taken`, `taken`, `sent back to be\nwritten again` or `replaced by` the one that replaced it; for an\naction `not done` or `done`.",
+          "description": "The state of what it waits on, in words: for an item `done, not\nmerged`, `claimed by` its seat, or its state as `ris summary`\nshows it; for a decision `open`, `taken`, `sent back to` its\nraiser `to be written again` or `superseded by` the one that\nreplaced it; for an action `not done` or `done`.",
           "type": "string"
         }
       },

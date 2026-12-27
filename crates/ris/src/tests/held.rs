@@ -41,17 +41,14 @@ fn an_item_set_aside_waits_on_each_decision_and_action_with_its_state() {
     let l = set_aside();
     assert_eq!(
         said(&l, "heron"),
-        [
-            "I-1 waits on D-1 (not taken)",
-            "I-1 waits on A-1 (not done)"
-        ]
+        ["I-1 waits on D-1 (open)", "I-1 waits on A-1 (not done)"]
     );
     assert_eq!(said(&l, "kite"), Vec::<String>::new());
     let back = crate::written::after(set_aside(), [send_back(1, "say what each store costs")]);
     assert_eq!(
         said(&back, "heron"),
         [
-            "I-1 waits on D-1 (sent back to be written again)",
+            "I-1 waits on D-1 (sent back to agent heron to be written again)",
             "I-1 waits on A-1 (not done)"
         ]
     );
@@ -62,7 +59,7 @@ fn an_item_set_aside_waits_on_each_decision_and_action_with_its_state() {
 #[test]
 fn a_wait_cleared_is_not_said() {
     let l = crate::written::after(set_aside(), [action_done(1, "granted")]);
-    assert_eq!(said(&l, "heron"), ["I-1 waits on D-1 (not taken)"]);
+    assert_eq!(said(&l, "heron"), ["I-1 waits on D-1 (open)"]);
 }
 
 /// An item in hand waits on each dependency not yet merged, saying of

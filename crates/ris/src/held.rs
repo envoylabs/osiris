@@ -6,7 +6,7 @@
 //! the words [`said`] gives.
 
 use ris_core::ids::{AgentName, ItemId};
-use ris_core::primitives::{ActionState, Blocker, DecisionState, ItemState};
+use ris_core::primitives::{ActionState, Blocker, ItemState};
 
 use crate::project::Loaded;
 use crate::schema::SeatWait;
@@ -43,17 +43,15 @@ pub fn said(item: ItemId, on: &str, state: &str) -> String {
     format!("{item} waits on {on} ({state})")
 }
 
-/// The state of what `b` names, in words.
+/// The state of what `b` names, in words; a decision's in the words
+/// [`crate::render::decision_state`] gives it.
 fn blocker_state(l: &Loaded, b: &Blocker) -> String {
     match b {
         Blocker::Item(i) => item_state(l, *i),
-        Blocker::Decision(d) => match l.state.decisions.get(d).map(|d| &d.state) {
-            Some(DecisionState::Taken { .. }) => "taken".to_owned(),
-            Some(DecisionState::SentBack { .. }) => "sent back to be written again".to_owned(),
-            Some(DecisionState::Open) => "not taken".to_owned(),
-            Some(DecisionState::Superseded(by)) => format!("replaced by {by}"),
-            None => "not in the log".to_owned(),
-        },
+        Blocker::Decision(d) => l.state.decisions.get(d).map_or_else(
+            || "not in the log".to_owned(),
+            crate::render::decision_state,
+        ),
         Blocker::Action(a) => match l.state.actions.get(a).map(|a| &a.state) {
             Some(ActionState::Done { .. }) => "done".to_owned(),
             Some(ActionState::Open) => "not done".to_owned(),

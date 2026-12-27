@@ -285,8 +285,8 @@ fn an_item_carries_its_decisions_and_messages_and_a_seat_its_items_and_waits() {
     assert_eq!(heron["in_hand"], json!([]));
     assert_eq!(
         heron["waits"],
-        json!([{"item": "I-2", "on": "D-2", "state": "not taken",
-                "said": "I-2 waits on D-2 (not taken)"}])
+        json!([{"item": "I-2", "on": "D-2", "state": "open",
+                "said": "I-2 waits on D-2 (open)"}])
     );
 }
 
