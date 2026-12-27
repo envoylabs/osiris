@@ -26,10 +26,13 @@ use crate::schema::OnTip;
 /// The command that runs the checks after merges, as the person types it.
 pub const COMMAND: &str = "ris after-merge";
 
-/// The variables set for the checks after merges in the project at
-/// `root`, beside those of the process that runs them: `CARGO_HOME`, the
-/// cargo home of their own (`crate::status::after_merge_cargo_home`),
-/// so that the person's run, outside any sandbox, builds no dependency
+/// The variables set for the checks the person's process runs in the
+/// project at `root`, the checks after merges and the closing checks of
+/// `ris phase close` (`crate::checks::persons_environment`, which makes
+/// the home fresh first), beside those of the process that runs them:
+/// `CARGO_HOME`, the cargo home of their own
+/// (`crate::status::after_merge_cargo_home`), so that a run of the
+/// person's, outside any sandbox, builds no dependency
 /// source a seat could have changed in the cargo home the seats share
 /// (see `crate::runner::cargo_protected`). The Cargo Book's "Cargo Home"
 /// page, read 2026-12-27: "You can alter the location of the Cargo home

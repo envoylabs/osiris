@@ -604,8 +604,9 @@ pub fn git_protected(git: &GitDirs, dir: &Path) -> Vec<PathBuf> {
 /// that were installed via `cargo install` or `rustup`".
 ///
 /// The rest of the home stays writable as the seats' build cache, and
-/// the person's run of the checks after merges does not build with it:
-/// it has a home of its own (`crate::after_merge::environment`). The same
+/// neither check run of the person's process builds with it, the checks
+/// after merges nor the closing checks of `ris phase close`: both build
+/// with a home of their own (`crate::checks::persons_environment`). The same
 /// "Cargo Home" page, read 2026-12-27, says of `registry/src` "If a
 /// downloaded `.crate` archive is required by a package, it is unpacked
 /// into `registry/src` folder where rustc will find the `.rs` files",
@@ -617,8 +618,8 @@ pub fn git_protected(git: &GitDirs, dir: &Path) -> Vec<PathBuf> {
 /// against changed sources it states is for directory sources (the
 /// reference's "Source Replacement" page: a `.cargo-checksum.json` "to
 /// protect against accidental modifications"). So a source a seat edited
-/// there may be built as it is, and it is the seats' own builds, in
-/// their sandboxes, that use it. Denying `registry/src` and
+/// there may be built as it is, and only the seats' own builds, in their
+/// sandboxes, and the commands the person types themselves, use it. Denying `registry/src` and
 /// `git/checkouts` instead would fail every seat's build from the first
 /// merge that brings in a dependency not unpacked yet, since cargo
 /// unpacks it there when a build first needs it.

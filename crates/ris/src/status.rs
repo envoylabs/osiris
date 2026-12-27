@@ -1117,13 +1117,14 @@ pub fn after_merge_mark(root: &Path) -> PathBuf {
     made_mark(&after_merge_dir(root))
 }
 
-/// The cargo home the checks that run after merges build with, in the
-/// main checkout at `root` (`crate::after_merge::environment`). The
-/// person's run builds outside any sandbox, and cargo compiles and runs
+/// The cargo home the checks the person's process runs build with, those
+/// after merges and the closing checks of `ris phase close`, in the main
+/// checkout at `root` (`crate::checks::persons_environment`). The
+/// person's runs build outside any sandbox, and cargo compiles and runs
 /// the build scripts of the dependency sources it has unpacked in its
 /// home, so no seat may write it (`crate::runner::protected`), and the
 /// seats' own cargo home, which they may write as a build cache, is not
-/// the one that run uses.
+/// the one those runs use.
 pub fn after_merge_cargo_home(root: &Path) -> PathBuf {
     root.join(crate::project::DIR).join("after-merge-cargo")
 }

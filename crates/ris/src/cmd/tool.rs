@@ -63,7 +63,8 @@ pub(crate) fn run(
             }
         }
     }
-    let (status, output) = ris::checks::run_sh(&p.work, &ris::tools::sh_args(name, tool, args))?;
+    let (status, output) =
+        ris::checks::run_sh(&p.work, &ris::tools::sh_args(name, tool, args), &[])?;
     if !status.success() {
         let exit = status.code().map_or_else(
             || "was ended by a signal".to_owned(),

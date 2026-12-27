@@ -7,7 +7,7 @@
 //! the run by evidence id. A commit's message must carry exactly one
 //! `Item: I-n` trailer naming the item it merges.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use ris_core::ids::{EvidenceId, ItemId};
@@ -30,7 +30,7 @@ pub fn run_check(
     root: &Path,
     name: &str,
     check: &CheckConfig,
-    env: &[(&str, std::path::PathBuf)],
+    env: &[(&str, PathBuf)],
     evidence: &EvidenceStore,
 ) -> Result<CheckOutcome, CliError> {
     let started = std::time::Instant::now();
@@ -72,20 +72,60 @@ pub fn evidence_header(
     )
 }
 
-/// Run `check` in `dir` without recording anything: whether it passed,
-/// and its combined output.
-pub fn run_check_quietly(dir: &Path, check: &CheckConfig) -> Result<(bool, String), CliError> {
-    let (status, text) = run_sh(dir, &["-c".to_owned(), check.command.clone()])?;
+/// The variables given to a check that the person's process runs,
+/// outside any sandbox, in the project at `root`: those
+/// `crate::after_merge::environment` states, with the cargo home they
+/// set made fresh first where ris did not make it
+/// (`crate::status::after_merge_cargo_mark`). Two runs are the person's:
+/// the checks after merges (`ris after-merge`) and the closing checks of
+/// `ris phase close`, which both take their variables from here, so that
+/// neither builds a dependency source a seat could have changed in the
+/// cargo home the seats share.
+pub fn persons_environment(root: &Path) -> std::io::Result<Vec<(&'static str, PathBuf)>> {
+    let home = crate::status::after_merge_cargo_home(root);
+    remove_unmarked(&home, &crate::status::after_merge_cargo_mark(root))?;
+    std::fs::create_dir_all(&home)?;
+    std::fs::write(crate::status::after_merge_cargo_mark(root), "")?;
+    Ok(crate::after_merge::environment(root))
+}
+
+/// Remove `dir`, a directory the person's checks use, where it is there
+/// without `mark`, the file ris writes in it once it has made it, so
+/// that it is made again: one made before seats were denied it may hold
+/// what a seat planted there (in a worktree, its build cache, which `git
+/// clean` keeps as ignored). Whether it was removed.
+pub fn remove_unmarked(dir: &Path, mark: &Path) -> std::io::Result<bool> {
+    let unmarked = dir.exists() && !mark.exists();
+    if unmarked {
+        std::fs::remove_dir_all(dir)?;
+    }
+    Ok(unmarked)
+}
+
+/// Run `check` in `dir`, with the variables `env` set beside those of
+/// this process, without recording anything: whether it passed, and its
+/// combined output.
+pub fn run_check_quietly(
+    dir: &Path,
+    check: &CheckConfig,
+    env: &[(&str, PathBuf)],
+) -> Result<(bool, String), CliError> {
+    let (status, text) = run_sh(dir, &["-c".to_owned(), check.command.clone()], env)?;
     Ok((status.success(), text))
 }
 
-/// Run `sh` with `args` in `dir`, with no input, recording nothing: how
-/// it exited, and what it printed, its standard output and then its
-/// standard error.
-pub fn run_sh(dir: &Path, args: &[String]) -> Result<(std::process::ExitStatus, String), CliError> {
+/// Run `sh` with `args` in `dir`, with the variables `env` set beside
+/// those of this process and no input, recording nothing: how it exited,
+/// and what it printed, its standard output and then its standard error.
+pub fn run_sh(
+    dir: &Path,
+    args: &[String],
+    env: &[(&str, PathBuf)],
+) -> Result<(std::process::ExitStatus, String), CliError> {
     let out = Command::new("sh")
         .args(args)
         .current_dir(dir)
+        .envs(env.iter().map(|(k, v)| (k, v)))
         .stdin(std::process::Stdio::null())
         .output()?;
     let text = [

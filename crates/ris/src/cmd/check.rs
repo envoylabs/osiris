@@ -28,7 +28,7 @@ pub(crate) fn check(p: &Project, names: &[String], styling: Styling) -> Result<O
         .iter()
         .map(|name| {
             let check = named_check(p, name)?;
-            let (passed, output) = checks::run_check_quietly(&p.work, &check)?;
+            let (passed, output) = checks::run_check_quietly(&p.work, &check, &[])?;
             let result = schema::CheckResult {
                 check: name.clone(),
                 passed,
@@ -132,15 +132,15 @@ fn after_merge_held(p: &Project, again: ris::after_merge::Again) -> Result<Outpu
         ));
     }
     let dir = ris::status::after_merge_dir(&p.root);
-    let remade = remove_unmarked(&dir, &ris::status::after_merge_mark(&p.root))?;
-    fresh_cargo_home(&p.root)?;
+    let remade = checks::remove_unmarked(&dir, &ris::status::after_merge_mark(&p.root))?;
+    let env = checks::persons_environment(&p.root)?;
     let checkout = ris::checkout::detached(&p.root, &dir, &tip.0).and_then(|()| {
         std::fs::write(ris::status::after_merge_mark(&p.root), "").map_err(|e| e.to_string())
     });
     let (runs, appended) =
         ris::project::try_each_after(&Appended::none(), &due, |appended, name| {
-            let unready = checkout.as_ref().err();
-            run_after_merge(p, appended, phase, name, &tip, &dir, unready)
+            let ready = checkout.as_ref().map(|()| env.as_slice());
+            run_after_merge(p, appended, phase, name, &tip, &dir, ready)
         })?;
     let l = p.load_after(&appended)?;
     let standing = ris::after_merge::standing(&l, phase, &due, Some(&tip));
@@ -153,30 +153,6 @@ fn after_merge_held(p: &Project, again: ris::after_merge::Again) -> Result<Outpu
             remade,
         },
     ))
-}
-
-/// Remove `dir`, a directory the checks after merges use, where it is
-/// there without `mark`, the file ris writes in it once it has made it,
-/// so that it is made again: one made before seats were denied it may
-/// hold what a seat planted there (in the worktree, its build cache,
-/// which `git clean` keeps as ignored). Whether it was removed.
-fn remove_unmarked(dir: &Path, mark: &Path) -> std::io::Result<bool> {
-    let unmarked = dir.exists() && !mark.exists();
-    if unmarked {
-        std::fs::remove_dir_all(dir)?;
-    }
-    Ok(unmarked)
-}
-
-/// Make the cargo home the checks after merges build with, in the project
-/// at `root` (`ris::status::after_merge_cargo_home`), where it is not
-/// there or was not made by ris, and mark it as made.
-fn fresh_cargo_home(root: &Path) -> std::io::Result<()> {
-    let home = ris::status::after_merge_cargo_home(root);
-    let mark = ris::status::after_merge_cargo_mark(root);
-    remove_unmarked(&home, &mark)?;
-    std::fs::create_dir_all(&home)?;
-    std::fs::write(&mark, "")
 }
 
 /// What `ris after-merge` says when it runs nothing, on `commit` where
@@ -194,10 +170,11 @@ fn none_ran(commit: Option<CommitHash>, why: &str) -> Output {
 }
 
 /// Run the check `name`, which runs after merges, on `tip` in `phase`,
-/// in the worktree at `dir`, and record the run with the merges since
-/// its last pass. Where `tip` could not be checked out there
-/// (`unready`, what git said), the run fails, and its evidence says why.
-/// `appended` is what the process had appended before; what it has
+/// in the worktree at `dir`, with the variables of the person's checks
+/// (`ready`, from `checks::persons_environment`), and record the run with
+/// the merges since its last pass. Where `tip` could not be checked out
+/// there (`ready` is what git said), the run fails, and its evidence says
+/// why. `appended` is what the process had appended before; what it has
 /// appended with the run recorded is given back beside the run.
 fn run_after_merge(
     p: &Project,
@@ -206,16 +183,15 @@ fn run_after_merge(
     name: &str,
     tip: &CommitHash,
     dir: &Path,
-    unready: Option<&String>,
+    ready: Result<&[(&str, std::path::PathBuf)], &String>,
 ) -> Result<(schema::AfterMergeRun, Appended), CliError> {
     let check = named_check(p, name)?;
-    let (passed, evidence) = match unready {
-        None => {
-            let env = ris::after_merge::environment(&p.root);
-            let outcome = checks::run_check(dir, name, &check, &env, &p.evidence)?;
+    let (passed, evidence) = match ready {
+        Ok(env) => {
+            let outcome = checks::run_check(dir, name, &check, env, &p.evidence)?;
             (outcome.passed, outcome.evidence)
         }
-        Some(why) => (
+        Err(why) => (
             false,
             p.evidence.put(
                 format!(

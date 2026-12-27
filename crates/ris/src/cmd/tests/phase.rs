@@ -437,3 +437,27 @@ fn an_open_a_review_and_a_close_carry_what_they_appended() {
     let closed = super::close(&p, true, &[], true, None, ris::style::Styling::PLAIN);
     own::stopped_having_appended(closed, &["review_skipped"]);
 }
+
+/// The closing checks run as the person, outside any sandbox, so they
+/// build with the cargo home no seat may write, as the checks after
+/// merges do: `CARGO_HOME` is that home, marked as made by ris, and a
+/// home there without the mark, with what a seat could have planted in
+/// it, is removed and made again before they run.
+#[test]
+fn the_closing_checks_build_with_the_cargo_home_no_seat_may_write() {
+    // The check passes only where CARGO_HOME is the home in the main
+    // checkout it runs in, holds ris's mark, and holds no planted file.
+    let p = own::with_file(
+        &own::project("phase-close-cargo-home"),
+        "checks.toml",
+        "[checks.home]\n\
+         command = 'test \"$(cd \"$CARGO_HOME\" && pwd -P)\" = \"$(cd .osiris/after-merge-cargo && pwd -P)\" \
+         && test -e \"$CARGO_HOME/.ris-made-fresh\" && test ! -e \"$CARGO_HOME/registry/src/planted\"'\n",
+    );
+    let home = ris::status::after_merge_cargo_home(&p.root);
+    let planted = home.join("registry/src/planted");
+    std::fs::create_dir_all(planted.parent().unwrap()).unwrap();
+    std::fs::write(&planted, "x\n").unwrap();
+    assert_eq!(super::failing_checks(&p).unwrap(), Vec::<String>::new());
+    assert!(!planted.exists(), "the unmarked home was kept");
+}

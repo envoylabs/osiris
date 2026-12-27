@@ -635,14 +635,17 @@ fn merged_line(
     )
 }
 
-/// The full checks on the merged result, in the main worktree: the
+/// The full checks on the merged result, in the main worktree, with the
+/// variables of the person's checks (`checks::persons_environment`),
+/// since the close runs them as the person outside any sandbox: the
 /// names of those that fail.
 fn failing_checks(p: &Project) -> Result<Vec<String>, CliError> {
+    let env = checks::persons_environment(&p.root)?;
     let ran = p
         .checks
         .checks
         .iter()
-        .map(|(name, check)| Ok((name, checks::run_check_quietly(&p.root, check)?.0)))
+        .map(|(name, check)| Ok((name, checks::run_check_quietly(&p.root, check, &env)?.0)))
         .collect::<Result<Vec<_>, CliError>>()?;
     Ok(ran
         .into_iter()
