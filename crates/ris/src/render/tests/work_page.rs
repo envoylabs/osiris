@@ -58,7 +58,6 @@ fn progress(goal: &str) -> Value {
             "spot_check": {"state": "missing"}, "after_merge": []
         },
         "next_phase": null,
-        "phases": [],
         "items": [{"id": "I-1", "goal_start": "The work.", "state": "ready", "seat": null,
                    "waits_on": [], "audited_by": [], "decisions": [], "messages": []}],
         "graph": {"nodes": [{"id": "I-1", "kind": "item", "state": "ready", "phase": null}],
@@ -2679,6 +2678,48 @@ fn the_metrics_view_draws_the_phase_it_opens_on() {
     assert!(
         unknown.contains(&"not known (item has not merged)".to_owned()),
         "{unknown:?}"
+    );
+}
+
+/// Above the phases, the Metrics view draws how each phase grew against
+/// how it merged, from the growth each phase's entry carries: the heads,
+/// the open phase's row first and marked, then each closed one, a rate
+/// to one decimal place and one not known said so, with why. With no
+/// phase, it says so.
+#[test]
+fn the_metrics_view_draws_how_each_phase_grew() {
+    let l = super::super::growth::tests::closed_and_open();
+    let docs = Docs {
+        metrics: serde_json::to_value(super::super::metrics::view(&l, AT)).unwrap(),
+        ..Docs::of(&progress("show the work"), &first_map())
+    };
+    let page = open_all(&docs, &at("metrics"), View::Progress);
+    let row = |cells: [&str; 8], open: bool| json!({"cells": cells, "open": open});
+    assert_eq!(
+        metrics_state(&page)["growth"],
+        json!({
+            "rows": [
+                row(["phase", "opened with", "added to it", "merged", "still in the work",
+                     "merged for each opened with", "reworks for each merged",
+                     "longest rework chain"], false),
+                row(["P-2 (open)", "0", "0", "0", "0",
+                     "not known (the phase opened with no items)",
+                     "not known (no item of the phase has merged)", "0"], true),
+                row(["P-1", "2", "5", "2", "5", "1.0", "1.5", "3"], false)
+            ],
+            "said": []
+        })
+    );
+
+    let none = json!({
+        "line": "no phase has opened, so there is nothing to measure yet",
+        "opens_on": null, "phases": [],
+        "built_at": AT, "stale_after_seconds": 60, "look_error": null
+    });
+    hand(&page, crate::metrics_view::ASKS, &none);
+    assert_eq!(
+        metrics_state(&page)["growth"],
+        json!({"rows": [], "said": ["no phase has opened"]})
     );
 }
 

@@ -2140,10 +2140,6 @@ pub struct Progress {
     /// With no phase open, the phase the next `ris phase open` opens
     /// and the items tagged for it; null with a phase open.
     pub next_phase: Option<NextPhase>,
-    /// How each phase the log has grew against how it merged, the
-    /// newest first: the open phase, where there is one, then the
-    /// closed ones.
-    pub phases: Vec<PhaseGrowth>,
     /// The open phase's items that are neither superseded nor retired,
     /// in id order; empty with no phase open.
     pub items: Vec<ProgressItem>,
@@ -2179,15 +2175,6 @@ pub struct Progress {
     /// the seats are as the last one that parsed gives them. False
     /// outside a window that follows the work.
     pub config_unreadable: bool,
-}
-
-/// One phase's growth, as the progress page lists it.
-#[derive(Clone, Debug, Serialize, JsonSchema)]
-pub struct PhaseGrowth {
-    /// The phase, as `ris report --json` gives it.
-    pub phase: PhaseHead,
-    /// What `ris metrics P-n --json` gives as its `growth`.
-    pub growth: metrics::Growth,
 }
 
 /// An item as the progress page lists it.

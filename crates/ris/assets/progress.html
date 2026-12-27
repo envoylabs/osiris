@@ -60,14 +60,6 @@
     align-content: start;
   }
   #items { grid-row: span 4; }
-  /* How the phases grew, across the page above the rest. */
-  #growth { grid-column: 1 / -1; }
-  #growth table { border-collapse: collapse; }
-  #growth th, #growth td { padding: 0 2ch 0 0; text-align: right; font-weight: 400; }
-  #growth th { color: var(--faint); }
-  #growth th:first-child, #growth td:first-child { text-align: left; }
-  #growth tr.open td { color: var(--text); font-weight: 600; }
-  #growth tr:not(.open) td { color: var(--faint); }
   @media (max-width: 900px) {
     #page { grid-template-columns: minmax(0, 1fr); }
     #items { grid-row: auto; }
@@ -215,36 +207,6 @@
     state.textContent = next.items.length === 0
       ? "nothing is tagged for " + next.phase
       : next.items.length + " item(s) tagged for " + next.phase + ", which has them when it opens";
-  };
-
-  // A count for each of another, to one decimal place; a dash where the
-  // document says it is not known (an object giving why).
-  var rate = function (m) { return typeof m === "number" ? m.toFixed(1) : "-"; };
-
-  // How each phase grew against how it merged: the open phase first,
-  // marked, then the closed ones, a row each under the same heads, so
-  // one phase is read against another.
-  var growthSection = function (doc) {
-    var s = section("growth", "how the phases grew: items added against items merged");
-    if (doc.phases.length === 0) {
-      add(s, el("p", "", "no phase has opened"));
-      return s;
-    }
-    var t = add(s, el("table"));
-    var heads = add(t, el("tr"));
-    ["phase", "opened with", "added to it", "merged", "still in the work",
-      "merged for each opened with", "reworks for each merged", "longest rework chain"
-    ].forEach(function (h) { add(heads, el("th", "", h)); });
-    doc.phases.forEach(function (p) {
-      var open = p.phase.state === "open";
-      var g = p.growth;
-      var r = add(t, el("tr", "phase" + (open ? " open" : "")));
-      [p.phase.id + (open ? " (open)" : ""), g.tally.opened_with, g.tally.added_to_phase,
-        g.tally.merged, g.tally.in_the_work, rate(g.merged_per_opened_with),
-        rate(g.reworks_per_merged), g.longest_rework_chain
-      ].forEach(function (c) { add(r, el("td", "", String(c))); });
-    });
-    return s;
   };
 
   // The summary's tree, line by line, from the graph: roots (nodes with
@@ -612,7 +574,6 @@
     head(current);
     page.textContent = "";
     focusable = {};
-    add(page, growthSection(current));
     add(page, itemsSection(current));
     add(page, seatsSection(current));
     add(page, decisionsSection(current));

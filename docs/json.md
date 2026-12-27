@@ -1651,13 +1651,6 @@ disagree.
   as counts, as `ris summary` gives them; both are null with no phase
   open. Then `next_phase` names the phase the next `ris phase open`
   opens and the items tagged for it; it is null while a phase is open.
-- `phases` has a row for every phase the log has, the newest first, so
-  the open phase, where there is one, is the first: `phase`, as `ris
-  report --json` gives it, and `growth`, as `ris metrics P-n --json`
-  gives it. The page draws them as its first section, a table with the
-  open phase marked: opened with, added to it, merged, still in the
-  work, merged for each item opened with, reworks for each item merged
-  and the longest chain of reworks.
 - `items` are the open phase's items that are neither superseded nor
   retired, in id order: `id`, `goal_start` (the goal's first sentence,
   cut at 120 characters), `state` as `ris summary` shows it (`ready`,
@@ -1884,6 +1877,13 @@ otherwise every 30 seconds.
   `{"unknown": "…"}` with why, as there.
 - `built_at`, `stale_after_seconds` and `look_error` are as the
   progress document's.
+
+Above the phases, the view draws a table of how each phase grew
+against how it merged, one row for each entry of `phases` from its
+`metrics.growth`, in the document's order, so the open phase, where
+there is one, is the first, and is marked: opened with, added to it,
+merged, still in the work, merged for each item opened with, reworks
+for each item merged and the longest chain of reworks.
 
 The view sums and counts nothing itself. It writes a time of a second
 or more in hours, minutes and seconds, and a spend in dollars to the

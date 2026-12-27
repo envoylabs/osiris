@@ -20,8 +20,24 @@ function __leaves(el) {
   }).map(function (e) { return e.textContent; });
 }
 
-// What a reader of the view sees, as JSON: the line at the top, the
-// phases listed, which is picked and which has the focus, the phase
+// How the phases grew, as drawn: the table's rows, the heads first,
+// each the text of its cells with whether it is marked as the open
+// phase's, and what the panel says where it has no table.
+function __metricsGrowth() {
+  var box = document.getElementById("metrics-growth");
+  return {
+    rows: box.all().filter(function (e) { return e.tagName === "TR"; }).map(function (r) {
+      return {
+        cells: r.childNodes.map(function (c) { return c.textContent; }),
+        open: r.classList.contains("open")
+      };
+    }),
+    said: box.having("quiet").map(function (e) { return e.textContent; })
+  };
+}
+
+// What a reader of the view sees, as JSON: how the phases grew, the
+// line at the top, the phases listed, which is picked and which has the focus, the phase
 // shown (its heading, each line of its sums, and the item table's rows,
 // each a list of its cells' text), the titles that keep a cell's number
 // as the document has it, the text marked as not known, and each cell
@@ -39,6 +55,7 @@ function __metricsState() {
   }) : [];
   var empty = detail.having("items").length ? detail.having("items")[0].having("quiet") : [];
   return JSON.stringify({
+    growth: __metricsGrowth(),
     line: document.getElementById("metrics-line").textContent,
     built: built.textContent,
     failed: built.classList.contains("failed"),

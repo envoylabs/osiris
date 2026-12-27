@@ -1006,7 +1006,12 @@ it, and a redraw keeps them and where you scrolled to. There is no
 search: the list is read through.
 
 The sixth view, Metrics, shows what the work cost and how it went, as
-`ris metrics` gives it. It lists every phase, the newest first, and
+`ris metrics` gives it. Across its top, a table reads one phase
+against another: for every phase, the open one first and marked, how
+many items it opened with, how many were added to it, how many merged,
+how many are still in the work, the merges for each item it opened
+with, the reworks for each item merged and the longest chain of
+reworks. Below it, it lists every phase, the newest first, and
 opens on the open phase, or on the last closed one where none is open.
 Click a phase in the list, or press `n` and `p` for the next and the
 previous one, to show it. For the phase shown it opens, as `ris metrics
@@ -1489,9 +1494,10 @@ open (planned) and how many of those were added to the phase itself
 and not for a later phase or the backlog, how many were merged while
 it was open, how many of its own items are still in the work, and how
 many carry over; `ris report` shows the same line for the open phase,
-as it would read if closed now, as its second line. The first view of
-the window `ris ui` opens lists the same counts for every phase, the
-open one first, so one phase is read against another, and `ris
+as it would read if closed now, as its second line. The Metrics view
+of the window `ris ui` opens lists the same counts for every phase,
+above the phases, the open one first, so one phase is read against
+another with the other measurements, and `ris
 metrics` gives them for a phase as its `growth`, with the merges for
 each item the phase opened with. As a figure to start from, and not a
 rule `ris` keeps: a phase meant to close in half a working day opens

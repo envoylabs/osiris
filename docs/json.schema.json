@@ -5592,24 +5592,6 @@
       ],
       "type": "object"
     },
-    "PhaseGrowth": {
-      "description": "One phase's growth, as the progress page lists it.",
-      "properties": {
-        "growth": {
-          "$ref": "#/$defs/Growth",
-          "description": "What `ris metrics P-n --json` gives as its `growth`."
-        },
-        "phase": {
-          "$ref": "#/$defs/PhaseHead",
-          "description": "The phase, as `ris report --json` gives it."
-        }
-      },
-      "required": [
-        "phase",
-        "growth"
-      ],
-      "type": "object"
-    },
     "PhaseHead": {
       "properties": {
         "branch": {
@@ -6429,13 +6411,6 @@
           ],
           "description": "The open phase's state in one line and as counts, as `ris\nsummary` gives it; null with no phase open."
         },
-        "phases": {
-          "description": "How each phase the log has grew against how it merged, the\nnewest first: the open phase, where there is one, then the\nclosed ones.",
-          "items": {
-            "$ref": "#/$defs/PhaseGrowth"
-          },
-          "type": "array"
-        },
         "seats": {
           "description": "Every seat, as `ris summary` gives it.",
           "items": {
@@ -6454,7 +6429,6 @@
         "phase",
         "phase_state",
         "next_phase",
-        "phases",
         "items",
         "graph",
         "seats",

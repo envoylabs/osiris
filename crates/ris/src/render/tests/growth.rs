@@ -1,12 +1,12 @@
 //! A phase's growth against its merges and the rework its items brought
-//! after them, and the rows the Progress view lists, from logs the tests
-//! write.
+//! after them, and what the Metrics view's document carries of it for
+//! every phase, from logs the tests write.
 
 use ris_core::command::{Command, Tag};
 use ris_core::ids::PhaseId;
 use serde_json::json;
 
-use super::{growth, rows};
+use super::growth;
 use crate::project::Loaded;
 use crate::render::report::tally;
 use crate::schema::metrics::Growth;
@@ -83,43 +83,48 @@ fn a_rate_over_nothing_is_not_known_and_says_why() {
     );
 }
 
-/// The Progress view's rows are every phase, the open one first, each
-/// with the growth `ris metrics` gives for it.
-#[test]
-fn the_view_s_rows_are_every_phase_the_newest_first_with_its_growth() {
-    let l = after(
+/// [`reworked_twice`] with P-1 closed and P-2 open, which has had one
+/// item added for the backlog and none of its own.
+pub(in crate::render) fn closed_and_open() -> Loaded {
+    after(
         reworked_twice(),
         [
             Command::PhaseClose,
             open("second"),
             add("for the backlog", Tag::None),
         ],
-    );
-    let rows = serde_json::to_value(rows(&l)).unwrap();
-    let heads: Vec<(&str, &str)> = rows
-        .as_array()
-        .unwrap()
+    )
+}
+
+/// The Metrics view's document gives every phase, the open one first,
+/// each with the growth `ris metrics` gives for it.
+#[test]
+fn the_metrics_view_gives_every_phase_the_newest_first_with_its_growth() {
+    let l = closed_and_open();
+    let doc = serde_json::to_value(crate::render::metrics::view(&l, 0)).unwrap();
+    let phases = doc["phases"].as_array().unwrap();
+    let heads: Vec<(&str, &str)> = phases
         .iter()
-        .map(|r| {
+        .map(|p| {
             (
-                r["phase"]["id"].as_str().unwrap(),
-                r["phase"]["state"].as_str().unwrap(),
+                p["phase"]["id"].as_str().unwrap(),
+                p["phase"]["state"].as_str().unwrap(),
             )
         })
         .collect();
     assert_eq!(heads, [("P-2", "open"), ("P-1", "closed")]);
     for (row, phase) in [(0, 2), (1, 1)] {
         assert_eq!(
-            rows[row]["growth"],
+            phases[row]["metrics"]["growth"],
             serde_json::to_value(of(&l, phase)).unwrap()
         );
     }
     // The closed phase keeps the counts its close found, and the open
     // one counts the add for the backlog as planned and not as its own.
-    assert_eq!(rows[1]["growth"]["tally"]["in_the_work"], 5);
-    assert_eq!(rows[1]["growth"]["reworks"], 3);
+    assert_eq!(phases[1]["metrics"]["growth"]["tally"]["in_the_work"], 5);
+    assert_eq!(phases[1]["metrics"]["growth"]["reworks"], 3);
     assert_eq!(
-        rows[0]["growth"]["tally"],
+        phases[0]["metrics"]["growth"]["tally"],
         json!({"opened_with": 0, "planned": 1, "added_to_phase": 0, "merged": 0,
                "in_the_work": 0, "carried_over": 6})
     );

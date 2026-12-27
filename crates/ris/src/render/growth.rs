@@ -1,6 +1,6 @@
 //! How a phase grew against how it merged, and the rework its items
 //! brought after them: what `ris metrics` gives for a phase beside its
-//! other measurements, and what the window's Progress view lists for
+//! other measurements, and what the window's Metrics view lists for
 //! every phase, so one phase can be read against another. Each count is
 //! taken from the log's events and the links items were added with,
 //! never from an item's text.
@@ -12,12 +12,11 @@ use ris_core::primitives::{Item, ItemState};
 
 use super::report::{Tally, added_to, tallies};
 use crate::project::Loaded;
-use crate::schema;
 use crate::schema::metrics::{Growth, Measure};
 
 #[cfg(test)]
 #[path = "tests/growth.rs"]
-mod tests;
+pub(super) mod tests;
 
 /// The growth of `phase`, whose tally is `tally`.
 pub fn growth(l: &Loaded, phase: PhaseId, tally: Tally) -> Growth {
@@ -85,22 +84,5 @@ pub fn every(l: &Loaded) -> BTreeMap<PhaseId, Growth> {
     tallies(l)
         .into_iter()
         .map(|(phase, tally)| (phase, growth(l, phase, tally)))
-        .collect()
-}
-
-/// The Progress view's rows: every phase the log has with its growth,
-/// the newest first, so the open phase, where there is one, is the first.
-pub fn rows(l: &Loaded) -> Vec<schema::PhaseGrowth> {
-    let growth = every(l);
-    l.state
-        .phases
-        .values()
-        .rev()
-        .filter_map(|p| {
-            Some(schema::PhaseGrowth {
-                phase: super::phase_head(l, p),
-                growth: growth.get(&p.id)?.clone(),
-            })
-        })
         .collect()
 }
