@@ -42,7 +42,7 @@ One sentence that says what the person is asked to choose, as what
 for it.
 
 - It gives a command or a flag as it is typed: ris down, ris status.
-- It holds no key, function, file, event, id, or part of an item.
+- It cites no key, function, file, event, id, or part of an item.
   Those go in the case, with file and line.
 - A change that is already merged and needed the person's say is put
   as that, by itself: what was changed, who is touched by it, and

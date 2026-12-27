@@ -276,7 +276,7 @@ fn the_rules_send_a_seat_to_the_skill_on_writing_a_decision() {
     for part in [
         "One sentence that says what the person is asked to choose",
         "in the words the person would use for it",
-        "It holds no key, function, file, event, id, or part of an item",
+        "It cites no key, function, file, event, id, or part of an item",
         "One sentence that says what happens if it is chosen, from the person's side",
         "It says so where it is what happens today",
         "gives the command or the flag as the person would type it",

@@ -1134,7 +1134,7 @@ pub(crate) fn down(
     }
     if to_pause.is_empty() {
         return Ok(Output::of(
-            format!("nothing to do: every seat named is already down{note}"),
+            format!("nothing to do: every seat given is already down{note}"),
             &schema::Down {
                 changed: Vec::new(),
                 attended,

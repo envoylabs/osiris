@@ -250,7 +250,7 @@ fn claim_the_work(p: &Project) {
 /// answer: a decision about an item in the work, taken by an option,
 /// puts the item back to ready and is carried by it; one about no item,
 /// or answered outside its options, is queued, and with no seat running
-/// `ris up` is named to take it up. `ris status` counts what is queued,
+/// `ris up` is given to take it up. `ris status` counts what is queued,
 /// held or not, and says nothing of it once each is recorded.
 #[test]
 fn decide_says_whether_the_item_carries_it_or_it_waits_and_status_counts_the_wait() {

@@ -704,7 +704,7 @@ pub(super) fn holds_only_the_commit(
             "your worktree changed while {item}'s checks ran ({named}{more}), \
              so they did not run on the commit alone\n  \
              next: clear the changes and run `ris done {item}` again, leaving the worktree \
-             as it is until the merge ends; a file a check writes is named in .gitignore"
+             as it is until the merge ends; a file a check writes is listed in .gitignore"
         ),
     }))
 }
