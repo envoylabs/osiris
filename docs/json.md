@@ -265,6 +265,25 @@ is `plugins and MCP servers: not named in this tool's output`.
   refused with `{"not_in_open_phase": {"item", "phase"}}`, `phase`
   being `null` when the item has none, and an agent's bring-in with
   `{"bring_in_is_for_the_person": "I-n"}`.
+- `ris item depend I-n --on I-m [--on I-k ...]`, anyone's, for a
+  dependency found after the item was added: `item`; `added`, the
+  items given that it did not depend on already, each once, in the
+  order given; `depends_on`, every item it depends on now; `waiting_on`,
+  those of them not merged, a replaced one given by its replacement;
+  and `holder`, the seat that has the item claimed, which is to release
+  it, or `null`. While `waiting_on` holds an item, `ris ready` leaves
+  the item out and a claim of it is refused with `dependencies_open`.
+  One `item_dependency_added` event records it, with `item`,
+  `depends_on` (what `added` gives) and `by`, the actor who recorded it;
+  an item's dependencies are those of its `item_added` event and of
+  each `item_dependency_added` event after it. It takes an item that is
+  ready, claimed or blocked; a done, merged, superseded or retired one
+  is refused with `illegal_item_transition`. The other refusals:
+  `{"would_wait_on_itself": {"item", "on"}}` where `on` is the item or
+  waits on it, directly, through other items or through an item it
+  replaced, and one such item refuses the whole command;
+  `{"already_depends_on": "I-n"}` where the item depends on every item
+  given already; `{"depends_on_retired": "I-m"}`; and `unknown_item`.
 - `ris item retire I-n [I-m ...] --reason "<why>"`, the person's only:
   `items`, those retired, each once, in the order named. One
   `items_retired` event records them all, its text part carrying the

@@ -1,4 +1,4 @@
-//! Items: `ris item add`, `phase`, `supersede`, `retire` and
+//! Items: `ris item add`, `phase`, `depend`, `supersede`, `retire` and
 //! `bring-in`, and a seat's `ris claim` and `ris release`.
 
 use itertools::Itertools;
@@ -6,7 +6,9 @@ use ris::project::{CliError, Project};
 use ris::render::Output;
 use ris::schema;
 use ris_core::command::{Command, Rework, Tag};
+use ris_core::event::Structure;
 use ris_core::ids::{Actor, ItemId, PhaseId};
+use ris_core::primitives::ItemState;
 
 use super::agent_only;
 use crate::{ItemAdd, PhaseTag};
@@ -99,6 +101,43 @@ pub(crate) fn tag(
         None => format!("{item} has no phase (the backlog)"),
     };
     Ok(Output::of(text, &schema::ItemTagged { item, phase }))
+}
+
+/// `ris item depend`: record that an item waits on others, found after
+/// it was added.
+pub(crate) fn depend(
+    p: &Project,
+    actor: &Actor,
+    item: ItemId,
+    on: &[ItemId],
+) -> Result<Output, CliError> {
+    let (l, events) = p.run(&Command::Depend {
+        item,
+        on: on.to_vec(),
+        by: actor.clone(),
+    })?;
+    let added = events
+        .iter()
+        .find_map(|e| match &e.structure {
+            Structure::ItemDependencyAdded { depends_on, .. } => Some(depends_on.clone()),
+            _ => None,
+        })
+        .unwrap_or_default();
+    let i = &l.state.items[&item];
+    let recorded = schema::ItemDepends {
+        item,
+        added,
+        depends_on: i.depends_on.clone(),
+        waiting_on: l.state.unlanded_dependencies(i),
+        holder: match &i.state {
+            ItemState::Claimed { agent } => Some(agent.clone()),
+            _ => None,
+        },
+    };
+    Ok(Output::of(
+        ris::render::depend::recorded(&recorded),
+        &recorded,
+    ))
 }
 
 /// `ris item supersede`: replace an item nobody has started with

@@ -154,6 +154,14 @@ pub enum Structure {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         by: Option<Actor>,
     },
+    /// An item nobody has finished was found to wait on the items
+    /// `depends_on`, beside those it waited on before: it is not offered
+    /// for a claim until each has merged. `by` is who recorded it.
+    ItemDependencyAdded {
+        item: ItemId,
+        depends_on: Vec<ItemId>,
+        by: Actor,
+    },
     ItemClaimed {
         item: ItemId,
         agent: AgentName,

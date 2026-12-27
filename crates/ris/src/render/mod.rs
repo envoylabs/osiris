@@ -17,6 +17,7 @@ pub mod after_merge;
 mod backlog;
 pub mod brief;
 mod decisions;
+pub mod depend;
 pub mod help;
 pub mod ids;
 pub mod item_calls;

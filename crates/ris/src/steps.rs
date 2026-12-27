@@ -88,6 +88,9 @@ pub fn step(event: &Structure, started_before: bool) -> Option<StepKind> {
         } => StepKind::Decision,
         Structure::ItemSuperseded { .. } | Structure::ItemsRetired { .. } => StepKind::Correction,
         Structure::ItemScoped { by, .. } if person(by) => StepKind::Correction,
+        Structure::ItemDependencyAdded {
+            by: Actor::Person, ..
+        } => StepKind::Correction,
         Structure::SeatPaused { .. }
         | Structure::SeatResumed { .. }
         | Structure::ConfigChanged { .. }

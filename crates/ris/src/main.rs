@@ -736,6 +736,17 @@ enum ItemCmd {
         /// `P-n`, or `none`.
         phase: PhaseTag,
     },
+    /// Record that an item waits on others, found after it was added:
+    /// `ris ready` leaves it out, and a claim of it is refused, until
+    /// each has merged. For an item that is ready, claimed or set
+    /// aside; a seat that holds it releases it after (`ris release`).
+    /// Refused where the item would then wait on itself.
+    Depend {
+        item: ItemId,
+        /// An item it cannot start before. Repeatable.
+        #[arg(long, required = true)]
+        on: Vec<ItemId>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1847,6 +1858,7 @@ fn item(p: &Project, actor: &Actor, action: &ItemCmd) -> Result<Output, CliError
         ItemCmd::Retire { items, reason } => cmd::item::retire(p, actor, items, reason),
         ItemCmd::BringIn { item } => cmd::item::bring_in(p, actor, *item),
         ItemCmd::Changed { at } => cmd::item::changed(p, at),
+        ItemCmd::Depend { item, on } => cmd::item::depend(p, actor, *item, on),
     }
 }
 

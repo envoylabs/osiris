@@ -66,6 +66,9 @@ impl State {
                 reworks,
             } => self.item_added(seq, *item, *phase, checks, depends_on, *reworks),
             // The phase may be one not opened yet: a tag is a plan.
+            Structure::ItemDependencyAdded {
+                item, depends_on, ..
+            } => self.item_depends(seq, *item, depends_on)?,
             Structure::ItemScoped { item, phase, .. } => self.with_item(seq, *item, |i| Item {
                 phase: *phase,
                 ..i.clone()
@@ -500,6 +503,32 @@ impl State {
             },
             ..self
         }
+    }
+
+    /// `item` waits on `depends_on` beside what it waited on before.
+    fn item_depends(
+        self,
+        seq: u64,
+        item: ItemId,
+        depends_on: &[ItemId],
+    ) -> Result<Self, FoldError> {
+        let depending = self.with_item(seq, item, |i| Item {
+            depends_on: i.depends_on.iter().chain(depends_on).copied().collect(),
+            ..i.clone()
+        })?;
+        // In id order, as a scan of the items gives it.
+        let dependents = depends_on
+            .iter()
+            .fold(depending.index.dependents.clone(), |m, d| {
+                sorted_in(&m, *d, item)
+            });
+        Ok(Self {
+            index: Index {
+                dependents,
+                ..depending.index
+            },
+            ..depending
+        })
     }
 
     fn item_merged(

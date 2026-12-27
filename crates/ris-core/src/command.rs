@@ -636,6 +636,15 @@ pub enum Command {
         phase: Option<PhaseId>,
         actor: Actor,
     },
+    /// Record that an item nobody has finished waits on the items `on`,
+    /// beside those it already waits on: it is not offered for a claim
+    /// until each has merged. Refused where the item would then wait on
+    /// itself.
+    Depend {
+        item: ItemId,
+        on: Vec<ItemId>,
+        by: Actor,
+    },
 }
 
 /// Where a new item is tagged.
@@ -695,6 +704,7 @@ impl Command {
             Self::Retire { .. } => CommandKind::Retire,
             Self::BringIn { .. } => CommandKind::BringIn,
             Self::Tag { .. } => CommandKind::Tag,
+            Self::Depend { .. } => CommandKind::Depend,
             Self::RunStart { .. } => CommandKind::RunStart,
             Self::RunStop { .. } => CommandKind::RunStop,
             Self::SetupFault { .. } => CommandKind::SetupFault,
@@ -1487,6 +1497,7 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
         }
 
         Command::Tag { item, phase, actor } => tag(state, kind, *item, *phase, actor),
+        Command::Depend { item, on, by } => depend(state, kind, *item, on, by),
 
         Command::MessageSend {
             from,
@@ -1603,6 +1614,17 @@ fn phase_pushed(
     })])
 }
 
+/// An item may wait on `on`: it exists, and the item that stands for it
+/// is not retired. A retired item never merges, so depending on it
+/// would wait for ever.
+fn require_dependency(state: &State, on: ItemId) -> Result<(), Refusal> {
+    let dep = require_item(state, on)?;
+    match state.items[&state.current(dep.id)].state {
+        ItemState::Retired { .. } => Err(Refusal::DependsOnRetired(on)),
+        _ => Ok(()),
+    }
+}
+
 /// What a new item is linked to: its checks, the items it waits on,
 /// the decisions it carries out and the merged work it corrects.
 struct Links<'a> {
@@ -1632,11 +1654,7 @@ fn item_add(state: &State, goal: &Text, links: Links, tag: &Tag) -> Result<Vec<E
         Tag::Phase(p) => return Err(Refusal::PhaseIsClosed(*p)),
     };
     for d in depends_on {
-        let dep = require_item(state, *d)?;
-        // A retired item never merges: depending on it would wait for ever.
-        if let ItemState::Retired { .. } = state.items[&state.current(dep.id)].state {
-            return Err(Refusal::DependsOnRetired(*d));
-        }
+        require_dependency(state, *d)?;
     }
     if let Some(r) = reworks.item() {
         let reworked = require_item(state, r)?;
@@ -2665,6 +2683,39 @@ fn tag(
         item,
         phase,
         by: Some(actor.clone()),
+    })])
+}
+
+fn depend(
+    state: &State,
+    kind: CommandKind,
+    item: ItemId,
+    on: &[ItemId],
+    by: &Actor,
+) -> Result<Vec<Effect>, Refusal> {
+    item_move(state, item, kind)?;
+    // Each item once, in the order given, without those it waits on
+    // already.
+    let held = &state.items[&item].depends_on;
+    let added: Vec<ItemId> = on
+        .iter()
+        .copied()
+        .unique()
+        .filter(|d| !held.contains(d))
+        .collect();
+    if added.is_empty() {
+        return Err(Refusal::AlreadyDependsOn(item));
+    }
+    for d in &added {
+        require_dependency(state, *d)?;
+        if state.waits_on(*d, item) {
+            return Err(Refusal::WouldWaitOnItself { item, on: *d });
+        }
+    }
+    Ok(vec![Effect::new(Structure::ItemDependencyAdded {
+        item,
+        depends_on: added,
+        by: by.clone(),
     })])
 }
 

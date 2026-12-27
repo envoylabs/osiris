@@ -631,6 +631,8 @@ fn every_command_s_real_output_fits_the_committed_schema() {
     // And tagged for a later phase, then for none.
     r.ok(None, &["item", "phase", backlog, "P-9"]);
     r.ok(None, &["item", "phase", backlog, "none"]);
+    // And given a dependency found after it was added.
+    r.ok(None, &["item", "depend", backlog, "--on", "I-4"]);
     r.ok(
         None,
         &["item", "add", "for a later phase", "--phase", "P-9"],

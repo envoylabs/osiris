@@ -242,6 +242,7 @@ fn item_command(kind: CommandKind) -> Option<Command> {
             phase: None,
             actor: Actor::Person,
         },
+        CommandKind::Depend => depend(1, &[2]),
         CommandKind::RaiseAction => Command::RaiseAction {
             by: Actor::Person,
             what: t("add the builder seat"),
@@ -1052,6 +1053,176 @@ fn a_dependency_on_a_superseded_item_waits_on_its_replacement() {
     });
 }
 
+fn depend(item: u32, on: &[u32]) -> Command {
+    Command::Depend {
+        item: ItemId(item),
+        on: on.iter().map(|n| ItemId(*n)).collect(),
+        by: Actor::Agent(agent("wren")),
+    }
+}
+
+/// An item found to wait on one a seat holds leaves ready, and a claim
+/// of it is refused, until that item merges; then it is ready again.
+/// The event holds the dependency and who recorded it, and a fold of
+/// the log gives the same state and index.
+#[test]
+fn an_item_given_a_dependency_on_a_claimed_item_leaves_ready_until_it_merges() {
+    let ready = |h: &Harness| h.state.ready().map(|i| i.id.0).collect::<Vec<_>>();
+    let h = item_in(ItemStateKind::Claimed);
+    assert_eq!(ready(&h), [2]);
+    let h = h.must(depend(2, &[1]));
+    assert_eq!(
+        h.log.last().unwrap().structure,
+        Structure::ItemDependencyAdded {
+            item: ItemId(2),
+            depends_on: vec![ItemId(1)],
+            by: Actor::Agent(agent("wren")),
+        }
+    );
+    assert_eq!(ready(&h), [0u32; 0]);
+    assert_eq!(h.state.dependents(ItemId(1)), [ItemId(2)]);
+    assert_eq!(
+        h.answer(&Command::Claim {
+            item: ItemId(2),
+            agent: agent("wren")
+        }),
+        Err(Refusal::DependenciesOpen {
+            item: ItemId(2),
+            waiting_on: vec![ItemId(1)]
+        })
+    );
+    let h = h
+        .must(Command::Done {
+            item: ItemId(1),
+            by: agent("heron"),
+            evidence: vec![evidence(1)],
+        })
+        .must(Command::Merge {
+            item: ItemId(1),
+            commit: CommitHash("abc".into()),
+        });
+    assert_eq!(ready(&h), [2]);
+    assert_eq!(h.state.check_index(), Ok(()));
+    assert_eq!(State::fold(&h.log).unwrap(), h.state);
+}
+
+/// A seat that holds an item records what it waits on and releases it:
+/// the item is then left out of ready. A dependency is added beside
+/// those the item has, each once, and one it has already is not
+/// recorded again.
+#[test]
+fn a_claimed_item_takes_a_dependency_and_one_held_already_is_not_recorded_again() {
+    let h = item_in(ItemStateKind::Claimed)
+        .must(depend(1, &[2]))
+        .must(Command::Release {
+            item: ItemId(1),
+            by: Actor::Agent(agent("heron")),
+        });
+    assert_eq!(h.state.ready().map(|i| i.id.0).collect::<Vec<_>>(), [2]);
+    assert_eq!(
+        h.answer(&depend(1, &[2])),
+        Err(Refusal::AlreadyDependsOn(ItemId(1)))
+    );
+    assert_eq!(
+        h.answer(&depend(1, &[])),
+        Err(Refusal::AlreadyDependsOn(ItemId(1)))
+    );
+    let h = h.must(unlinked_item()).must(depend(1, &[3, 2, 3]));
+    assert_eq!(
+        h.log.last().unwrap().structure,
+        Structure::ItemDependencyAdded {
+            item: ItemId(1),
+            depends_on: vec![ItemId(3)],
+            by: Actor::Agent(agent("wren")),
+        },
+        "only the new one, once"
+    );
+    assert_eq!(h.state.items[&ItemId(1)].depends_on, [ItemId(2), ItemId(3)]);
+}
+
+/// A dependency that would make the item wait on itself is refused, so
+/// the graph never holds a cycle: on itself, on an item that depends on
+/// it (I-3 on I-1), on one that waits on it through another (I-4 on
+/// I-3), and on one that waits on it through a replacement (I-6 on I-5,
+/// which I-1 replaces). One outside the chain is accepted.
+#[test]
+fn a_dependency_that_closes_a_cycle_is_refused() {
+    let depending = |on: u32| Command::ItemAdd {
+        tag: crate::command::Tag::Open,
+        goal: t("built on another"),
+        checks: vec![],
+        depends_on: vec![ItemId(on)],
+        carries: vec![],
+        reworks: Rework::Unstated,
+    };
+    let h = item_in(ItemStateKind::Ready)
+        .must(depending(1))
+        .must(depending(3))
+        .must(unlinked_item())
+        .must(depending(5))
+        .must(supersede(ItemId(5), ItemId(1), Actor::Person));
+    for on in [1, 3, 4, 6] {
+        assert_eq!(
+            h.answer(&depend(1, &[on])),
+            Err(Refusal::WouldWaitOnItself {
+                item: ItemId(1),
+                on: ItemId(on)
+            }),
+            "I-1 on I-{on}"
+        );
+    }
+    // Named beside one that is allowed, it refuses both.
+    assert_eq!(
+        h.answer(&depend(1, &[2, 4])),
+        Err(Refusal::WouldWaitOnItself {
+            item: ItemId(1),
+            on: ItemId(4)
+        })
+    );
+    assert_eq!(h.state.items[&ItemId(1)].depends_on, []);
+    h.must(depend(1, &[2]));
+}
+
+/// A dependency is on an item that exists and will merge, and is given
+/// to an item nobody has finished: a done or merged item is past the
+/// claim a dependency holds back.
+#[test]
+fn a_dependency_is_on_a_live_item_and_for_an_item_not_finished() {
+    let h = item_in(ItemStateKind::Ready);
+    assert_eq!(
+        h.answer(&depend(1, &[9])),
+        Err(Refusal::UnknownItem(ItemId(9)))
+    );
+    assert_eq!(
+        h.answer(&depend(9, &[1])),
+        Err(Refusal::UnknownItem(ItemId(9)))
+    );
+    let retired = h.must(retire(&[2], Actor::Person));
+    assert_eq!(
+        retired.answer(&depend(1, &[2])),
+        Err(Refusal::DependsOnRetired(ItemId(2)))
+    );
+    for (kind, state) in [
+        (ItemStateKind::Done, "done"),
+        (ItemStateKind::Merged, "merged"),
+    ] {
+        assert_eq!(
+            item_in(kind).answer(&depend(1, &[2])),
+            Err(Refusal::IllegalItemTransition {
+                item: ItemId(1),
+                state,
+                command: CommandKind::Depend,
+            })
+        );
+    }
+    // An item set aside takes one, and stays set aside.
+    let blocked = item_in(ItemStateKind::Blocked).must(depend(1, &[2]));
+    assert_eq!(
+        item_state_kind(&blocked.state.items[&ItemId(1)].state),
+        ItemStateKind::Blocked
+    );
+}
+
 fn retire(items: &[u32], actor: Actor) -> Command {
     Command::Retire {
         items: items.iter().map(|n| ItemId(*n)).collect(),
@@ -1250,11 +1421,12 @@ impl Rng {
 
 /// The harness after one more command of the pseudo-random history
 /// `rng` draws, and the generator after it: an add, a dependency, a
-/// decision, a replacement, an action, a merge or a rework. A command
+/// decision, a replacement, an action, a merge, a rework or a
+/// dependency given to an item there already. A command
 /// the core refuses leaves the harness as it was.
 fn random_step(h: Harness, rng: Rng) -> (Harness, Rng) {
     let items = h.state.items.size() as u32;
-    let (arm, rng) = rng.below(8);
+    let (arm, rng) = rng.below(9);
     match arm {
         0 | 1 => {
             let (drawn, rng) = if items == 0 {
@@ -1359,6 +1531,12 @@ fn random_step(h: Harness, rng: Rng) -> (Harness, Rng) {
             let (item, rng) = rng.item(items);
             (h.tried(&rework_of(item)), rng)
         }
+        8 if items > 1 => {
+            // Refused where the item is finished or would wait on itself.
+            let (item, rng) = rng.item(items);
+            let (on, rng) = rng.item(items);
+            (h.tried(&depend(item.0, &[on.0])), rng)
+        }
         _ => (h, rng),
     }
 }
@@ -1376,9 +1554,20 @@ fn the_reverse_index_always_matches_a_scan() {
                 move_on: false,
                 branch: None,
             });
-            let (h, _) = (0..100).fold((opened, Rng(seed)), |(h, rng), _| {
+            let (h, _) = (0..150).fold((opened, Rng(seed)), |(h, rng), _| {
                 let (h, rng) = random_step(h, rng);
                 assert_eq!(h.state.check_index(), Ok(()), "seed {seed}");
+                // No item waits on itself, whatever was added, replaced
+                // or given a dependency.
+                let waiting_on_itself: Vec<ItemId> = h
+                    .state
+                    .items
+                    .values()
+                    .filter(|i| !i.state.is_withdrawn())
+                    .filter(|i| i.depends_on.iter().any(|d| h.state.waits_on(*d, i.id)))
+                    .map(|i| i.id)
+                    .collect();
+                assert_eq!(waiting_on_itself, [], "seed {seed}");
                 (h, rng)
             });
             assert!(

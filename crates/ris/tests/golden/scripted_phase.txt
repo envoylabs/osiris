@@ -114,6 +114,14 @@ ris decision follow-ups         # taken decisions waiting for their work; read b
   with `ris up --finish` finishes what it holds, and its claims are
   refused.
 - If you cannot finish an item, `ris release I-7` returns it to ready.
+- An item that turns out to wait on another, one that is not merged
+  yet and that it cannot be built before, is not held: record the
+  dependency with `ris item depend I-7 --on I-3`, then release it with
+  `ris release I-7`, and take another. `ris ready` leaves it out until
+  I-3 has merged and offers it again after. Do not hold such an item
+  and stop: no process waits for a seat that stopped holding an item,
+  so nothing starts you when the other merges. The command is refused
+  where the item would then wait on itself.
 - You work only the open phase's items. `ris ready` shows you nothing
   else, and `ris claim` refuses an item in the backlog; the person
   brings one into the phase with `ris item bring-in I-7`.

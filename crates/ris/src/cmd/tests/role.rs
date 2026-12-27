@@ -164,6 +164,7 @@ fn an_advisor_adds_sends_and_raises_and_is_refused_the_rest() {
         &["verify"],
         &["audit"],
         &["item", "add", "the parser drops trailing blank lines"],
+        &["item", "depend", "I-2", "--on", "I-1"],
         &["send", "heron", "--kind", "question", "is I-1 settled?"],
         &[
             "decision",

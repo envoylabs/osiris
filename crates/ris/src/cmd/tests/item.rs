@@ -1,11 +1,11 @@
-//! What `ris claim`, `ris item supersede`, `retire`, `bring-in` and
-//! `changed` give back, against a real store (`cmd::own`). Who may run
+//! What `ris claim`, `ris item depend`, `supersede`, `retire`,
+//! `bring-in` and `changed` give back, against a real store (`cmd::own`). Who may run
 //! each, and on which items, is the core's and is tested there.
 
 use ris_core::command::Command;
 use ris_core::ids::{Actor, AgentName, ItemId, PhaseId};
 
-use super::{bring_in, changed_in, claim, file_line, release, retire, supersede};
+use super::{bring_in, changed_in, claim, depend, file_line, release, retire, supersede};
 use crate::cmd::own::{self, add, merged, open, run};
 use ris::checks::item_of_commit;
 
@@ -17,6 +17,47 @@ fn superseding_says_which_item_replaced_which() {
     add(&p, "the new goal");
     let out = supersede(&p, &Actor::Person, ItemId(1), ItemId(2)).unwrap();
     assert_eq!(out.text, "I-1 superseded by I-2");
+}
+
+/// `ris item depend` on an item a seat holds says what it now waits on
+/// and that its holder releases it; released, it is out of what a seat
+/// may claim until the dependency merges, and then it is back. A
+/// dependency that would close a cycle is refused.
+#[test]
+fn a_dependency_given_later_holds_the_item_out_of_ready_until_it_merges() {
+    let p = own::project("item-depend");
+    open(&p, "the phase goal");
+    add(&p, "the base");
+    add(&p, "built on the base");
+    let ready = || -> Vec<u32> { p.load().unwrap().state.ready().map(|i| i.id.0).collect() };
+    let wren = Actor::Agent(AgentName("wren".to_owned()));
+    claim(&p, &wren, ItemId(2)).unwrap();
+    let out = depend(&p, &wren, ItemId(2), &[ItemId(1)]).unwrap();
+    assert_eq!(
+        out.text,
+        "I-2 depends on I-1\n  \
+         waits on I-1: `ris ready` leaves it out until it has merged\n  \
+         next: wren holds it, and releases it with `ris release I-2`"
+    );
+    assert_eq!(
+        out.json,
+        serde_json::json!({
+            "item": "I-2",
+            "added": ["I-1"],
+            "depends_on": ["I-1"],
+            "waiting_on": ["I-1"],
+            "holder": "wren",
+        })
+    );
+    release(&p, &wren, ItemId(2)).unwrap();
+    assert_eq!(ready(), [1]);
+    assert_eq!(
+        own::error(depend(&p, &wren, ItemId(1), &[ItemId(2)])).to_string(),
+        "refused: I-2 waits on I-1, so I-1 would wait on itself\n  \
+         next: leave I-2 out; `ris show I-2` lists what it depends on"
+    );
+    merged(&p, 1, "abc");
+    assert_eq!(ready(), [2]);
 }
 
 /// The brief `ris claim` prints names the project's rules file while it

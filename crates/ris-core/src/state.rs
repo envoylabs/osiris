@@ -191,7 +191,7 @@ pub struct KindReview {
 /// every fold; [`State::check_index`] compares it with a full scan.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Index {
-    /// For each item, the items that depend on it, in the order added.
+    /// For each item, the items that depend on it, in id order.
     pub dependents: Map<ItemId, Vec<ItemId>>,
     /// For each item, the decisions raised about it, in the order raised.
     pub decisions_about: Map<ItemId, Vec<DecisionId>>,
@@ -420,18 +420,36 @@ impl State {
 
     /// Whether superseding `item` by `by` would make `by` wait on
     /// itself: its dependencies, followed through replacements with
-    /// `item` standing for `by`, reach `by` again. Items are added
-    /// depending only on items that exist, so a supersede is the only
-    /// way a cycle forms, and every cycle it forms passes through `by`.
+    /// `item` standing for `by`, reach `by` again. Every cycle a
+    /// supersede forms passes through `by`.
     pub fn would_wait_on_itself(&self, item: ItemId, by: ItemId) -> bool {
         let after = |d: ItemId| {
             let c = self.current(d);
             if c == item { by } else { c }
         };
+        self.waited_on(by, after).contains(&by)
+    }
+
+    /// Whether `item` waits on `on`: the item that stands for it is
+    /// `on`, or its dependencies, followed through replacements, reach
+    /// `on`. Where it does, a dependency of `on` on `item` would make
+    /// `on` wait on itself.
+    pub fn waits_on(&self, item: ItemId, on: ItemId) -> bool {
+        let item = self.current(item);
+        item == on || self.waited_on(item, |d| self.current(d)).contains(&on)
+    }
+
+    /// Every item `from` waits on, directly or through other items,
+    /// where `after` gives the item that stands for a dependency.
+    fn waited_on(
+        &self,
+        from: ItemId,
+        after: impl Fn(ItemId) -> ItemId,
+    ) -> std::collections::BTreeSet<ItemId> {
         // The items reached, a step of dependencies at a time, each step
         // holding those not reached before it.
-        let steps = std::iter::successors(
-            Some((vec![by], std::collections::BTreeSet::new())),
+        std::iter::successors(
+            Some((vec![from], std::collections::BTreeSet::new())),
             |(step, seen)| {
                 let next: std::collections::BTreeSet<ItemId> = step
                     .iter()
@@ -444,8 +462,10 @@ impl State {
                     (next.into_iter().collect(), seen)
                 })
             },
-        );
-        steps.skip(1).any(|(step, _)| step.contains(&by))
+        )
+        .last()
+        .map(|(_, seen)| seen)
+        .unwrap_or_default()
     }
 
     /// The item that stands for `item` now: itself, or the end of its
@@ -497,7 +517,7 @@ impl State {
         }
     }
 
-    /// Items that depend on `item`, in the order added.
+    /// Items that depend on `item`, in id order.
     pub fn dependents(&self, item: ItemId) -> &[ItemId] {
         listed(&self.index.dependents, &item)
     }

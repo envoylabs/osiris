@@ -87,6 +87,9 @@ pub enum CommandKind {
     /// Tagging an item that has not been started for the open phase, a
     /// later phase, or none.
     Tag,
+    /// Recording that an item nobody has finished waits on further
+    /// items.
+    Depend,
     /// The person pausing seats, or resuming them.
     Pause,
     Resume,
@@ -177,6 +180,7 @@ impl CommandKind {
         Self::Retire,
         Self::BringIn,
         Self::Tag,
+        Self::Depend,
         Self::Pause,
         Self::Resume,
         Self::Up,
@@ -327,6 +331,13 @@ pub const ITEM: &[(ItemStateKind, CommandKind, Move<ItemStateKind>)] = {
         // And tagged for another phase, or for none.
         (S::Ready, C::Tag, Move::Stay),
         (S::Blocked, C::Tag, Move::Stay),
+        // An item nobody has finished may be found to wait on another.
+        // A dependency holds back a claim, so it is recorded for an
+        // item still to be claimed, or claimed and about to be
+        // released; a done item is past its claim.
+        (S::Ready, C::Depend, Move::Stay),
+        (S::Claimed, C::Depend, Move::Stay),
+        (S::Blocked, C::Depend, Move::Stay),
         // A person action that blocks an item sets it aside, claimed or
         // not, as a substantive decision does; one more blocker on a
         // blocked item leaves it blocked. Done, it returns the item to

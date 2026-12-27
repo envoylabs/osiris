@@ -146,7 +146,7 @@ fn item_work(command: &Cmd) -> Option<&'static str> {
 }
 
 /// What an advisor may not do with `command`, or `None` when it may:
-/// read, add an item, send a message, raise a substantive decision,
+/// read, add an item, record what an item waits on, send a message, raise a substantive decision,
 /// explain it and write it again when the person sends it back, follow a
 /// taken decision up, as anyone who may add an item
 /// may, record a phase's push, and run a tool that only reads. A mechanical decision is taken as it is raised, which is
@@ -195,7 +195,11 @@ fn advisor_forbids(command: &Cmd) -> Option<&'static str> {
             action: SeatCmd::Fault { .. },
         }
         | Cmd::Item {
-            action: ItemCmd::Add(_) | ItemCmd::Phase { .. } | ItemCmd::Changed { .. },
+            action:
+                ItemCmd::Add(_)
+                | ItemCmd::Phase { .. }
+                | ItemCmd::Changed { .. }
+                | ItemCmd::Depend { .. },
         }
         | Cmd::Decision {
             action:

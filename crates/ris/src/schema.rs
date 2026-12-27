@@ -1139,6 +1139,25 @@ pub struct ItemTagged {
     pub phase: Option<PhaseId>,
 }
 
+/// `ris item depend`.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct ItemDepends {
+    pub item: ItemId,
+    /// The dependencies this command recorded: the items given that it
+    /// did not depend on already, each once, in the order given.
+    pub added: Vec<ItemId>,
+    /// Every item it depends on now, merged or not: those it had, then
+    /// `added`.
+    pub depends_on: Vec<ItemId>,
+    /// Those of `depends_on` that have not merged, a replaced one given
+    /// by its replacement. While there is one, `ris ready` leaves the
+    /// item out and a claim of it is refused.
+    pub waiting_on: Vec<ItemId>,
+    /// The seat that has the item claimed, which is to release it; null
+    /// where no seat has.
+    pub holder: Option<AgentName>,
+}
+
 /// `ris item supersede`.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct Superseded {
@@ -2447,6 +2466,7 @@ pub fn commands(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
         ("phase pushed", g.subschema_for::<PushRecorded>()),
         ("item add", g.subschema_for::<ItemAdded>()),
         ("item phase", g.subschema_for::<ItemTagged>()),
+        ("item depend", g.subschema_for::<ItemDepends>()),
         ("item supersede", g.subschema_for::<Superseded>()),
         ("item retire", g.subschema_for::<Retired>()),
         ("item bring-in", g.subschema_for::<BroughtIn>()),

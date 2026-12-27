@@ -500,12 +500,13 @@ open when it was taken:
 | --- | --- |
 | Process | opening the phase, a seat's first start in it, the review, the close |
 | Decisions | each decision you take |
-| Corrections to the plan | `ris item supersede`, `ris item retire`, `ris item bring-in`, `ris item phase` |
+| Corrections to the plan | `ris item supersede`, `ris item retire`, `ris item bring-in`, `ris item phase`, `ris item depend` |
 | Unsticking | a seat started again in a phase it has already run in, `ris seat pause` and `resume`, releasing an item a seat holds, `ris seat add`, `set`, `allow` and `name-runners`, `ris action done` |
 
 The first two kinds are what the four steps ask of you; the last two are
 work the harness or the plan left to you, the numbers to bring down. A
-tag or a release by a seat or the advisor is not counted as yours. Nor
+tag, a dependency or a release by a seat or the advisor is not counted
+as yours. Nor
 is pausing seats before a close (`ris down`, then `ris phase close`)
 when they stay paused across it, or resuming them in the next phase
 (`ris up`): that is how a phase closes, and no seat was stuck. Each
@@ -524,6 +525,8 @@ ris import backlog.toml                # then import
 ris item bring-in I-7                  # an unstarted item from the backlog, into this phase
 ris item add "later" --phase P-2       # planned for a phase not open yet
 ris item phase I-7 P-2                 # the same for an item there already; `none` untags it
+ris item add "next" --depends I-7      # not offered to a seat until I-7 has merged
+ris item depend I-9 --on I-7           # the same for an item there already
 ris item retire I-7 I-8 --reason "..." # out of the work for good, with nothing to replace them
 ```
 

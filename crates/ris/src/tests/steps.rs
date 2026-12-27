@@ -296,6 +296,27 @@ fn an_item_moved_between_phases_by_the_advisor_is_not_the_persons() {
     assert_eq!(steps[&StepKind::Correction], 1, "the person's tag alone");
 }
 
+/// A dependency the person gives an item is a correction to the plan;
+/// one a seat records as it works is no step of the person's.
+#[test]
+fn a_dependency_the_person_records_is_a_correction_and_a_seats_is_not() {
+    let depend = |item: u32, by: Actor| Command::Depend {
+        item: ItemId(item),
+        on: vec![ItemId(1)],
+        by,
+    };
+    let l = loaded([
+        open("one"),
+        add("the base", Tag::Open),
+        add("built on it", Tag::Open),
+        add("also built on it", Tag::Open),
+        depend(2, Actor::Agent(seat("kite"))),
+        depend(3, Actor::Person),
+    ]);
+    let steps = &count(&l.log)[&PhaseId(1)].steps;
+    assert_eq!(steps[&StepKind::Correction], 1, "the person's alone");
+}
+
 #[test]
 fn an_event_written_before_it_named_its_cause_is_not_counted() {
     // A release or tag from an older log names no cause: not counted.

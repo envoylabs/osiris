@@ -1577,6 +1577,11 @@
           "type": "string"
         },
         {
+          "const": "Depend",
+          "description": "Recording that an item nobody has finished waits on further\nitems.",
+          "type": "string"
+        },
+        {
           "const": "Pause",
           "description": "The person pausing seats, or resuming them.",
           "type": "string"
@@ -3334,6 +3339,54 @@
       "required": [
         "item",
         "phase"
+      ],
+      "type": "object"
+    },
+    "ItemDepends": {
+      "description": "`ris item depend`.",
+      "properties": {
+        "added": {
+          "description": "The dependencies this command recorded: the items given that it\ndid not depend on already, each once, in the order given.",
+          "items": {
+            "$ref": "#/$defs/ItemId"
+          },
+          "type": "array"
+        },
+        "depends_on": {
+          "description": "Every item it depends on now, merged or not: those it had, then\n`added`.",
+          "items": {
+            "$ref": "#/$defs/ItemId"
+          },
+          "type": "array"
+        },
+        "holder": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentName"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The seat that has the item claimed, which is to release it; null\nwhere no seat has."
+        },
+        "item": {
+          "$ref": "#/$defs/ItemId"
+        },
+        "waiting_on": {
+          "description": "Those of `depends_on` that have not merged, a replaced one given\nby its replacement. While there is one, `ris ready` leaves the\nitem out and a claim of it is refused.",
+          "items": {
+            "$ref": "#/$defs/ItemId"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "item",
+        "added",
+        "depends_on",
+        "waiting_on",
+        "holder"
       ],
       "type": "object"
     },
@@ -7255,7 +7308,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "A new item cannot depend on a retired one, which never merges.",
+          "description": "An item cannot depend on a retired one, which never merges.",
           "properties": {
             "depends_on_retired": {
               "$ref": "#/$defs/ItemId"
@@ -7263,6 +7316,44 @@
           },
           "required": [
             "depends_on_retired"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The item already depends on every item it was to depend on.",
+          "properties": {
+            "already_depends_on": {
+              "$ref": "#/$defs/ItemId"
+            }
+          },
+          "required": [
+            "already_depends_on"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "`on` is the item, or waits on it, directly or through other\nitems: the item would wait on itself and never be ready.",
+          "properties": {
+            "would_wait_on_itself": {
+              "properties": {
+                "item": {
+                  "$ref": "#/$defs/ItemId"
+                },
+                "on": {
+                  "$ref": "#/$defs/ItemId"
+                }
+              },
+              "required": [
+                "item",
+                "on"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "would_wait_on_itself"
           ],
           "type": "object"
         },
@@ -9546,6 +9637,35 @@
             "event",
             "item",
             "phase"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "An item nobody has finished was found to wait on the items\n`depends_on`, beside those it waited on before: it is not offered\nfor a claim until each has merged. `by` is who recorded it.",
+          "properties": {
+            "by": {
+              "$ref": "#/$defs/Actor"
+            },
+            "depends_on": {
+              "items": {
+                "$ref": "#/$defs/ItemId"
+              },
+              "type": "array"
+            },
+            "event": {
+              "const": "item_dependency_added",
+              "type": "string"
+            },
+            "item": {
+              "$ref": "#/$defs/ItemId"
+            }
+          },
+          "required": [
+            "event",
+            "item",
+            "depends_on",
+            "by"
           ],
           "type": "object"
         },
@@ -12272,6 +12392,9 @@
     "data.item_changed": {
       "$ref": "#/$defs/LineChanged"
     },
+    "data.item_depend": {
+      "$ref": "#/$defs/ItemDepends"
+    },
     "data.item_phase": {
       "$ref": "#/$defs/ItemTagged"
     },
@@ -12492,6 +12615,9 @@
             },
             {
               "$ref": "#/$defs/data.item_phase"
+            },
+            {
+              "$ref": "#/$defs/data.item_depend"
             },
             {
               "$ref": "#/$defs/data.item_supersede"

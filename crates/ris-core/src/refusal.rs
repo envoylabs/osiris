@@ -201,8 +201,16 @@ pub enum Refusal {
         item: ItemId,
         waiting: Vec<ItemId>,
     },
-    /// A new item cannot depend on a retired one, which never merges.
+    /// An item cannot depend on a retired one, which never merges.
     DependsOnRetired(ItemId),
+    /// The item already depends on every item it was to depend on.
+    AlreadyDependsOn(ItemId),
+    /// `on` is the item, or waits on it, directly or through other
+    /// items: the item would wait on itself and never be ready.
+    WouldWaitOnItself {
+        item: ItemId,
+        on: ItemId,
+    },
     /// A new item names as the work it corrects an item that has not
     /// merged: a fault in work not yet merged is a finding for its
     /// author.
@@ -275,6 +283,9 @@ impl Refusal {
                     | CommandKind::RaiseSubstantive,
                 ) => "claim it first: `ris claim <item>`".into(),
                 ("merged", _) => "it has merged; further work is a new item".into(),
+                ("done", CommandKind::Depend) => {
+                    "nothing to record: a dependency holds back a claim, and it is finished".into()
+                }
                 _ => "see its state in `ris report`".into(),
             },
             Self::IllegalDecisionTransition {
@@ -419,8 +430,13 @@ impl Refusal {
             ),
             Self::DependsOnRetired(item) => {
                 format!(
-                    "leave {item} out of --depends-on; `ris show {item}` says why it was retired"
+                    "leave {item} out of what the item depends on; `ris show {item}` says why \
+                     it was retired"
                 )
+            }
+            Self::AlreadyDependsOn(item) => format!("nothing to do; `ris show {item}`"),
+            Self::WouldWaitOnItself { on, .. } => {
+                format!("leave {on} out; `ris show {on}` lists what it depends on")
             }
             Self::NoFollowUp(d) => {
                 format!("nothing follows from {d} until the person takes it; `ris show {d}`")
@@ -612,6 +628,15 @@ impl Refusal {
             }
             Self::DependsOnRetired(item) => {
                 format!("{item} is retired and will never merge")
+            }
+            Self::AlreadyDependsOn(item) => {
+                format!("{item} already depends on every item given")
+            }
+            Self::WouldWaitOnItself { item, on } if item == on => {
+                format!("{item} cannot depend on itself")
+            }
+            Self::WouldWaitOnItself { item, on } => {
+                format!("{on} waits on {item}, so {item} would wait on itself")
             }
             Self::ReworksUnmerged(item) => {
                 format!("{item} has not merged, so there is no merged work of it to correct")

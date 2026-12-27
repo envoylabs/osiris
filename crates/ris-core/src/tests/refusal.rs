@@ -185,6 +185,46 @@ fn a_dependency_on_a_retired_item_says_it_is_retired() {
     assert!(refusal.next_step().contains("`ris show I-1`"));
 }
 
+/// A dependency that would make an item wait on itself says through
+/// which item, or that the item is the one given; one the item has
+/// already says there is nothing to do; and a done item says why it
+/// takes none.
+#[test]
+fn a_refused_dependency_says_why_and_what_to_do() {
+    let through = Refusal::WouldWaitOnItself {
+        item: ItemId(1),
+        on: ItemId(3),
+    };
+    assert_eq!(
+        through.to_string(),
+        "refused: I-3 waits on I-1, so I-1 would wait on itself"
+    );
+    assert_eq!(
+        through.next_step(),
+        "leave I-3 out; `ris show I-3` lists what it depends on"
+    );
+    let itself = Refusal::WouldWaitOnItself {
+        item: ItemId(1),
+        on: ItemId(1),
+    };
+    assert_eq!(itself.to_string(), "refused: I-1 cannot depend on itself");
+    let already = Refusal::AlreadyDependsOn(ItemId(1));
+    assert_eq!(
+        already.to_string(),
+        "refused: I-1 already depends on every item given"
+    );
+    assert_eq!(already.next_step(), "nothing to do; `ris show I-1`");
+    let done = Refusal::IllegalItemTransition {
+        item: ItemId(1),
+        state: "done",
+        command: CommandKind::Depend,
+    };
+    assert_eq!(
+        done.next_step(),
+        "nothing to record: a dependency holds back a claim, and it is finished"
+    );
+}
+
 /// An item that would rework work not merged is told so, and sent to
 /// the author with a finding.
 #[test]
