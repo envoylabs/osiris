@@ -1,5 +1,6 @@
-//! Items: `ris item add`, `phase`, `depend`, `supersede`, `retire` and
-//! `bring-in`, and a seat's `ris claim` and `ris release`.
+//! Items: `ris item add`, `phase`, `depend`, `supersede`, `retire`,
+//! `retire-request` and `bring-in`, and a seat's `ris claim` and `ris
+//! release`.
 
 use itertools::Itertools;
 use ris::project::{CliError, Project};
@@ -230,6 +231,62 @@ fn tell_retired(p: &Project, item: ItemId, seat: &AgentName) -> String {
              `ris send {seat} --kind handoff --about {item} \"...\"`"
         ),
     }
+}
+
+/// `ris item retire-request`: a seat asks the person to retire an item
+/// it found nothing left to build in, or with `refuse`, the person
+/// refuses that request and its reason goes to the seat.
+pub(crate) fn retire_request(
+    p: &Project,
+    actor: &Actor,
+    item: ItemId,
+    reason: &str,
+    refuse: bool,
+) -> Result<Output, CliError> {
+    let reason = p.text("reason", reason)?;
+    let actor = actor.clone();
+    let command = if refuse {
+        Command::RetireRefuse {
+            item,
+            reason,
+            actor,
+        }
+    } else {
+        Command::RetireRequest {
+            item,
+            reason,
+            actor,
+        }
+    };
+    let (l, events) = p.run(&command)?;
+    let seat = events
+        .iter()
+        .find_map(|e| match &e.structure {
+            Structure::RetireRequested { by, .. } => Some(by.clone()),
+            Structure::MessageSent { to, .. } => Some(to.clone()),
+            _ => None,
+        })
+        .expect("a request names its seat, and a refusal sends it a message");
+    let state = l.state.items[&item].state.name();
+    let text = if refuse {
+        format!(
+            "refused {seat}'s request to retire {item}, and sent it the reason; {item} is {state}"
+        )
+    } else {
+        format!(
+            "asked the person to retire {item}; it is set aside until they answer \
+             (`ris item retire {item}`, or `ris item retire-request {item} --refuse`)"
+        )
+    };
+    Ok(Output::of(
+        text,
+        &schema::RetireRequestAnswered {
+            item,
+            refused: refuse,
+            seat,
+            state: state.to_owned(),
+        },
+    ))
 }
 
 /// `ris item bring-in`: bring a backlog item into the open phase.

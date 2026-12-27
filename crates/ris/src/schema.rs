@@ -623,12 +623,16 @@ pub struct PhaseState {
     pub merged: usize,
     /// Claimed, or done and not yet merged, each with the seat on it.
     pub in_progress: Vec<InProgress>,
-    /// Blocked: set aside on a decision, an item or an action.
+    /// Blocked: set aside on a decision, an item, an action or a request
+    /// to retire it.
     pub set_aside: Vec<ItemId>,
     pub not_started: usize,
     /// The open substantive decisions of the phase, which wait on the
     /// person.
     pub open_decisions: Vec<DecisionId>,
+    /// The open requests to retire an item, which wait on the person;
+    /// not decisions, and not counted in `open_decisions`.
+    pub retire_requests: Vec<OpenRetireRequest>,
     /// How many taken decisions, of any phase, wait for a follow-up:
     /// what `ris decision follow-ups` lists, held by a seat or not.
     pub follow_ups: usize,
@@ -1175,6 +1179,35 @@ pub struct Superseded {
 pub struct Retired {
     /// The items retired, each once, in the order named.
     pub items: Vec<ItemId>,
+}
+
+/// `ris item retire-request`: a seat's request recorded, or with
+/// `--refuse`, the person's refusal of it.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct RetireRequestAnswered {
+    pub item: ItemId,
+    /// Whether this refused the open request, rather than made one.
+    pub refused: bool,
+    /// The seat that asked.
+    pub seat: AgentName,
+    /// The item's state after: `blocked` while the request stands, or
+    /// after a refusal where something else still holds it, and
+    /// `ready` once nothing does.
+    pub state: String,
+}
+
+/// An open request to retire an item, for the person to answer: with
+/// `ris item retire`, which closes it, or `ris item retire-request
+/// --refuse`.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct OpenRetireRequest {
+    pub item: ItemId,
+    /// The seat that asked.
+    pub seat: AgentName,
+    /// Why the seat found nothing left to build, as it gave it.
+    pub reason: String,
+    /// The request on one line, as the text shows it.
+    pub said: String,
 }
 
 /// `ris item bring-in`.
@@ -1799,6 +1832,9 @@ pub struct Status {
     /// How many taken decisions wait for a follow-up: what `ris
     /// decision follow-ups` lists, held by a seat or not.
     pub follow_ups: usize,
+    /// The open requests to retire an item, for the person to answer,
+    /// in item id order; not decisions, and counted apart from them.
+    pub retire_requests: Vec<OpenRetireRequest>,
     pub spot_check: Option<crate::spot::Standing>,
     /// Where each of the three reviews an auditor does over the open
     /// phase stands; empty with no phase open.
@@ -2286,6 +2322,16 @@ pub struct Decisions {
     /// sent back, with what the person found unclear, and not as
     /// waiting on the person.
     pub sent_back: Vec<Case>,
+    /// The open requests to retire an item, which wait on the person
+    /// apart from the decisions, in item id order; not counted in
+    /// `line`'s decisions.
+    pub retire_requests: Vec<OpenRetireRequest>,
+    /// How many requests to retire an item wait, in words, for the view
+    /// to head them with; empty where none is open.
+    pub retire_line: String,
+    /// The commands that answer a request to retire an item, for the
+    /// view to show beside them.
+    pub retire_answers: String,
     /// Every phase the log has, the newest first, for the view to
     /// narrow its list to one and to head each phase's decisions with.
     pub phases: Vec<PhaseHead>,
@@ -2487,6 +2533,10 @@ pub fn commands(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
         ("item depend", g.subschema_for::<ItemDepends>()),
         ("item supersede", g.subschema_for::<Superseded>()),
         ("item retire", g.subschema_for::<Retired>()),
+        (
+            "item retire-request",
+            g.subschema_for::<RetireRequestAnswered>(),
+        ),
         ("item bring-in", g.subschema_for::<BroughtIn>()),
         ("item changed", g.subschema_for::<LineChanged>()),
         ("ready", g.subschema_for::<Ready>()),

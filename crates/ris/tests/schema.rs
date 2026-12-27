@@ -637,6 +637,24 @@ fn every_command_s_real_output_fits_the_committed_schema() {
         None,
         &["item", "add", "for a later phase", "--phase", "P-9"],
     );
+    // A seat, resumed after the close, asks for its retirement; the
+    // person refuses, the seat asks again, and the retirement below
+    // closes the request.
+    r.ok(None, &["seat", "resume", "heron"]);
+    let ask = ["item", "retire-request", backlog, "--reason", "I-4 does it"];
+    r.ok(Some("heron"), &ask);
+    r.ok(
+        None,
+        &[
+            "item",
+            "retire-request",
+            backlog,
+            "--refuse",
+            "--reason",
+            "it does not",
+        ],
+    );
+    r.ok(Some("heron"), &ask);
     // And one that will not be built, retired.
     r.ok(None, &["item", "retire", backlog, "--reason", "not wanted"]);
 

@@ -217,6 +217,9 @@ fn advisor_forbids(command: &Cmd) -> Option<&'static str> {
             .then_some("take a decision: raise it with --substantive, for the person to take"),
 
         Cmd::Decide { .. } => Some("take decisions"),
+        Cmd::Item {
+            action: ItemCmd::RetireRequest { .. },
+        } => Some("ask for an item's retirement: a writing seat or an auditor does"),
         Cmd::Release { .. } => Some("release items"),
         Cmd::Audit { item: Some(_), .. } => Some("record reviews"),
         Cmd::Audit { file: Some(_), .. } => Some("record risk judgements"),

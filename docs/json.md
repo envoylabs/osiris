@@ -322,7 +322,41 @@ is `plugins and MCP servers: not named in this tool's output`.
   --reworks` naming an item that has not merged, and
   `{"finding_not_reworked": {"message", "item"}}` for `ris item add`
   naming a finding about merged work with neither `--reworks` nor
-  `--no-rework`.
+  `--no-rework`. A retirement closes the item's open request to
+  retire it, if it has one.
+- `ris item retire-request I-n --reason "<why>"`, a writing seat's or
+  an auditor's (an advisor is refused it by its role): a request that
+  the person retire an item in which there is nothing left to build,
+  with the reason, which cites the merged commit or item that does the
+  work. It is not a decision, and no decision is raised or taken
+  anywhere in its flow. `item`; `refused`, `false`; `seat`, the seat
+  that asked; and `state`, the item's state after, `blocked`. One
+  `retire_requested` event records it, with `item` and `by`, its text
+  part carrying `reason`, and an `item_blocked` event sets the item
+  aside on `{"kind": "retire_request"}`, a blocker with no `id`, beside
+  what it was set aside on already. It takes an item that is ready,
+  blocked, or claimed by the seat asking, which gives the claim up; a
+  done, merged, superseded or retired one is refused with
+  `illegal_item_transition`, and one another seat holds with
+  `not_the_claimant`. The other refusals: `retire_request_is_for_a_seat`
+  (the person asking, who retires the item instead),
+  `retire_already_requested` (a request is open already),
+  `retire_needs_reason` and `seat_paused`. The open requests are in
+  `retire_requests` of `ris status`, of `phase_state` in `ris summary`
+  and of the Decisions view's document, each with `item`, `seat`,
+  `reason` and `said`, the line the text shows; they are counted apart
+  from `open_decisions`.
+- `ris item retire-request I-n --refuse --reason "<why>"`, the
+  person's only: refuses the open request. The same keys, with
+  `refused` `true`, `seat` the seat that asked and `state` `ready`, or
+  `blocked` where something else still holds the item. One
+  `retire_refused` event records it, with `item` and `message`, and no
+  text part: the reason is the body of `message`, a `message_sent` of
+  kind `handoff` from the person to the seat that asked, about the item,
+  written with it; an `item_ready` follows where nothing else holds the
+  item. Refused with `retire_refuse_is_for_the_person` (a seat
+  refusing), `no_retire_request` (none is open) and
+  `retire_needs_reason`.
 - `ris inbox` as the person: `decisions` waiting, `actions` for the
   person, and `checks`.
 - `ris inbox` as a seat: `holding`, the items it has in hand: those it

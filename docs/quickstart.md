@@ -500,7 +500,7 @@ open when it was taken:
 | --- | --- |
 | Process | opening the phase, a seat's first start in it, the review, the close |
 | Decisions | each decision you take |
-| Corrections to the plan | `ris item supersede`, `ris item retire`, `ris item bring-in`, `ris item phase`, `ris item depend` |
+| Corrections to the plan | `ris item supersede`, `ris item retire`, refusing a seat's request to retire an item, `ris item bring-in`, `ris item phase`, `ris item depend` |
 | Unsticking | a seat started again in a phase it has already run in, `ris seat pause` and `resume`, releasing an item a seat holds, `ris seat add`, `set`, `allow` and `name-runners`, `ris action done` |
 
 The first two kinds are what the four steps ask of you; the last two are
@@ -1459,7 +1459,22 @@ reason. An item still in the work that waits on it is retired in the
 same command, or the retirement is refused. An item a seat holds is
 retired too: its claim ends, the seat is sent a handoff saying so, and
 what it had not committed stays in its worktree. One whose merge is
-under way is refused until the merge ends. The report it prints says how many items the phase opened with (those
+under way is refused until the merge ends.
+
+A seat that finds an item has nothing left to build, because merged
+work already does what it asks, does not raise a decision: it asks
+you to retire the item with `ris item retire-request I-n --reason
+"<why>"`, and the item is set aside until you answer. `ris status`,
+`ris summary` and the Decisions view of the window list each open
+request with its item, the seat and the reason, apart from the
+decisions. You answer one of two ways:
+
+```sh
+ris item retire I-n --reason "..."                   # retire it; the request is closed
+ris item retire-request I-n --refuse --reason "..."  # back to ready; the reason goes to the seat
+```
+
+The report `ris phase close` prints says how many items the phase opened with (those
 tagged for it before it opened), how many were added while it was
 open (planned) and how many of those were added to the phase itself
 and not for a later phase or the backlog, how many were merged while

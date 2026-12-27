@@ -109,6 +109,22 @@ pub struct Item {
     /// added it was written before it recorded that.
     #[serde(default)]
     pub added_by: Option<Actor>,
+    /// The open request to retire it, while one stands: made by a seat
+    /// that found nothing left to build, and closed when the person
+    /// retires the item or refuses the request.
+    #[serde(default)]
+    pub retire_request: Option<RetireRequest>,
+}
+
+/// A seat's request that the person retire an item, since it found
+/// nothing left to build. It sets the item aside
+/// ([`Blocker::RetireRequest`]) while it stands.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RetireRequest {
+    /// The seat that asked.
+    pub by: AgentName,
+    /// The event that recorded it; its text part holds `reason`.
+    pub at: u64,
 }
 
 impl Item {
@@ -197,6 +213,10 @@ pub enum Blocker {
     Decision(DecisionId),
     Item(ItemId),
     Action(ActionId),
+    /// A seat's open request that the person retire the item, kept on
+    /// the item; it has no id of its own, since an item has one open
+    /// request at most.
+    RetireRequest,
 }
 
 /// Something only the person can do: run a trial, provide a

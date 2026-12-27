@@ -624,6 +624,24 @@ pub enum Command {
         reason: Text,
         actor: Actor,
     },
+    /// Ask the person to retire an item in which there is nothing left
+    /// to build, for `reason`, which says what merged work leaves
+    /// nothing; the item is set aside while the request stands. A seat's
+    /// only, of an item nobody else holds and that is not finished;
+    /// which seats may ask is the shell's to check.
+    RetireRequest {
+        item: ItemId,
+        reason: Text,
+        actor: Actor,
+    },
+    /// Refuse the open request to retire an item, for `reason`, which is
+    /// sent to the seat that asked; the item returns to ready when
+    /// nothing else holds it. The person's only.
+    RetireRefuse {
+        item: ItemId,
+        reason: Text,
+        actor: Actor,
+    },
     /// Bring an unstarted item from the backlog into the open phase.
     /// The person's only.
     BringIn {
@@ -705,6 +723,8 @@ impl Command {
             Self::Audit { .. } => CommandKind::Audit,
             Self::Supersede { .. } => CommandKind::Supersede,
             Self::Retire { .. } => CommandKind::Retire,
+            Self::RetireRequest { .. } => CommandKind::RetireRequest,
+            Self::RetireRefuse { .. } => CommandKind::RetireRefuse,
             Self::BringIn { .. } => CommandKind::BringIn,
             Self::Tag { .. } => CommandKind::Tag,
             Self::Depend { .. } => CommandKind::Depend,
@@ -1485,6 +1505,16 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             reason,
             actor,
         } => retire(state, kind, items, reason, actor),
+        Command::RetireRequest {
+            item,
+            reason,
+            actor,
+        } => retire_request(state, kind, *item, reason, actor),
+        Command::RetireRefuse {
+            item,
+            reason,
+            actor,
+        } => retire_refuse(state, kind, *item, reason, actor),
 
         Command::BringIn { item, actor } => {
             if *actor != Actor::Person {
@@ -2559,19 +2589,29 @@ fn raise_action(
     })
     .with("what", what)
     .with("done_when", done_when);
-    let blocked = blocks.iter().map(|item| {
-        let before: &[Blocker] = match &state.items[item].state {
-            ItemState::Blocked { on } => on,
-            _ => &[],
-        };
-        let on = before
-            .iter()
-            .cloned()
-            .chain(std::iter::once(Blocker::Action(action)))
-            .collect();
-        Effect::new(Structure::ItemBlocked { item: *item, on })
-    });
+    let blocked = blocks
+        .iter()
+        .map(|item| set_aside_on(state, *item, Blocker::Action(action)));
     Ok(std::iter::once(raised).chain(blocked).collect())
+}
+
+/// `item` set aside on `blocker` as well as on what it is set aside on
+/// already, if anything.
+fn set_aside_on(state: &State, item: ItemId, blocker: Blocker) -> Effect {
+    let on = blockers(state, item)
+        .iter()
+        .cloned()
+        .chain(std::iter::once(blocker))
+        .collect();
+    Effect::new(Structure::ItemBlocked { item, on })
+}
+
+/// What `item` is set aside on: nothing unless it is blocked.
+fn blockers(state: &State, item: ItemId) -> &[Blocker] {
+    match &state.items[&item].state {
+        ItemState::Blocked { on } => on,
+        _ => &[],
+    }
 }
 
 fn action_done(
@@ -2660,6 +2700,80 @@ fn retire(
     Ok(vec![
         Effect::new(Structure::ItemsRetired { items: named }).with("reason", reason),
     ])
+}
+
+/// A seat asks the person to retire `item`, which it found nothing left
+/// to build in: one that is not finished, that no other seat holds and
+/// that has no request open. It is set aside on the request beside what
+/// it is set aside on already; one the seat held, it gives up.
+fn retire_request(
+    state: &State,
+    kind: CommandKind,
+    item: ItemId,
+    reason: &Text,
+    actor: &Actor,
+) -> Result<Vec<Effect>, Refusal> {
+    let Actor::Agent(by) = actor else {
+        return Err(Refusal::RetireRequestIsForASeat(item));
+    };
+    require_active_seat(state, by)?;
+    item_move(state, item, kind)?;
+    require_claimant(state, item, actor)?;
+    if reason.as_str().trim().is_empty() {
+        return Err(Refusal::RetireNeedsReason);
+    }
+    if blockers(state, item).contains(&Blocker::RetireRequest) {
+        return Err(Refusal::RetireAlreadyRequested(item));
+    }
+    Ok(vec![
+        Effect::new(Structure::RetireRequested {
+            item,
+            by: by.clone(),
+        })
+        .with("reason", reason),
+        set_aside_on(state, item, Blocker::RetireRequest),
+    ])
+}
+
+/// The person refuses the open request to retire `item`, and `reason`
+/// goes to the seat that asked as a handoff about the item. The item
+/// returns to ready when nothing else holds it.
+fn retire_refuse(
+    state: &State,
+    kind: CommandKind,
+    item: ItemId,
+    reason: &Text,
+    actor: &Actor,
+) -> Result<Vec<Effect>, Refusal> {
+    if *actor != Actor::Person {
+        return Err(Refusal::RetireRefuseIsForThePerson(item));
+    }
+    let Some(request) = &require_item(state, item)?.retire_request else {
+        return Err(Refusal::NoRetireRequest(item));
+    };
+    item_move(state, item, kind)?;
+    if reason.as_str().trim().is_empty() {
+        return Err(Refusal::RetireNeedsReason);
+    }
+    let message = state.next_message_id();
+    let held = blockers(state, item)
+        .iter()
+        .any(|b| *b != Blocker::RetireRequest);
+    let ready = (!held).then_some(Effect::new(Structure::ItemReady { item, by: None }));
+    Ok([
+        Effect::new(Structure::RetireRefused { item, message }),
+        Effect::new(Structure::MessageSent {
+            message,
+            from: actor.clone(),
+            to: request.by.clone(),
+            kind: MessageKind::Handoff,
+            about: Some(item),
+        })
+        .with("body", reason),
+    ]
+    .into_iter()
+    .chain(ready)
+    .collect())
 }
 
 /// The items still in the work, other than those `named`, that depend

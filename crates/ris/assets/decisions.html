@@ -157,6 +157,7 @@
     <button id="decisions-show-taken" type="button" role="tab" aria-controls="decisions-list" tabindex="0"></button>
   </div>
   <div id="decisions-sent-back" aria-label="Sent back to be written again"></div>
+  <div id="decisions-retire-requests" aria-label="Requests to retire an item"></div>
   <div id="decisions-filters" role="group" aria-label="Narrow the decisions taken">
     <label for="decisions-kind">kind</label>
     <select id="decisions-kind" tabindex="0"></select>
@@ -646,6 +647,19 @@
     });
   };
 
+  // The open requests to retire an item, apart from the decisions: each
+  // with its item, the seat that asked and its reason, and once under
+  // them the commands that answer one.
+  var drawRetireRequests = function () {
+    var box = document.getElementById("decisions-retire-requests");
+    box.textContent = "";
+    var requests = current.retire_requests || [];
+    if (requests.length === 0) { return; }
+    add(box, el("div", "heading", current.retire_line));
+    requests.forEach(function (r) { add(box, el("div", "", r.said)); });
+    add(box, el("div", "quiet", "answer: " + current.retire_answers));
+  };
+
   // Every row is drawn again, so the reader's place is put back after.
   // A decision shown that the filters leave out, or that the document
   // no longer has, gives way to the first listed.
@@ -654,6 +668,7 @@
     var on = focusedRow();
     document.getElementById("decisions-line").textContent = current.line;
     drawSentBack();
+    drawRetireRequests();
     built(current);
     drawActed(document.getElementById("decisions-acted"), asking, answered, "");
     drawTabs();

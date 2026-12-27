@@ -270,6 +270,26 @@ pub enum Structure {
     ItemsRetired {
         items: Vec<ItemId>,
     },
+    /// `by`, a seat that found nothing left to build in `item`, asked the
+    /// person to retire it. The text part carries `reason`, which says
+    /// what merged work leaves nothing to build. The item is set aside on
+    /// the request by the `ItemBlocked` emitted with it; the person
+    /// answers by retiring the item (`ItemsRetired`) or by refusing the
+    /// request (`RetireRefused`).
+    RetireRequested {
+        item: ItemId,
+        by: AgentName,
+    },
+    /// The person refused the open request to retire `item`: it is no
+    /// longer set aside on the request, and returns to ready by the
+    /// `ItemReady` emitted with it where nothing else holds it. The
+    /// person's reason is the body of `message`, the handoff about the
+    /// item sent with it to the seat that asked; this event has no text
+    /// part.
+    RetireRefused {
+        item: ItemId,
+        message: MessageId,
+    },
     /// A person action. The text part carries `what` and `done_when`.
     /// Items it blocks are set aside by `ItemBlocked` events emitted
     /// with it.

@@ -52,7 +52,8 @@ fn progress(goal: &str) -> Value {
         "phase_state": {
             "phase": "P-2", "line": "0 of 1 items merged; 1 not started",
             "items": 1, "merged": 0, "in_progress": [], "set_aside": [], "not_started": 1,
-            "open_decisions": [], "sent_back": [], "follow_ups": 0, "faults": [], "running": [],
+            "open_decisions": [], "retire_requests": [], "sent_back": [], "follow_ups": 0,
+            "faults": [], "running": [],
             "ready_to_close": false, "reviewed": false, "reviews": [],
             "spot_check": {"state": "missing"}, "after_merge": []
         },
@@ -257,6 +258,12 @@ fn decisions() -> Value {
         "follow_ups": 0,
         "decisions": [d3, d2, d1],
         "sent_back": [sent_back()],
+        "retire_requests": [{
+            "item": "I-8", "seat": "heron", "reason": "I-6 already does it",
+            "said": "heron asks to retire I-8: I-6 already does it"
+        }],
+        "retire_line": "1 retire request(s) wait on you, apart from the decisions",
+        "retire_answers": crate::render::retire::ANSWERS,
         "phases": [
             phase("P-2", "show the work", "open"),
             phase("P-1", "the first work", "closed")
@@ -1371,6 +1378,16 @@ fn the_decisions_view_draws_its_document() {
         json!([
             "D-4  sent back to heron, being written again, and not waiting on you: \
              Which way for D-4?  (unclear: What does this way change?)"
+        ])
+    );
+    // A request to retire an item is drawn apart from the decisions,
+    // with its item, seat and reason, and how it is answered.
+    assert_eq!(
+        s["retire_requests"],
+        json!([
+            "1 retire request(s) wait on you, apart from the decisions",
+            "heron asks to retire I-8: I-6 already does it",
+            format!("answer: {}", crate::render::retire::ANSWERS)
         ])
     );
     assert_eq!(

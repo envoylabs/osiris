@@ -12,7 +12,7 @@ use crate::event::{Event, LineMove, Structure};
 use crate::ids::{DecisionId, ItemId, PhaseId};
 use crate::primitives::{
     Blocker, CheckRun, Decision, DecisionState, FollowUp, Item, ItemState, Message, Phase,
-    PhaseState,
+    PhaseState, RetireRequest,
 };
 
 impl State {
@@ -80,6 +80,7 @@ impl State {
                 carries: Vec::new(),
                 reworks: *reworks,
                 added_by: by.clone(),
+                retire_request: None,
             }),
             // The phase may be one not opened yet: a tag is a plan.
             Structure::ItemDependencyAdded {
@@ -325,8 +326,36 @@ impl State {
                     ..superseded
                 }
             }
+            // Retiring an item closes any request to retire it.
             Structure::ItemsRetired { items } => items.iter().try_fold(self, |s, item| {
-                s.with_item_state(seq, *item, ItemState::Retired { at: seq })
+                s.with_item(seq, *item, |i| Item {
+                    state: ItemState::Retired { at: seq },
+                    retire_request: None,
+                    ..i.clone()
+                })
+            })?,
+            Structure::RetireRequested { item, by } => self.with_item(seq, *item, |i| Item {
+                retire_request: Some(RetireRequest {
+                    by: by.clone(),
+                    at: seq,
+                }),
+                ..i.clone()
+            })?,
+            // The move back to Ready, where nothing else holds the item,
+            // is its own event, emitted by apply.
+            Structure::RetireRefused { item, .. } => self.with_item(seq, *item, |i| Item {
+                state: match &i.state {
+                    ItemState::Blocked { on } => ItemState::Blocked {
+                        on: on
+                            .iter()
+                            .filter(|b| **b != Blocker::RetireRequest)
+                            .cloned()
+                            .collect(),
+                    },
+                    other => other.clone(),
+                },
+                retire_request: None,
+                ..i.clone()
             })?,
             Structure::DecisionRaised {
                 decision,

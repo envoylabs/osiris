@@ -81,6 +81,12 @@ pub enum CommandKind {
     /// The person taking an item that will not be built out of the
     /// work, with a reason and no replacement.
     Retire,
+    /// A seat asking the person to retire an item it found nothing left
+    /// to build in; it sets the item aside.
+    RetireRequest,
+    /// The person refusing a seat's request to retire an item, which
+    /// returns it to ready when nothing else holds it.
+    RetireRefuse,
     /// The person bringing an item that has not been started from the
     /// backlog into the open phase.
     BringIn,
@@ -178,6 +184,8 @@ impl CommandKind {
         Self::RaiseRefused,
         Self::Supersede,
         Self::Retire,
+        Self::RetireRequest,
+        Self::RetireRefuse,
         Self::BringIn,
         Self::Tag,
         Self::Depend,
@@ -326,6 +334,16 @@ pub const ITEM: &[(ItemStateKind, CommandKind, Move<ItemStateKind>)] = {
         (S::Blocked, C::Retire, Move::To(S::Retired)),
         (S::Claimed, C::Retire, Move::To(S::Retired)),
         (S::Done, C::Retire, Move::To(S::Retired)),
+        // A seat that finds nothing left to build asks for a retirement:
+        // of an item nobody holds, or one it holds itself, which it
+        // gives up as a substantive decision is raised; one more blocker
+        // on a blocked item leaves it blocked. A done or merged item is
+        // past it. Refused, the request returns the item to Ready when
+        // nothing else blocks it.
+        (S::Ready, C::RetireRequest, Move::To(S::Blocked)),
+        (S::Claimed, C::RetireRequest, Move::To(S::Blocked)),
+        (S::Blocked, C::RetireRequest, Move::Stay),
+        (S::Blocked, C::RetireRefuse, Move::To(S::Ready)),
         // Likewise an item nobody has started may be brought into the
         // open phase; its state does not change, only its phase.
         (S::Ready, C::BringIn, Move::Stay),

@@ -118,6 +118,16 @@ ris decision follow-ups         # taken decisions waiting for their work; read b
   with `ris up --finish` finishes what it holds, and its claims are
   refused.
 - If you cannot finish an item, `ris release I-7` returns it to ready.
+- An item with nothing left to build, because merged work already
+  does what it asks, is not a decision: nothing is being judged
+  between options. Ask the person to retire it with `ris item
+  retire-request I-7 --reason "..."`, citing the merged commit or item
+  that does the work, and take another. It is refused for an item
+  another seat holds, and for one done or merged. The item is set
+  aside, so no seat claims it, until the person answers: `ris item
+  retire` retires it and closes the request, and a refusal returns it
+  to ready and sends you the person's reason as a handoff about it.
+  An auditor that finds such an item asks the same way.
 - An item that turns out to wait on another, one that is not merged
   yet and that it cannot be built before, is not held: record the
   dependency with `ris item depend I-7 --on I-3`, then release it with

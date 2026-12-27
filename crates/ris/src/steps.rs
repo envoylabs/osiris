@@ -86,7 +86,9 @@ pub fn step(event: &Structure, started_before: bool) -> Option<StepKind> {
         Structure::DecisionTaken {
             by: Actor::Person, ..
         } => StepKind::Decision,
-        Structure::ItemSuperseded { .. } | Structure::ItemsRetired { .. } => StepKind::Correction,
+        Structure::ItemSuperseded { .. }
+        | Structure::ItemsRetired { .. }
+        | Structure::RetireRefused { .. } => StepKind::Correction,
         Structure::ItemScoped { by, .. } if person(by) => StepKind::Correction,
         Structure::ItemDependencyAdded {
             by: Actor::Person, ..

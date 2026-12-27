@@ -142,6 +142,25 @@ pub(crate) fn retire_all(items: &[u32], reason: &str) -> Command {
     }
 }
 
+/// `<seat>`'s `ris item retire-request I-<item> --reason <reason>`.
+pub(crate) fn retire_request(item: u32, seat: &str, reason: &str) -> Command {
+    Command::RetireRequest {
+        item: ItemId(item),
+        reason: text(reason),
+        actor: agent(seat),
+    }
+}
+
+/// The person's `ris item retire-request I-<item> --refuse --reason
+/// <reason>`.
+pub(crate) fn retire_refuse(item: u32, reason: &str) -> Command {
+    Command::RetireRefuse {
+        item: ItemId(item),
+        reason: text(reason),
+        actor: Actor::Person,
+    }
+}
+
 /// `ris item add <goal> --reworks I-<of>`, in the open phase.
 pub(crate) fn reworking(goal: &str, of: u32) -> Command {
     Command::ItemAdd {

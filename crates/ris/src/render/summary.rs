@@ -158,6 +158,8 @@ pub fn phase_state(
             open_decisions.len()
         )
     });
+    let retire_requests = super::retire::open(l);
+    let retiring = super::retire::waiting(&retire_requests).map(|w| format!("{w}: `ris status`"));
     let rewritten = (!sent_back.is_empty()).then(|| {
         format!(
             "{} decision(s) you sent back are being written again, and do not wait on you ({})",
@@ -184,6 +186,7 @@ pub fn phase_state(
     let parts: Vec<String> = progress
         .into_iter()
         .chain(waiting)
+        .chain(retiring)
         .chain(rewritten)
         .chain(following)
         .chain(faults.iter().map(|seat| {
@@ -202,6 +205,7 @@ pub fn phase_state(
         set_aside,
         not_started,
         open_decisions,
+        retire_requests,
         sent_back: sent_back.iter().map(|d| d.id).collect(),
         follow_ups,
         faults,
@@ -361,8 +365,12 @@ pub fn summary(
         } else {
             String::new()
         };
+        let retire_lines = state
+            .as_ref()
+            .map(|state| super::retire::lines(&state.retire_requests))
+            .unwrap_or_default();
         let foot = format!(
-            "--\n{open_line}{carried}the report, decisions taken and failed checks: `ris report`"
+            "--\n{open_line}{retire_lines}{carried}the report, decisions taken and failed checks: `ris report`"
         );
         [
             state_line,

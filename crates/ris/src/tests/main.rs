@@ -781,6 +781,7 @@ fn the_data_keys_of_status_and_verify_are_pinned() {
         [
             "after_merge",
             "follow_ups",
+            "retire_requests",
             "reviews",
             "seats",
             "spot_check",

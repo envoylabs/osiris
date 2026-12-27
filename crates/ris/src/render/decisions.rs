@@ -5,6 +5,8 @@
 //! the newest first, each with its case, when it was taken and the
 //! phase open then;
 //! the decisions sent back to be written again, each with its case;
+//! the open requests to retire an item, apart from the decisions, with
+//! the commands that answer one;
 //! and every phase the log has, for the window's page to read through
 //! and narrow. Built from the loaded log alone.
 
@@ -45,6 +47,7 @@ pub fn decisions(l: &Loaded, built_at: u64) -> schema::Decisions {
         })
         .collect();
     let follow_ups = l.state.follow_ups().len();
+    let retire_requests = super::retire::open(l);
     schema::Decisions {
         line: line(
             waiting.len(),
@@ -72,6 +75,9 @@ pub fn decisions(l: &Loaded, built_at: u64) -> schema::Decisions {
             .filter(|d| matches!(d.state, DecisionState::SentBack { .. }))
             .map(|d| case(l, d))
             .collect(),
+        retire_line: super::retire::waiting(&retire_requests).unwrap_or_default(),
+        retire_requests,
+        retire_answers: super::retire::ANSWERS.to_owned(),
         phases: l
             .state
             .phases

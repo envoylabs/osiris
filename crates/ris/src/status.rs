@@ -2078,10 +2078,11 @@ pub fn render(p: &Project, l: &Loaded) -> Output {
         .into_iter()
         .map(|line| format!("{line}\n"));
     let supervisor = supervisor(p, l);
+    let retire_requests = crate::render::retire::open(l);
     let text: String = seat_text
         .chain(none)
         .chain(faults)
-        .chain([waiting])
+        .chain([waiting, crate::render::retire::lines(&retire_requests)])
         .chain(spot)
         .chain(reviewed)
         .chain(after_merge_lines)
@@ -2095,6 +2096,7 @@ pub fn render(p: &Project, l: &Loaded) -> Output {
         &crate::schema::Status {
             seats,
             follow_ups,
+            retire_requests,
             spot_check,
             reviews,
             supervisor,

@@ -1,11 +1,13 @@
 //! What `ris claim`, `ris item depend`, `supersede`, `retire`,
-//! `bring-in` and `changed` give back, against a real store (`cmd::own`). Who may run
+//! `retire-request`, `bring-in` and `changed` give back, against a real store (`cmd::own`). Who may run
 //! each, and on which items, is the core's and is tested there.
 
 use ris_core::command::Command;
 use ris_core::ids::{Actor, AgentName, ItemId, PhaseId};
 
-use super::{bring_in, changed_in, claim, depend, file_line, release, retire, supersede};
+use super::{
+    bring_in, changed_in, claim, depend, file_line, release, retire, retire_request, supersede,
+};
 use crate::cmd::own::{self, add, merged, open, run};
 use ris::checks::item_of_commit;
 
@@ -595,6 +597,91 @@ fn retiring_a_claimed_item_tells_its_seat_by_a_handoff() {
         )]
     );
     assert_eq!(l.state.in_hand(&AgentName("heron".to_owned())).count(), 0);
+}
+
+/// A seat's request sets the item aside and shows in `ris status`, item,
+/// seat and reason, apart from the decisions; the person's `ris item
+/// retire` closes it. No decision is raised on the way.
+#[test]
+fn a_retire_request_shows_in_status_until_the_person_retires_the_item() {
+    let p = own::project("item-retire-request");
+    open(&p, "retire requests");
+    add(&p, "fix the scan");
+    let heron = own::seat("heron");
+    let out = retire_request(&p, &heron, ItemId(1), "852664e already fixed it", false).unwrap();
+    assert_eq!(
+        out.text,
+        "asked the person to retire I-1; it is set aside until they answer \
+         (`ris item retire I-1`, or `ris item retire-request I-1 --refuse`)"
+    );
+    assert_eq!(
+        out.json,
+        serde_json::json!({ "item": "I-1", "refused": false, "seat": "heron", "state": "blocked" })
+    );
+    let status = ris::status::render(&p, &p.load().unwrap());
+    assert_eq!(
+        status.json["retire_requests"],
+        serde_json::json!([{
+            "item": "I-1",
+            "seat": "heron",
+            "reason": "852664e already fixed it",
+            "said": "heron asks to retire I-1: 852664e already fixed it",
+        }])
+    );
+    assert!(
+        status.text.contains(
+            "1 retire request(s) wait on you, apart from the decisions\n  \
+             heron asks to retire I-1: 852664e already fixed it\n  next: "
+        ),
+        "{}",
+        status.text
+    );
+    retire(&p, &Actor::Person, &[ItemId(1)], "nothing left to build").unwrap();
+    let l = p.load().unwrap();
+    assert_eq!(l.state.retire_requests().count(), 0);
+    assert!(l.state.decisions.is_empty());
+    let status = ris::status::render(&p, &l);
+    assert_eq!(status.json["retire_requests"], serde_json::json!([]));
+    assert!(!status.text.contains("retire request"), "{}", status.text);
+}
+
+/// The person's refusal returns the item to ready and sends the reason
+/// to the seat that asked, as a handoff about the item.
+#[test]
+fn a_refused_retire_request_returns_the_item_and_tells_the_seat() {
+    let p = own::project("item-retire-refuse");
+    open(&p, "retire requests");
+    add(&p, "fix the scan");
+    let heron = own::seat("heron");
+    retire_request(&p, &heron, ItemId(1), "852664e already fixed it", false).unwrap();
+    let out = retire_request(
+        &p,
+        &Actor::Person,
+        ItemId(1),
+        "the second case is not tested",
+        true,
+    )
+    .unwrap();
+    assert_eq!(
+        out.text,
+        "refused heron's request to retire I-1, and sent it the reason; I-1 is ready"
+    );
+    assert_eq!(
+        out.json,
+        serde_json::json!({ "item": "I-1", "refused": true, "seat": "heron", "state": "ready" })
+    );
+    let l = p.load().unwrap();
+    let told = l.state.messages.last().expect("the seat is told");
+    assert_eq!(
+        (&told.to, told.kind, told.about),
+        (
+            &AgentName("heron".into()),
+            ris_core::primitives::MessageKind::Handoff,
+            Some(ItemId(1))
+        )
+    );
+    assert_eq!(l.text(told.at, "body"), "the second case is not tested");
+    assert!(l.state.decisions.is_empty());
 }
 
 /// In a repository of the test's own, retiring an item and superseding

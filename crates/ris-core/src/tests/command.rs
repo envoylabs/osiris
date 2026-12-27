@@ -1,5 +1,7 @@
 #[path = "command_inputs.rs"]
 mod command_inputs;
+#[path = "retire_request.rs"]
+mod retire_request;
 use super::*;
 use crate::clock::AT;
 use crate::ids::PhaseId;
@@ -232,6 +234,7 @@ fn item_command(kind: CommandKind) -> Option<Command> {
         },
         CommandKind::Supersede => supersede(item, ItemId(2), Actor::Person),
         CommandKind::Retire => retire(&[1], Actor::Person),
+        CommandKind::RetireRequest => asks_retire(1, "heron"),
         // Run by the table test after a new phase opens, so I-1 is
         // in the backlog.
         CommandKind::BringIn => Command::BringIn {
@@ -254,8 +257,11 @@ fn item_command(kind: CommandKind) -> Option<Command> {
         },
         // Decide acts on a decision, and reaches the item through
         // the blocker; covered by the decision table and a test
-        // below.
+        // below. A refusal of a retire request needs an open request,
+        // which none of the states built here has; the tests of the
+        // request cover it.
         CommandKind::Decide
+        | CommandKind::RetireRefuse
         | CommandKind::Explain
         | CommandKind::SendBack
         | CommandKind::Rewrite
@@ -1235,6 +1241,15 @@ fn retire(items: &[u32], actor: Actor) -> Command {
         items: items.iter().map(|n| ItemId(*n)).collect(),
         reason: t("will not be built"),
         actor,
+    }
+}
+
+/// `seat` asking the person to retire `item`, with a reason.
+fn asks_retire(item: u32, seat: &str) -> Command {
+    Command::RetireRequest {
+        item: ItemId(item),
+        reason: t("merged work already does it"),
+        actor: Actor::Agent(agent(seat)),
     }
 }
 

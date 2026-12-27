@@ -561,6 +561,16 @@ impl State {
         self.decisions.values().filter(|d| d.is_queued())
     }
 
+    /// The open requests to retire an item, for the person to answer,
+    /// each with its item, in item id order.
+    pub fn retire_requests(
+        &self,
+    ) -> impl Iterator<Item = (&crate::primitives::Item, &crate::primitives::RetireRequest)> {
+        self.items
+            .values()
+            .filter_map(|i| i.retire_request.as_ref().map(|r| (i, r)))
+    }
+
     /// Decisions that wait on someone, open or sent back to be written
     /// again ([`DecisionState::is_pending`]), in the order raised.
     pub fn pending_decisions(&self) -> impl Iterator<Item = &Decision> {

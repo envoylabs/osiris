@@ -29,6 +29,7 @@ mod progress;
 pub mod push;
 mod records;
 mod report;
+pub mod retire;
 mod show;
 mod state_style;
 mod summary;
@@ -311,12 +312,14 @@ fn next_phase_json(l: &Loaded, phase: PhaseId, items: &[&Item]) -> schema::NextP
     }
 }
 
-/// What an item is set aside on, by its id.
+/// What an item is set aside on, by its id; a request to retire it,
+/// which has none, in words.
 pub(crate) fn blocker_id(b: &Blocker) -> String {
     match b {
         Blocker::Decision(d) => d.to_string(),
         Blocker::Item(i) => i.to_string(),
         Blocker::Action(a) => a.to_string(),
+        Blocker::RetireRequest => "a retire request".to_owned(),
     }
 }
 

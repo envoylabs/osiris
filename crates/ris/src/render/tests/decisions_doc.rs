@@ -13,7 +13,9 @@ use super::{decisions, eli5};
 use crate::page_schema::validate_page;
 use crate::project::Loaded;
 use crate::style::Styling;
-use crate::written::{add, after, after_removed, agent, claim, decide, loaded, open, raise, text};
+use crate::written::{
+    add, after, after_removed, agent, claim, decide, loaded, open, raise, retire_request, text,
+};
 
 /// The document of `l` as the library builds it, built at the time 7,
 /// held to the schema.
@@ -38,6 +40,44 @@ fn mechanical(question: &str) -> Command {
 /// given.
 fn substantive(by: Actor, about: Option<u32>, question: &str, options: &[&str]) -> Command {
     raise(by, about, DecisionClass::Substantive, question, options)
+}
+
+/// An open request to retire an item is in the document apart from the
+/// decisions, with the line that heads it and the commands that answer
+/// it, and is not counted among the decisions waiting.
+#[test]
+fn the_document_holds_each_retire_request_apart_from_the_decisions() {
+    let none = document(&loaded([open("retire"), add("fix the scan", Tag::Open)]));
+    assert_eq!(none["retire_requests"], json!([]));
+    assert_eq!(none["retire_line"], "");
+    let asked = document(&loaded([
+        open("retire"),
+        add("fix the scan", Tag::Open),
+        retire_request(1, "heron", "852664e already fixed it"),
+    ]));
+    assert_eq!(
+        asked["retire_requests"],
+        json!([{
+            "item": "I-1",
+            "seat": "heron",
+            "reason": "852664e already fixed it",
+            "said": "heron asks to retire I-1: 852664e already fixed it",
+        }])
+    );
+    assert_eq!(
+        asked["retire_line"],
+        "1 retire request(s) wait on you, apart from the decisions"
+    );
+    assert_eq!(asked["retire_answers"], crate::render::retire::ANSWERS);
+    assert_eq!(asked["waiting"], json!([]));
+    assert!(
+        asked["line"]
+            .as_str()
+            .unwrap()
+            .starts_with("no decisions waiting to be taken"),
+        "{}",
+        asked["line"]
+    );
 }
 
 #[test]

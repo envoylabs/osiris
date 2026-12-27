@@ -57,6 +57,7 @@ fn blocker_state(l: &Loaded, b: &Blocker) -> String {
             Some(ActionState::Open) => "not done".to_owned(),
             None => "not in the log".to_owned(),
         },
+        Blocker::RetireRequest => "for the person to answer".to_owned(),
     }
 }
 

@@ -714,6 +714,23 @@ enum ItemCmd {
         #[arg(long)]
         reason: String,
     },
+    /// Ask the person to retire an item in which there is nothing left
+    /// to build, where merged work already does what it asks: an item
+    /// not finished, unclaimed or held by you. It is set aside, so no
+    /// seat claims it, until the person answers: `ris item retire`
+    /// closes the request, and `--refuse` (the person's only) returns
+    /// the item to ready and sends the reason to the seat that asked. A
+    /// writing seat's or an auditor's; never a decision.
+    RetireRequest {
+        item: ItemId,
+        /// Why: the merged commit or item that leaves nothing to build;
+        /// with --refuse, what is left to build.
+        #[arg(long)]
+        reason: String,
+        /// Refuse the open request (the person's only).
+        #[arg(long)]
+        refuse: bool,
+    },
     /// Bring an item nobody has started from the backlog into the open
     /// phase, so a seat may claim it (the person's only).
     BringIn {
@@ -1857,6 +1874,11 @@ fn item(p: &Project, actor: &Actor, action: &ItemCmd) -> Result<Output, CliError
         ItemCmd::Phase { item, phase } => cmd::item::tag(p, actor, *item, phase.0),
         ItemCmd::Supersede { item, by } => cmd::item::supersede(p, actor, *item, *by),
         ItemCmd::Retire { items, reason } => cmd::item::retire(p, actor, items, reason),
+        ItemCmd::RetireRequest {
+            item,
+            reason,
+            refuse,
+        } => cmd::item::retire_request(p, actor, *item, reason, *refuse),
         ItemCmd::BringIn { item } => cmd::item::bring_in(p, actor, *item),
         ItemCmd::Changed { at } => cmd::item::changed(p, at),
         ItemCmd::Depend { item, on } => cmd::item::depend(p, actor, *item, on),

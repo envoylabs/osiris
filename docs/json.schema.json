@@ -742,6 +742,19 @@
             "id"
           ],
           "type": "object"
+        },
+        {
+          "description": "A seat's open request that the person retire the item, kept on\nthe item; it has no id of its own, since an item has one open\nrequest at most.",
+          "properties": {
+            "kind": {
+              "const": "retire_request",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -1601,6 +1614,16 @@
           "type": "string"
         },
         {
+          "const": "RetireRequest",
+          "description": "A seat asking the person to retire an item it found nothing left\nto build in; it sets the item aside.",
+          "type": "string"
+        },
+        {
+          "const": "RetireRefuse",
+          "description": "The person refusing a seat's request to retire an item, which\nreturns it to ready when nothing else holds it.",
+          "type": "string"
+        },
+        {
           "const": "BringIn",
           "description": "The person bringing an item that has not been started from the\nbacklog into the open phase.",
           "type": "string"
@@ -2099,6 +2122,21 @@
           },
           "type": "array"
         },
+        "retire_answers": {
+          "description": "The commands that answer a request to retire an item, for the\nview to show beside them.",
+          "type": "string"
+        },
+        "retire_line": {
+          "description": "How many requests to retire an item wait, in words, for the view\nto head them with; empty where none is open.",
+          "type": "string"
+        },
+        "retire_requests": {
+          "description": "The open requests to retire an item, which wait on the person\napart from the decisions, in item id order; not counted in\n`line`'s decisions.",
+          "items": {
+            "$ref": "#/$defs/OpenRetireRequest"
+          },
+          "type": "array"
+        },
         "sent_back": {
           "description": "The decisions the person sent back to their raisers as unclear\nand not yet written again, in the order raised: each is shown as\nsent back, with what the person found unclear, and not as\nwaiting on the person.",
           "items": {
@@ -2126,6 +2164,9 @@
         "follow_ups",
         "decisions",
         "sent_back",
+        "retire_requests",
+        "retire_line",
+        "retire_answers",
         "phases",
         "built_at",
         "stale_after_seconds",
@@ -5279,6 +5320,33 @@
       ],
       "type": "string"
     },
+    "OpenRetireRequest": {
+      "description": "An open request to retire an item, for the person to answer: with\n`ris item retire`, which closes it, or `ris item retire-request\n--refuse`.",
+      "properties": {
+        "item": {
+          "$ref": "#/$defs/ItemId"
+        },
+        "reason": {
+          "description": "Why the seat found nothing left to build, as it gave it.",
+          "type": "string"
+        },
+        "said": {
+          "description": "The request on one line, as the text shows it.",
+          "type": "string"
+        },
+        "seat": {
+          "$ref": "#/$defs/AgentName",
+          "description": "The seat that asked."
+        }
+      },
+      "required": [
+        "item",
+        "seat",
+        "reason",
+        "said"
+      ],
+      "type": "object"
+    },
     "PassedOn": {
       "description": "An item ris took from a seat whose run ended on its agent tool's\nusage limit and returned to ready, for another seat to build on its\ncheckpoint (`[runner] pass_on_after`): the latest such, until the\nitem merges, is retired or is superseded. A note of where the work stood, made by rule and by no\nagent.",
       "properties": {
@@ -5983,6 +6051,13 @@
           "description": "Every item is merged, and there is at least one.",
           "type": "boolean"
         },
+        "retire_requests": {
+          "description": "The open requests to retire an item, which wait on the person;\nnot decisions, and not counted in `open_decisions`.",
+          "items": {
+            "$ref": "#/$defs/OpenRetireRequest"
+          },
+          "type": "array"
+        },
         "reviewed": {
           "description": "The person's review (`ris phase review`) stands at the tip of\nthe phase's work now, as `ris phase close` asks: nothing has\nreached the phase's branch since, by a merge or otherwise.",
           "type": "boolean"
@@ -6009,7 +6084,7 @@
           "type": "array"
         },
         "set_aside": {
-          "description": "Blocked: set aside on a decision, an item or an action.",
+          "description": "Blocked: set aside on a decision, an item, an action or a request\nto retire it.",
           "items": {
             "$ref": "#/$defs/ItemId"
           },
@@ -6028,6 +6103,7 @@
         "set_aside",
         "not_started",
         "open_decisions",
+        "retire_requests",
         "follow_ups",
         "sent_back",
         "faults",
@@ -7449,6 +7525,58 @@
         },
         {
           "additionalProperties": false,
+          "description": "A request to retire an item is a seat's, for the person to\nanswer; the person retires the item instead.",
+          "properties": {
+            "retire_request_is_for_a_seat": {
+              "$ref": "#/$defs/ItemId"
+            }
+          },
+          "required": [
+            "retire_request_is_for_a_seat"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The item already has an open request to retire it.",
+          "properties": {
+            "retire_already_requested": {
+              "$ref": "#/$defs/ItemId"
+            }
+          },
+          "required": [
+            "retire_already_requested"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "No request to retire the item is open, so there is none to\nrefuse.",
+          "properties": {
+            "no_retire_request": {
+              "$ref": "#/$defs/ItemId"
+            }
+          },
+          "required": [
+            "no_retire_request"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Refusing a request to retire an item is the person's answer.",
+          "properties": {
+            "retire_refuse_is_for_the_person": {
+              "$ref": "#/$defs/ItemId"
+            }
+          },
+          "required": [
+            "retire_refuse_is_for_the_person"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "An item cannot depend on a retired one, which never merges.",
           "properties": {
             "depends_on_retired": {
@@ -7673,6 +7801,33 @@
         }
       ],
       "description": "`ris report`: the phase report, or that there is no phase yet."
+    },
+    "RetireRequestAnswered": {
+      "description": "`ris item retire-request`: a seat's request recorded, or with\n`--refuse`, the person's refusal of it.",
+      "properties": {
+        "item": {
+          "$ref": "#/$defs/ItemId"
+        },
+        "refused": {
+          "description": "Whether this refused the open request, rather than made one.",
+          "type": "boolean"
+        },
+        "seat": {
+          "$ref": "#/$defs/AgentName",
+          "description": "The seat that asked."
+        },
+        "state": {
+          "description": "The item's state after: `blocked` while the request stands, or\nafter a refusal where something else still holds it, and\n`ready` once nothing does.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "item",
+        "refused",
+        "seat",
+        "state"
+      ],
+      "type": "object"
     },
     "Retired": {
       "description": "`ris item retire`.",
@@ -9352,6 +9507,13 @@
           "minimum": 0,
           "type": "integer"
         },
+        "retire_requests": {
+          "description": "The open requests to retire an item, for the person to answer,\nin item id order; not decisions, and counted apart from them.",
+          "items": {
+            "$ref": "#/$defs/OpenRetireRequest"
+          },
+          "type": "array"
+        },
         "reviews": {
           "description": "Where each of the three reviews an auditor does over the open\nphase stands; empty with no phase open.",
           "items": {
@@ -9383,6 +9545,7 @@
       "required": [
         "seats",
         "follow_ups",
+        "retire_requests",
         "spot_check",
         "reviews",
         "supervisor",
@@ -10185,6 +10348,50 @@
           "required": [
             "event",
             "items"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "`by`, a seat that found nothing left to build in `item`, asked the\nperson to retire it. The text part carries `reason`, which says\nwhat merged work leaves nothing to build. The item is set aside on\nthe request by the `ItemBlocked` emitted with it; the person\nanswers by retiring the item (`ItemsRetired`) or by refusing the\nrequest (`RetireRefused`).",
+          "properties": {
+            "by": {
+              "$ref": "#/$defs/AgentName"
+            },
+            "event": {
+              "const": "retire_requested",
+              "type": "string"
+            },
+            "item": {
+              "$ref": "#/$defs/ItemId"
+            }
+          },
+          "required": [
+            "event",
+            "item",
+            "by"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The person refused the open request to retire `item`: it is no\nlonger set aside on the request, and returns to ready by the\n`ItemReady` emitted with it where nothing else holds it. The\nperson's reason is the body of `message`, the handoff about the\nitem sent with it to the seat that asked; this event has no text\npart.",
+          "properties": {
+            "event": {
+              "const": "retire_refused",
+              "type": "string"
+            },
+            "item": {
+              "$ref": "#/$defs/ItemId"
+            },
+            "message": {
+              "$ref": "#/$defs/MessageId"
+            }
+          },
+          "required": [
+            "event",
+            "item",
+            "message"
           ],
           "type": "object"
         },
@@ -12566,6 +12773,9 @@
     "data.item_retire": {
       "$ref": "#/$defs/Retired"
     },
+    "data.item_retire-request": {
+      "$ref": "#/$defs/RetireRequestAnswered"
+    },
     "data.item_supersede": {
       "$ref": "#/$defs/Superseded"
     },
@@ -12789,6 +12999,9 @@
             },
             {
               "$ref": "#/$defs/data.item_retire"
+            },
+            {
+              "$ref": "#/$defs/data.item_retire-request"
             },
             {
               "$ref": "#/$defs/data.item_bring-in"

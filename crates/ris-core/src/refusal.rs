@@ -205,6 +205,16 @@ pub enum Refusal {
     /// ended: retiring it then could leave its commit on the branch
     /// with the item out of the work.
     RetireWhileMerging(ItemId),
+    /// A request to retire an item is a seat's, for the person to
+    /// answer; the person retires the item instead.
+    RetireRequestIsForASeat(ItemId),
+    /// The item already has an open request to retire it.
+    RetireAlreadyRequested(ItemId),
+    /// No request to retire the item is open, so there is none to
+    /// refuse.
+    NoRetireRequest(ItemId),
+    /// Refusing a request to retire an item is the person's answer.
+    RetireRefuseIsForThePerson(ItemId),
     /// An item cannot depend on a retired one, which never merges.
     DependsOnRetired(ItemId),
     /// The item already depends on every item it was to depend on.
@@ -303,6 +313,11 @@ impl Refusal {
                     | CommandKind::RaiseSubstantive,
                 ) => "claim it first: `ris claim <item>`".into(),
                 ("merged", _) => "it has merged; further work is a new item".into(),
+                ("done", CommandKind::RetireRequest) => {
+                    "it is finished and waits for its merge; a retire request is for an item \
+                     not finished"
+                        .into()
+                }
                 ("done", CommandKind::Depend) => {
                     "nothing to record: a dependency holds back a claim, and it is finished".into()
                 }
@@ -432,8 +447,19 @@ impl Refusal {
                 "leave it to the person, who runs `ris phase review` before closing".into()
             }
             Self::RetireIsForThePerson => {
-                "raise it with the person, who runs `ris item retire`".into()
+                "ask the person to: `ris item retire-request <item> --reason \"<why>\"`".into()
             }
+            Self::RetireRequestIsForASeat(item) => {
+                format!("retire it yourself: `ris item retire {item} --reason \"<why>\"`")
+            }
+            Self::RetireAlreadyRequested(_) => {
+                "it waits on the person's answer; take another item from `ris ready`".into()
+            }
+            Self::NoRetireRequest(item) => format!("see what holds it: `ris show {item}`"),
+            Self::RetireRefuseIsForThePerson(item) => format!(
+                "leave it to the person, who retires {item} or refuses the request \
+                 (`ris item retire-request {item} --refuse`)"
+            ),
             Self::RetireNeedsReason => "say why with --reason \"<why>\"".into(),
             Self::NothingToRetire => "name the items: `ris item retire I-n [I-m ...]`".into(),
             Self::RetireWaitedOn { item, waiting } => format!(
@@ -652,6 +678,16 @@ impl Refusal {
             }
             Self::RetireWhileMerging(item) => {
                 format!("the merge of {item} is under way, so it is not retired now")
+            }
+            Self::RetireRequestIsForASeat(item) => {
+                format!("a request to retire {item} is a seat's, for the person to answer")
+            }
+            Self::RetireAlreadyRequested(item) => {
+                format!("{item} already has an open request to retire it")
+            }
+            Self::NoRetireRequest(item) => format!("no request to retire {item} is open"),
+            Self::RetireRefuseIsForThePerson(item) => {
+                format!("only the person answers a request to retire {item}")
             }
             Self::DependsOnRetired(item) => {
                 format!("{item} is retired and will never merge")
