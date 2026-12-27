@@ -811,7 +811,9 @@ $ ris --json report
       }
     ],
     "tally": {
+      "added_to_phase": 4,
       "carried_over": 4,
+      "in_the_work": 4,
       "merged": 0,
       "opened_with": 0,
       "planned": 4
@@ -963,7 +965,9 @@ $ ris --json report
       }
     ],
     "tally": {
+      "added_to_phase": 4,
       "carried_over": 4,
+      "in_the_work": 4,
       "merged": 0,
       "opened_with": 0,
       "planned": 4
@@ -1127,7 +1131,9 @@ $ ris --json report
       }
     ],
     "tally": {
+      "added_to_phase": 4,
       "carried_over": 4,
+      "in_the_work": 4,
       "merged": 0,
       "opened_with": 0,
       "planned": 4
@@ -1449,12 +1455,12 @@ $ ris show banana
 
 $ ris report
 P-1 open: first slice
+P-1: opened with 0, 4 planned, 4 of them added to it, 2 merged, 2 still in the work, 2 carry over if closed now
 items: 1 claimed, 2 merged, 1 ready
   I-1   merged   the event envelope (<hash>)
   I-2   ready    the fold
   I-3   merged   the cli (<hash>)
   I-4   claimed  a lint fix (wren)
-P-1: opened with 0, 4 planned, 2 merged, 2 carry over if closed now
 substantive decisions (1 answered outside the offered options):
   D-2 [substantive] daemon now or CLI-direct?  (about I-3)
        0: daemon
@@ -1566,12 +1572,12 @@ the report, decisions taken and failed checks: `ris report`
 
 $ ris phase close --skip-reviews
 P-1 closed: first slice
+P-1: opened with 0, 4 planned, 4 of them added to it, 2 merged, 2 still in the work, 2 carried over
 items: 1 claimed, 2 merged, 1 ready
   I-1   merged   the event envelope (<hash>)
   I-2   ready    the fold
   I-3   merged   the cli (<hash>)
   I-4   claimed  a lint fix (wren)
-P-1: opened with 0, 4 planned, 2 merged, 2 carried over
 substantive decisions (1 answered outside the offered options):
   D-2 [substantive] daemon now or CLI-direct?  (about I-3)
        0: daemon
@@ -1775,7 +1781,9 @@ $ ris --json report
       }
     ],
     "tally": {
+      "added_to_phase": 4,
       "carried_over": 2,
+      "in_the_work": 2,
       "merged": 2,
       "opened_with": 0,
       "planned": 4

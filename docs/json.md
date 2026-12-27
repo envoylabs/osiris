@@ -226,10 +226,18 @@ is `plugins and MCP servers: not named in this tool's output`.
 - `ris report` (and `phase` in `ris phase close`'s data): `tally`,
   the items the phase `opened_with` (those tagged for it before it
   opened that `ris phase open` brought in, not those it moved on), the
-  phase's `planned` items (added while it was open), the `merged` count (merges made while it
-  was open, carried-in items included) and `carried_over` (items, from
+  phase's `planned` items (added while it was open, wherever each was
+  tagged for), `added_to_phase` (those of `planned` added to the phase
+  itself, not with a tag for another phase or for the backlog; an item
+  the person moved out of the phase afterwards was still added to it),
+  the `merged` count (merges made while it
+  was open, carried-in items included), `in_the_work` (the items tagged
+  for the phase that are neither merged, superseded nor retired: as
+  they stand for the open phase, and as its close found them for a
+  closed one) and `carried_over` (items, from
   any phase up to it, neither merged, superseded nor retired; for an
-  open phase, what would carry over if it closed now). `retired` counts
+  open phase, what would carry over if it closed now). The text gives
+  the tally on its second line, under the phase's own. `retired` counts
   the items the person has retired in the whole project; the report
   lists none of them, and its text gives the count on a `retired:` line
   when there is at least one. `phase.branch` is the name the phase's
@@ -1191,6 +1199,27 @@ its last `item_merged`; `busy_ms`, the part of it in which a turn of
 any item ran; and `busy_share`, the one over the other. It is unknown
 before the phase's first merge.
 
+`growth` says how the phase grew against how it merged, and what
+rework its items brought after them, from the log's events and the
+links items were added with, never from an item's text:
+
+- `tally` is the phase's tally, as `ris report --json` gives it.
+- `merged_per_opened_with` is the tally's `merged` for each item of its
+  `opened_with`; unknown for a phase that opened with none.
+- `reworks` counts the items added with a reworks link (`ris item add
+  --reworks`) to an item tagged for the phase, and `reworks_per_merged`
+  is that count for each item tagged for the phase that has merged,
+  unknown where none has. An item added to fix merged work without the
+  link is not counted.
+- `longest_rework_chain` is the number of items in the longest chain of
+  reworks that starts at an item tagged for the phase, that item among
+  them: three for a fix of a fix of an item, and zero where no item of
+  the phase is reworked.
+- `added_unlinked` counts, of the items added to the phase itself while
+  it was open, those that rework nothing and depend on nothing, so a
+  low `reworks` that comes from links not given can be told from one
+  that comes from little rework.
+
 `by_seats_running` and `waiting_to_merge` say what each further seat
 added to the phase, from the log alone. A writing seat is one the log
 has claim an item, in any phase, since a seat's role is not in the log.
@@ -1542,6 +1571,13 @@ disagree.
   as counts, as `ris summary` gives them; both are null with no phase
   open. Then `next_phase` names the phase the next `ris phase open`
   opens and the items tagged for it; it is null while a phase is open.
+- `phases` has a row for every phase the log has, the newest first, so
+  the open phase, where there is one, is the first: `phase`, as `ris
+  report --json` gives it, and `growth`, as `ris metrics P-n --json`
+  gives it. The page draws them as its first section, a table with the
+  open phase marked: opened with, added to it, merged, still in the
+  work, merged for each item opened with, reworks for each item merged
+  and the longest chain of reworks.
 - `items` are the open phase's items that are neither superseded nor
   retired, in id order: `id`, `goal_start` (the goal's first sentence,
   cut at 120 characters), `state` as `ris summary` shows it (`ready`,

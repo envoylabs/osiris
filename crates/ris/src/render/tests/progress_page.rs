@@ -75,12 +75,35 @@ fn m4() -> Value {
            "body": "Resume once I-3 merges.\nIts store is the one D-1 picks."})
 }
 
+/// How the two phases of the first document grew: the open P-2, which
+/// opened with three items and had one added to it, and the closed P-1,
+/// which opened with none, so its merges for each are not known.
+fn grew() -> Value {
+    json!([
+        {"phase": {"id": "P-2", "goal": "show the progress", "state": "open", "branch": null},
+         "growth": {
+             "tally": {"opened_with": 3, "planned": 2, "added_to_phase": 1, "merged": 1,
+                       "in_the_work": 3, "carried_over": 4},
+             "merged_per_opened_with": 0.3333333333333333,
+             "reworks": 0, "reworks_per_merged": 0.0, "longest_rework_chain": 0,
+             "added_unlinked": 1}},
+        {"phase": {"id": "P-1", "goal": "begin", "state": "closed", "branch": null},
+         "growth": {
+             "tally": {"opened_with": 0, "planned": 9, "added_to_phase": 8, "merged": 6,
+                       "in_the_work": 2, "carried_over": 3},
+             "merged_per_opened_with": {"unknown": "the phase opened with no items"},
+             "reworks": 9, "reworks_per_merged": 1.5, "longest_rework_chain": 3,
+             "added_unlinked": 2}}
+    ])
+}
+
 /// A phase with four items: one merged, one set aside on a decision,
 /// one claimed whose check fails, and one waiting on it; two seats, one
 /// running and one stopped; the latest three events.
 fn first() -> Value {
     json!({
         "phase": {"id": "P-2", "goal": "show the progress", "state": "open", "branch": null},
+        "phases": grew(),
         "phase_state": {
             "phase": "P-2",
             "line": "1 of 4 items merged; 1 in progress (heron on I-3); 1 set aside; 1 not started",
@@ -200,6 +223,7 @@ fn between_phases() -> Value {
             {"id": "I-5", "phase": "P-3", "goal": "the first work", "state": "ready",
              "checks": [], "depends_on": [], "audited_by": []}
         ]},
+        "phases": [],
         "items": [],
         "graph": {"nodes": [], "edges": [], "unlinked": 0},
         "seats": [],
@@ -348,7 +372,7 @@ fn the_page_draws_the_phase_the_tree_the_seats_the_decisions_the_checks_and_the_
     assert_eq!(s["branch"], "");
     assert_eq!(
         s["sections"],
-        json!(["items", "seats", "decisions", "failed", "events"])
+        json!(["growth", "items", "seats", "decisions", "failed", "events"])
     );
     // The summary's tree: each root in the graph's order with what waits
     // on it beneath, and a node with two parents drawn once in full.
@@ -803,6 +827,33 @@ fn a_hidden_page_counts_as_looked_away_from() {
     assert_eq!(
         marked(&s, "lines", "marked"),
         [false, false, false, true, true, false]
+    );
+}
+
+/// The first section is how the phases grew: the heads, then the open
+/// phase, marked, and each closed one under the same heads, a rate to
+/// one decimal place and a dash for one that is not known.
+#[test]
+fn the_page_opens_on_how_each_phase_grew_against_how_it_merged() {
+    let s = run(&first()).state();
+    assert_eq!(
+        s["growth"],
+        json!({
+            "heads": ["phase", "opened with", "added to it", "merged", "still in the work",
+                      "merged for each opened with", "reworks for each merged",
+                      "longest rework chain"],
+            "rows": [
+                {"cells": ["P-2 (open)", "3", "1", "1", "3", "0.3", "0.0", "0"], "open": true},
+                {"cells": ["P-1", "0", "8", "6", "2", "-", "1.5", "3"], "open": false}
+            ],
+            "said": []
+        })
+    );
+    // With no phase in the log there is no table, and the page says so.
+    let s = run(&between_phases()).state();
+    assert_eq!(
+        s["growth"],
+        json!({"heads": [], "rows": [], "said": ["no phase has opened"]})
     );
 }
 

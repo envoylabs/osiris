@@ -18,6 +18,7 @@ mod backlog;
 pub mod brief;
 mod decisions;
 pub mod depend;
+mod growth;
 pub mod help;
 pub mod ids;
 pub mod item_calls;

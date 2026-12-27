@@ -54,9 +54,29 @@ var __marked = function (el) {
   return mark !== undefined && mark.textContent !== " ";
 };
 
+// The elements under `el` with the tag `tag`, in the order drawn.
+var __tagged = function (el, tag) {
+  return el.all().filter(function (e) { return e.tagName === tag; });
+};
+
+// How the phases grew, as drawn: the table's heads, each phase's row
+// with whether it is marked as the open one, and what the section says
+// where it has no table.
+var __growth = function () {
+  var s = __section("growth");
+  return {
+    heads: __texts(__tagged(s, "TH")),
+    rows: s.having("phase").map(function (r) {
+      return { cells: __texts(__tagged(r, "TD")), open: r.classList.contains("open") };
+    }),
+    said: __texts(__tagged(s, "P"))
+  };
+};
+
 // What a reader of the page sees, as JSON.
 function __state() {
   return JSON.stringify({
+    growth: __growth(),
     title: document.getElementById("title").textContent,
     state: document.getElementById("state").textContent,
     branch: document.getElementById("branch").textContent,

@@ -2746,6 +2746,50 @@
       ],
       "type": "object"
     },
+    "Growth": {
+      "description": "How a phase grew against how it merged, and the rework its items\nbrought after them.",
+      "properties": {
+        "added_unlinked": {
+          "description": "Of the items added to the phase itself while it was open (the\ntally's `added_to_phase`), those that rework nothing and depend\non nothing: beside a low `reworks`, it says how many adds could\nhave carried a link and carry none.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "longest_rework_chain": {
+          "description": "The items in the longest chain of reworks that starts at an item\ntagged for the phase, that item among them: three for a fix of a\nfix of an item. Zero where no item of the phase is reworked.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "merged_per_opened_with": {
+          "$ref": "#/$defs/Measure2",
+          "description": "The merges made while the phase was open for each item it\nopened with; not known for a phase that opened with none."
+        },
+        "reworks": {
+          "description": "The items added with a reworks link (`ris item add --reworks`)\nto an item tagged for the phase, counted from the link alone:\nan item added to fix merged work without the link is not among\nthem.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reworks_per_merged": {
+          "$ref": "#/$defs/Measure2",
+          "description": "`reworks` for each item tagged for the phase that has merged;\nnot known where none has."
+        },
+        "tally": {
+          "$ref": "#/$defs/Tally",
+          "description": "The phase's tally, as `ris report --json` gives it."
+        }
+      },
+      "required": [
+        "tally",
+        "merged_per_opened_with",
+        "reworks",
+        "reworks_per_merged",
+        "longest_rework_chain",
+        "added_unlinked"
+      ],
+      "type": "object"
+    },
     "HandedOver": {
       "description": "`ris done` as a seat runs it: the item handed over at `commit`, its\nchecks and then its merge to run with no agent running. `started` is\nfalse where its work was running already.",
       "properties": {
@@ -5341,6 +5385,24 @@
       ],
       "type": "object"
     },
+    "PhaseGrowth": {
+      "description": "One phase's growth, as the progress page lists it.",
+      "properties": {
+        "growth": {
+          "$ref": "#/$defs/Growth",
+          "description": "What `ris metrics P-n --json` gives as its `growth`."
+        },
+        "phase": {
+          "$ref": "#/$defs/PhaseHead",
+          "description": "The phase, as `ris report --json` gives it."
+        }
+      },
+      "required": [
+        "phase",
+        "growth"
+      ],
+      "type": "object"
+    },
     "PhaseHead": {
       "properties": {
         "branch": {
@@ -5460,6 +5522,10 @@
           "description": "How the substantive decisions seats raised for the person while\nthe phase was open were written, by the seat that raised them; a\nseat that raised none and was refused none is absent.",
           "type": "object"
         },
+        "growth": {
+          "$ref": "#/$defs/Growth",
+          "description": "How the phase grew against how it merged."
+        },
         "items": {
           "items": {
             "$ref": "#/$defs/ItemId"
@@ -5558,6 +5624,7 @@
       },
       "required": [
         "phase",
+        "growth",
         "reviews",
         "spot_check_review",
         "leaps",
@@ -6122,6 +6189,13 @@
           ],
           "description": "The open phase's state in one line and as counts, as `ris\nsummary` gives it; null with no phase open."
         },
+        "phases": {
+          "description": "How each phase the log has grew against how it merged, the\nnewest first: the open phase, where there is one, then the\nclosed ones.",
+          "items": {
+            "$ref": "#/$defs/PhaseGrowth"
+          },
+          "type": "array"
+        },
         "seats": {
           "description": "Every seat, as `ris summary` gives it.",
           "items": {
@@ -6140,6 +6214,7 @@
         "phase",
         "phase_state",
         "next_phase",
+        "phases",
         "items",
         "graph",
         "seats",
@@ -11763,7 +11838,19 @@
     "Tally": {
       "description": "What a phase came to: the items it opened with, the items planned\nin it, the merges made while it was open (an item carried in from an\nearlier phase counts where it merged), and the items left unsettled,\nneither merged, superseded nor retired, which the next phase\ninherits.",
       "properties": {
+        "added_to_phase": {
+          "description": "Those of `planned` added to the phase itself: not added with a\ntag for another phase or for the backlog.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
         "carried_over": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "in_the_work": {
+          "description": "The items tagged for the phase that are neither merged,\nsuperseded nor retired: as they stand for the open phase, and as\nits close found them for a closed one.",
           "format": "uint",
           "minimum": 0,
           "type": "integer"
@@ -11780,7 +11867,7 @@
           "type": "integer"
         },
         "planned": {
-          "description": "The items added while the phase was open.",
+          "description": "The items added while the phase was open, wherever each was\ntagged for.",
           "format": "uint",
           "minimum": 0,
           "type": "integer"
@@ -11789,7 +11876,9 @@
       "required": [
         "opened_with",
         "planned",
+        "added_to_phase",
         "merged",
+        "in_the_work",
         "carried_over"
       ],
       "type": "object"

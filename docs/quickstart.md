@@ -1461,9 +1461,18 @@ retired too: its claim ends, the seat is sent a handoff saying so, and
 what it had not committed stays in its worktree. One whose merge is
 under way is refused until the merge ends. The report it prints says how many items the phase opened with (those
 tagged for it before it opened), how many were added while it was
-open (planned), how many were merged while it was open, and how many
-carry over; `ris report` shows the same line for the open phase, as
-it would read if closed now.
+open (planned) and how many of those were added to the phase itself
+and not for a later phase or the backlog, how many were merged while
+it was open, how many of its own items are still in the work, and how
+many carry over; `ris report` shows the same line for the open phase,
+as it would read if closed now, as its second line. The first view of
+the window `ris ui` opens lists the same counts for every phase, the
+open one first, so one phase is read against another, and `ris
+metrics` gives them for a phase as its `growth`, with the merges for
+each item the phase opened with. As a figure to start from, and not a
+rule `ris` keeps: a phase meant to close in half a working day opens
+with about six items, and one meant to close in a working day with
+about twelve.
 
 `ris phase close` is refused while a kind of the auditor's reviews has
 none recorded for the phase; the refusal names the kinds missing and

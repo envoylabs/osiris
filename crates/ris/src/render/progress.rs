@@ -58,6 +58,7 @@ pub fn progress(
             after_merge,
         ),
         next_phase: next_phase(l).map(|(phase, items)| next_phase_json(l, phase, &items)),
+        phases: super::growth::rows(l),
         items: items.iter().map(|i| progress_item(l, i)).collect(),
         graph: crate::graph::Graph::of_scope(l, scope).json(l),
         seats,

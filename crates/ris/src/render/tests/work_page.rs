@@ -57,6 +57,7 @@ fn progress(goal: &str) -> Value {
             "spot_check": {"state": "missing"}, "after_merge": []
         },
         "next_phase": null,
+        "phases": [],
         "items": [{"id": "I-1", "goal_start": "The work.", "state": "ready", "seat": null,
                    "waits_on": [], "audited_by": [], "decisions": [], "messages": []}],
         "graph": {"nodes": [{"id": "I-1", "kind": "item", "state": "ready", "phase": null}],

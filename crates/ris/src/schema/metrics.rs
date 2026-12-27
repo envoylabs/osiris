@@ -92,9 +92,39 @@ pub struct Totals {
     pub rework_after_phase: usize,
 }
 
+/// How a phase grew against how it merged, and the rework its items
+/// brought after them.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct Growth {
+    /// The phase's tally, as `ris report --json` gives it.
+    pub tally: crate::render::Tally,
+    /// The merges made while the phase was open for each item it
+    /// opened with; not known for a phase that opened with none.
+    pub merged_per_opened_with: Measure<f64>,
+    /// The items added with a reworks link (`ris item add --reworks`)
+    /// to an item tagged for the phase, counted from the link alone:
+    /// an item added to fix merged work without the link is not among
+    /// them.
+    pub reworks: usize,
+    /// `reworks` for each item tagged for the phase that has merged;
+    /// not known where none has.
+    pub reworks_per_merged: Measure<f64>,
+    /// The items in the longest chain of reworks that starts at an item
+    /// tagged for the phase, that item among them: three for a fix of a
+    /// fix of an item. Zero where no item of the phase is reworked.
+    pub longest_rework_chain: usize,
+    /// Of the items added to the phase itself while it was open (the
+    /// tally's `added_to_phase`), those that rework nothing and depend
+    /// on nothing: beside a low `reworks`, it says how many adds could
+    /// have carried a link and carry none.
+    pub added_unlinked: usize,
+}
+
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct PhaseMetrics {
     pub phase: PhaseId,
+    /// How the phase grew against how it merged.
+    pub growth: Growth,
     pub reviews: Vec<KindReview>,
     /// The spot check, as a row of `reviews`: recorded, skipped at the
     /// close, or neither.

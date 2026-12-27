@@ -471,7 +471,8 @@ fn phase_metrics(l: &Loaded, phase: PhaseId) -> PhaseMetrics {
     let counts = crate::steps::count(&l.log)
         .remove(&phase)
         .unwrap_or_default();
-    phase_of_items(l, phase, &items_of(l, phase), counts)
+    let growth = super::growth::growth(l, phase, super::report::tally(l, phase));
+    phase_of_items(l, phase, &items_of(l, phase), counts, growth)
 }
 
 /// The measurements of each item tagged for `phase`, in id order.
@@ -493,23 +494,25 @@ fn items_of(l: &Loaded, phase: PhaseId) -> Vec<ItemMetrics> {
 /// for a document just built.
 pub fn view(l: &Loaded, built_at: u64) -> schema::MetricsView {
     let steps = crate::steps::count(&l.log);
+    let growth = super::growth::every(l);
     let phases: Vec<schema::PhaseMeasures> = l
         .state
         .phases
         .values()
         .rev()
-        .map(|p| {
+        .filter_map(|p| {
             let items = items_of(l, p.id);
-            schema::PhaseMeasures {
+            Some(schema::PhaseMeasures {
                 phase: super::phase_head(l, p),
                 metrics: phase_of_items(
                     l,
                     p.id,
                     &items,
                     steps.get(&p.id).cloned().unwrap_or_default(),
+                    growth.get(&p.id)?.clone(),
                 ),
                 items,
-            }
+            })
         })
         .collect();
     schema::MetricsView {
@@ -532,13 +535,15 @@ fn view_line(phases: usize) -> String {
     }
 }
 
-/// The measurements of `phase`, whose items measure `items` and whose
-/// steps of the person's and answers `counts` counts.
+/// The measurements of `phase`, whose items measure `items`, whose
+/// steps of the person's and answers `counts` counts, and which grew as
+/// `growth` says.
 fn phase_of_items(
     l: &Loaded,
     phase: PhaseId,
     items: &[ItemMetrics],
     counts: crate::steps::Counts,
+    growth: Growth,
 ) -> PhaseMetrics {
     let ((to_done_ms, to_done_covers), (to_merge_ms, to_merge_covers)) =
         to_done_and_merge(l, items);
@@ -609,6 +614,7 @@ fn phase_of_items(
         by_seats_running: seats.by_seats_running,
         waiting_to_merge: seats.waiting_to_merge,
         phase,
+        growth,
         reviews: crate::reviews::standing(l, phase),
         spot_check_review: crate::reviews::spot_check(l, phase),
         leaps: crate::leap::totals(l, phase),
