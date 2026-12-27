@@ -762,6 +762,30 @@ impl Event {
     }
 }
 
+/// How a record moves the line of merges: a merge joins it by the
+/// record that it was asked for, and leaves it by the record of how it
+/// ended, made, refused, or gone with neither. Stated here once, for
+/// the state's set of items in the line and for the line's order
+/// (`ris::merge_line`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineMove<'a> {
+    Join { item: ItemId, seat: &'a AgentName },
+    Leave(ItemId),
+}
+
+impl Structure {
+    /// How this record moves the line of merges, where it does.
+    pub fn line_move(&self) -> Option<LineMove<'_>> {
+        match self {
+            Self::MergeAsked { item, seat } => Some(LineMove::Join { item: *item, seat }),
+            Self::ItemMerged { item, .. }
+            | Self::MergeRefused { item, .. }
+            | Self::MergeLeft { item } => Some(LineMove::Leave(*item)),
+            _ => None,
+        }
+    }
+}
+
 impl Hash {
     /// The `prev` of the first event.
     pub const ZERO: Hash = Hash([0; 32]);

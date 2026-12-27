@@ -1456,7 +1456,10 @@ item that will not be built, and that nothing replaces, you retire
 with `ris item retire I-n --reason "<why>"`: it leaves the work for
 good, is never carried over again, and `ris show I-n` gives the
 reason. An item still in the work that waits on it is retired in the
-same command, or the retirement is refused. The report it prints says how many items the phase opened with (those
+same command, or the retirement is refused. An item a seat holds is
+retired too: its claim ends, the seat is sent a handoff saying so, and
+what it had not committed stays in its worktree. One whose merge is
+under way is refused until the merge ends. The report it prints says how many items the phase opened with (those
 tagged for it before it opened), how many were added while it was
 open (planned), how many were merged while it was open, and how many
 carry over; `ris report` shows the same line for the open phase, as

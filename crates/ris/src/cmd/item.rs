@@ -7,8 +7,9 @@ use ris::render::Output;
 use ris::schema;
 use ris_core::command::{Command, Rework, Tag};
 use ris_core::event::Structure;
-use ris_core::ids::{Actor, ItemId, PhaseId};
-use ris_core::primitives::ItemState;
+use ris_core::ids::{Actor, AgentName, ItemId, PhaseId};
+use ris_core::primitives::{ItemState, MessageKind};
+use ris_core::{Event, State, StoreError};
 
 use super::agent_only;
 use crate::{ItemAdd, PhaseTag};
@@ -168,6 +169,8 @@ pub(crate) fn supersede(
 /// `ris item retire`: take items out of the work for good, for one
 /// reason, and remove the branch of each one's checkpoint where it has
 /// one (`ris::checkpoint::remove`), since no seat will take that work up.
+/// A seat whose claim the retire ends is told by a handoff
+/// (`ris::retired`).
 pub(crate) fn retire(
     p: &Project,
     actor: &Actor,
@@ -175,7 +178,7 @@ pub(crate) fn retire(
     reason: &str,
 ) -> Result<Output, CliError> {
     let reason = p.text("reason", reason)?;
-    p.run(&Command::Retire {
+    let (l, events) = p.run(&Command::Retire {
         items: items.to_vec(),
         reason,
         actor: actor.clone(),
@@ -184,17 +187,49 @@ pub(crate) fn retire(
     named
         .iter()
         .for_each(|item| ris::checkpoint::remove(&p.root, *item));
+    let told: Vec<String> = ris::retired::claims_ended(&state_before(&l, &events)?, &named)
+        .iter()
+        .map(|(item, seat)| tell_retired(p, *item, seat))
+        .collect();
     Ok(Output::of(
-        format!(
-            "retired {}",
-            named
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
+        std::iter::once(format!("retired {}", ris::render::comma_list(&named)))
+            .chain(told)
+            .join("\n"),
         &schema::Retired { items: named },
     ))
+}
+
+/// The state as the log `l` stood before `events`, which a command
+/// appended to it.
+fn state_before(l: &ris::project::Loaded, events: &[Event]) -> Result<State, CliError> {
+    let before = events
+        .first()
+        .and_then(|first| l.log.iter().position(|e| e.seq == first.seq))
+        .unwrap_or(l.log.len());
+    State::fold(&l.log[..before]).map_err(|e| StoreError::Inconsistent(e).into())
+}
+
+/// Send `seat`, whose claim of `item` a retire ended, the handoff that
+/// says so; what `ris item retire` prints of it, or of its failure.
+fn tell_retired(p: &Project, item: ItemId, seat: &AgentName) -> String {
+    let sent = p
+        .text("body", &ris::retired::handoff(item))
+        .and_then(|body| {
+            p.run(&Command::MessageSend {
+                from: Actor::Person,
+                to: seat.clone(),
+                kind: MessageKind::Handoff,
+                about: Some(item),
+                body,
+            })
+        });
+    match sent {
+        Ok(_) => format!("  {seat} held {item}: told by a handoff that its claim ended"),
+        Err(e) => format!(
+            "  {seat} held {item}, and the handoff telling it so was not sent ({e})\n  next: \
+             `ris send {seat} --kind handoff --about {item} \"...\"`"
+        ),
+    }
 }
 
 /// `ris item bring-in`: bring a backlog item into the open phase.

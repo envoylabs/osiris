@@ -7,8 +7,8 @@ use std::iter::once;
 use itertools::Itertools;
 
 use super::FoldError;
-use super::{Index, KindReview, Map, OnMain, PhaseCheck, Pushed, Review, State};
-use crate::event::{Event, Structure};
+use super::{Index, KindReview, Map, OnMain, PhaseCheck, Pushed, Review, Set, State};
+use crate::event::{Event, LineMove, Structure};
 use crate::ids::{DecisionId, ItemId, PhaseId};
 use crate::primitives::{
     Blocker, CheckRun, Decision, DecisionState, FollowUp, Item, ItemState, Message, Phase,
@@ -23,6 +23,7 @@ impl State {
         Ok(Self {
             len: e.seq,
             head: e.hash,
+            merging: in_line_after(&folded.merging, &e.structure),
             ..folded
         })
     }
@@ -275,8 +276,9 @@ impl State {
                 refused: self.refused.insert(*item),
                 ..self
             },
-            // The line of merges is read from the log by what makes the
-            // merges; nothing in the state depends on it.
+            // Which items are in the line of merges is folded for every
+            // record (`in_line_after`); its order is read from the log by
+            // what makes the merges.
             Structure::MergeAsked { .. }
             | Structure::MergeLeft { .. }
             | Structure::SupervisorStarted
@@ -840,6 +842,16 @@ impl State {
             actions: self.actions.insert(action, changed),
             ..self
         })
+    }
+}
+
+/// The items in the line of merges, `merging`, once `structure` is
+/// recorded.
+fn in_line_after(merging: &Set<ItemId>, structure: &Structure) -> Set<ItemId> {
+    match structure.line_move() {
+        Some(LineMove::Join { item, .. }) => merging.insert(item),
+        Some(LineMove::Leave(item)) => merging.remove(&item),
+        None => merging.clone(),
     }
 }
 

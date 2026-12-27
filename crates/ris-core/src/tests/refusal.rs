@@ -173,6 +173,72 @@ fn an_item_waited_on_names_what_waits_on_it() {
     );
 }
 
+/// A retire of an item whose merge is under way says so, and its next
+/// step is to wait for the merge to end and to run the command again.
+#[test]
+fn a_retire_while_the_merge_runs_says_to_run_it_again_once_the_merge_ends() {
+    let refusal = Refusal::RetireWhileMerging(ItemId(4));
+    assert_eq!(
+        refusal.to_string(),
+        "refused: the merge of I-4 is under way, so it is not retired now"
+    );
+    assert_eq!(
+        refusal.next_step(),
+        "wait for the merge to end, which `ris status` shows, and run the command again if I-4 \
+         has not merged"
+    );
+}
+
+/// Every refusal of `ris item retire` ends with a step that says what to
+/// do next, and no step is the general one that only points at the
+/// report: an item already retired, one superseded and one merged are
+/// each told what follows from their state.
+#[test]
+fn every_refusal_of_a_retire_says_what_to_do_next() {
+    let item = ItemId(3);
+    let by_state = |state| Refusal::IllegalItemTransition {
+        item,
+        state,
+        command: CommandKind::Retire,
+    };
+    let refusals = [
+        Refusal::RetireIsForThePerson,
+        Refusal::RetireNeedsReason,
+        Refusal::NothingToRetire,
+        Refusal::RetireWaitedOn {
+            item,
+            waiting: vec![ItemId(5)],
+        },
+        Refusal::RetireWhileMerging(item),
+        Refusal::UnknownItem(item),
+        by_state("retired"),
+        by_state("superseded"),
+        by_state("merged"),
+    ];
+    let general = Refusal::IllegalItemTransition {
+        item,
+        state: "ready",
+        command: CommandKind::MergeAsked,
+    }
+    .next_step();
+    for r in refusals {
+        let next = r.next_step();
+        assert!(!next.is_empty(), "{r}");
+        assert_ne!(next, general, "{r}");
+    }
+    assert!(by_state("retired").next_step().contains("`ris show I-3`"));
+    assert!(
+        by_state("superseded")
+            .next_step()
+            .contains("`ris show I-3`")
+    );
+    assert!(
+        by_state("merged")
+            .next_step()
+            .contains("`ris item add --reworks I-3")
+    );
+}
+
 /// A new item that would depend on a retired one is told that it is
 /// retired.
 #[test]

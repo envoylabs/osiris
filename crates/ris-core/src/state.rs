@@ -75,6 +75,11 @@ pub struct State {
     /// or a move back to ready clears it.
     #[serde(default)]
     pub refused: Set<ItemId>,
+    /// Items whose merge is in the line of merges: asked for and not
+    /// ended (`Structure::line_move`). The line's order is read from the
+    /// log by what makes the merges.
+    #[serde(default)]
+    pub merging: Set<ItemId>,
     pub actions: Map<crate::ids::ActionId, crate::primitives::Action>,
     /// Seats whose agent the runner started and has not seen stop, with
     /// the event that started it.

@@ -201,6 +201,10 @@ pub enum Refusal {
         item: ItemId,
         waiting: Vec<ItemId>,
     },
+    /// The item's merge is in the line of merges, asked for and not
+    /// ended: retiring it then could leave its commit on the branch
+    /// with the item out of the work.
+    RetireWhileMerging(ItemId),
     /// An item cannot depend on a retired one, which never merges.
     DependsOnRetired(ItemId),
     /// The item already depends on every item it was to depend on.
@@ -269,7 +273,23 @@ impl Refusal {
             Self::LeapPhaseChanged(_) | Self::NotALeap(_) => {
                 "draw a leap of the open phase with `ris leap`, which prints its number".into()
             }
-            Self::IllegalItemTransition { state, command, .. } => match (*state, command) {
+            Self::IllegalItemTransition {
+                item,
+                state,
+                command,
+            } => match (*state, command) {
+                ("retired", _) => format!(
+                    "nothing to do: {item} is out of the work for good; `ris show {item}` says \
+                     why, and `ris ready` lists what to take"
+                ),
+                ("superseded", _) => format!(
+                    "nothing to do: {item} was replaced; `ris show {item}` names the item that \
+                     replaced it"
+                ),
+                ("merged", CommandKind::Retire) => format!(
+                    "{item} has merged and stays; a change to its work is a new item: `ris item \
+                     add --reworks {item} \"...\"`"
+                ),
                 ("claimed", CommandKind::Claim) => {
                     "another agent holds it; take another item from `ris ready`".into()
                 }
@@ -419,6 +439,10 @@ impl Refusal {
             Self::RetireWaitedOn { item, waiting } => format!(
                 "retire {} in the same command as {item}, or leave {item} in the work",
                 join(waiting)
+            ),
+            Self::RetireWhileMerging(item) => format!(
+                "wait for the merge to end, which `ris status` shows, and run the command again \
+                 if {item} has not merged"
             ),
             Self::ReworksUnmerged(item) => format!(
                 "send the fault to {item}'s author as a finding (`ris send <author> --kind \
@@ -625,6 +649,9 @@ impl Refusal {
             Self::NothingToRetire => String::from("no item named to retire"),
             Self::RetireWaitedOn { item, waiting } => {
                 format!("{} waits on {item}", join(waiting))
+            }
+            Self::RetireWhileMerging(item) => {
+                format!("the merge of {item} is under way, so it is not retired now")
             }
             Self::DependsOnRetired(item) => {
                 format!("{item} is retired and will never merge")

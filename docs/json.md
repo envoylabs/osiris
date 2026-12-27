@@ -297,14 +297,18 @@ is `plugins and MCP servers: not named in this tool's output`.
   one `reason`. A retired item's `state` is `retired` and its record
   carries `retired_reason`; it is final, never offered, claimed,
   brought in or tagged, and `ris summary --all` leaves it out. It takes
-  an item that is ready, blocked or done and never merged; a claimed,
+  an item that is ready, blocked, claimed, or done and never merged; a
   merged, superseded or retired one is refused with
   `illegal_item_transition`, and one refusal refuses the whole command.
-  The other refusals: `retire_is_for_the_person`, `retire_needs_reason`
-  (an empty reason), `nothing_to_retire`,
-  `{"retire_waited_on": {"item", "waiting"}}` when an item that is not
-  merged, superseded or retired, and not named in the same command,
-  waits on it (directly, or through an item it replaced), and
+  A claimed item's claim ends with it, and the seat that held it is
+  sent a `handoff` about it saying so. The other refusals:
+  `retire_is_for_the_person`, `retire_needs_reason` (an empty reason),
+  `nothing_to_retire`, `{"retire_while_merging": "I-n"}` while the
+  item's merge is in the line of merges, asked for and not yet made,
+  refused or gone, `{"retire_waited_on": {"item", "waiting"}}` when an
+  item that is not merged, superseded or retired, and not named in the
+  same command, waits on it (directly, or through an item it replaced),
+  and
   `{"depends_on_retired": "I-n"}` for `ris item add --depends` naming a
   retired item, `{"reworks_unmerged": "I-n"}` for `ris item add
   --reworks` naming an item that has not merged, and

@@ -558,6 +558,45 @@ fn retiring_names_each_item_once_in_the_order_given() {
     assert_eq!(out.json["items"], serde_json::json!(["I-1", "I-2"]));
 }
 
+/// The person's retire of an item a seat has claimed ends the claim, and
+/// the seat is sent a handoff about the item saying so; the ready item
+/// retired with it tells no one.
+#[test]
+fn retiring_a_claimed_item_tells_its_seat_by_a_handoff() {
+    let p = own::project("item-retire-claimed");
+    open(&p, "retire");
+    add(&p, "claimed");
+    add(&p, "ready");
+    run(
+        &p,
+        &Command::Claim {
+            item: ItemId(1),
+            agent: AgentName("heron".to_owned()),
+        },
+    );
+    let out = retire(&p, &Actor::Person, &[ItemId(1), ItemId(2)], "not needed").unwrap();
+    assert_eq!(
+        out.text,
+        "retired I-1, I-2\n  heron held I-1: told by a handoff that its claim ended"
+    );
+    let l = p.load().unwrap();
+    let told: Vec<_> = l
+        .state
+        .messages
+        .iter()
+        .map(|m| (m.to.0.as_str(), m.kind, m.about))
+        .collect();
+    assert_eq!(
+        told,
+        [(
+            "heron",
+            ris_core::primitives::MessageKind::Handoff,
+            Some(ItemId(1))
+        )]
+    );
+    assert_eq!(l.state.in_hand(&AgentName("heron".to_owned())).count(), 0);
+}
+
 /// In a repository of the test's own, retiring an item and superseding
 /// one each remove the branch of the item's checkpoint, and leave the
 /// branch of an item still in the work.

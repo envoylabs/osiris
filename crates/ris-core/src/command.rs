@@ -2642,6 +2642,9 @@ fn retire(
     }
     for item in &named {
         item_move(state, *item, kind)?;
+        if state.merging.contains(item) {
+            return Err(Refusal::RetireWhileMerging(*item));
+        }
     }
     // An item still in the work that waits on one named here would wait
     // for ever: refuse, unless it is named too.

@@ -1359,6 +1359,66 @@ fn an_item_waited_on_directly_is_retired_only_with_its_waiter() {
     ));
 }
 
+/// The person retires an item a seat holds, and the claim ends with it:
+/// the item is retired, and no seat holds it. A seat's retire of it, even
+/// the holder's, is refused as before.
+#[test]
+fn the_person_retires_a_claimed_item_and_its_claim_ends() {
+    let h = item_in(ItemStateKind::Claimed);
+    assert_eq!(
+        h.answer(&retire(&[1], Actor::Agent(agent("heron")))),
+        Err(Refusal::RetireIsForThePerson)
+    );
+    let retired = h.must(retire(&[1], Actor::Person));
+    assert!(matches!(
+        retired.state.items[&ItemId(1)].state,
+        ItemState::Retired { .. }
+    ));
+    assert_eq!(retired.state.in_hand(&agent("heron")).count(), 0);
+    assert!(matches!(
+        retired.answer(&Command::Done {
+            item: ItemId(1),
+            by: agent("heron"),
+            evidence: vec![evidence(3)],
+        }),
+        Err(Refusal::IllegalItemTransition {
+            state: "retired",
+            ..
+        })
+    ));
+}
+
+/// A done item whose merge is in the line of merges is not retired until
+/// the merge has ended: refused, left the line, or made.
+#[test]
+fn an_item_whose_merge_is_in_the_line_is_retired_only_once_the_merge_ends() {
+    let asked = item_in(ItemStateKind::Done).must(Command::MergeAsked {
+        item: ItemId(1),
+        seat: agent("heron"),
+    });
+    assert!(asked.state.merging.contains(&ItemId(1)));
+    assert_eq!(
+        asked.answer(&retire(&[1], Actor::Person)),
+        Err(Refusal::RetireWhileMerging(ItemId(1)))
+    );
+    for ended in [
+        Command::MergeLeft { item: ItemId(1) },
+        Command::MergeRefused {
+            item: ItemId(1),
+            reason: crate::primitives::MergeReason::Conflict,
+        },
+    ] {
+        let after = asked.must(ended);
+        assert!(!after.state.merging.contains(&ItemId(1)));
+        after.must(retire(&[1], Actor::Person));
+    }
+    let merged = asked.must(Command::Merge {
+        item: ItemId(1),
+        commit: CommitHash("def".into()),
+    });
+    assert!(merged.state.merging.is_empty());
+}
+
 /// A retired item, left in the backlog by the phase that closed, is
 /// neither brought into the next phase nor tagged for any phase.
 #[test]

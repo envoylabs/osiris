@@ -92,6 +92,10 @@ ris decision follow-ups         # taken decisions waiting for their work; read b
   item of yours was returned to ready while your run was stopped on a
   usage limit means you no longer hold it: its work is on its
   checkpoint, and the handoff says what became of your worktree.
+  A handoff saying that the person retired an item you held means
+  you no longer hold that one either: stop work on it, commit none of
+  it, and clear what you had not committed from your worktree before
+  your next claim.
 - The person brings seats down with `ris down`, in one of three forms.
   Plain, you finish, commit and hand over what you hold, it merges, and
   your next claim is refused. With `--at-commit`, you finish, commit and

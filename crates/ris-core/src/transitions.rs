@@ -318,11 +318,13 @@ pub const ITEM: &[(ItemStateKind, CommandKind, Move<ItemStateKind>)] = {
         // is released first, and one done or merged stands.
         (S::Ready, C::Supersede, Move::To(S::Superseded)),
         (S::Blocked, C::Supersede, Move::To(S::Superseded)),
-        // An item that will not be built is retired: any no seat is
-        // working on and that has not merged, including one done and
-        // never merged. One being worked on is released first.
+        // An item that will not be built is retired: any that has not
+        // merged, including one done and never merged, and one a seat
+        // holds, whose claim ends with it. One whose merge is in the
+        // line is refused until the merge ends (`retire` in the core).
         (S::Ready, C::Retire, Move::To(S::Retired)),
         (S::Blocked, C::Retire, Move::To(S::Retired)),
+        (S::Claimed, C::Retire, Move::To(S::Retired)),
         (S::Done, C::Retire, Move::To(S::Retired)),
         // Likewise an item nobody has started may be brought into the
         // open phase; its state does not change, only its phase.

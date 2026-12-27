@@ -53,6 +53,7 @@ pub mod random;
 pub mod records;
 pub mod render;
 pub mod repeat;
+pub mod retired;
 pub mod review;
 pub mod reviews;
 pub mod rules_file;

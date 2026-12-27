@@ -702,9 +702,10 @@ enum ItemCmd {
     },
     /// Take items that will not be built out of the work for good, with
     /// nothing to replace them (the person's only). Each must be
-    /// unmerged and held by no seat; an item still in the work that
-    /// waits on one is retired with it in the same command, or the
-    /// retirement is refused. Final.
+    /// unmerged, with no merge of it under way; a seat's claim of one
+    /// ends with it, and the seat is told by a handoff. An item still in
+    /// the work that waits on one is retired with it in the same
+    /// command, or the retirement is refused. Final.
     Retire {
         #[arg(required = true)]
         items: Vec<ItemId>,
