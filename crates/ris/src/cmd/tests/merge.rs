@@ -33,6 +33,8 @@ fn merged(item: ItemId, commit: &str) -> Structure {
     Structure::ItemMerged {
         item,
         commit: CommitHash(commit.to_owned()),
+        lines_added: None,
+        lines_removed: None,
     }
 }
 

@@ -142,6 +142,7 @@ fn a_done_item_not_merged_is_held_until_its_merge() {
             Command::Merge {
                 item: ItemId(1),
                 commit: ris_core::ids::CommitHash("abc".to_owned()),
+                lines: None,
             },
         ],
     );

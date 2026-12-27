@@ -147,6 +147,37 @@ fn a_run_s_stop_writes_usage_limit_only_where_it_is_known() {
     }
 }
 
+/// A merge that records no count of its lines is written byte for byte
+/// as one was before `lines_added` and `lines_removed` existed, so such
+/// an event keeps its hash, and one written then is read as recording
+/// none; a merge that counted its lines writes both keys, and reads them
+/// back as the lines it changed.
+#[test]
+fn a_merge_writes_its_lines_only_where_it_counted_them() {
+    let merged = |lines: Option<crate::primitives::MergedLines>| Structure::ItemMerged {
+        item: ItemId(1),
+        commit: CommitHash("abc".into()),
+        lines_added: lines.map(|l| l.added),
+        lines_removed: lines.map(|l| l.removed),
+    };
+    let before = r#"{"event":"item_merged","item":"I-1","commit":"abc"}"#;
+    assert_eq!(serde_json::to_string(&merged(None)).unwrap(), before);
+    let read: Structure = serde_json::from_str(before).unwrap();
+    assert_eq!(read, merged(None));
+    assert_eq!(read.merged_lines(), Some(None));
+
+    let lines = crate::primitives::MergedLines {
+        added: 12,
+        removed: 3,
+    };
+    let written = serde_json::to_value(merged(Some(lines))).unwrap();
+    assert_eq!(written["lines_added"], 12);
+    assert_eq!(written["lines_removed"], 3);
+    let read: Structure = serde_json::from_value(written).unwrap();
+    assert_eq!(read.merged_lines(), Some(Some(lines)));
+    assert_eq!(Structure::SupervisorStarted.merged_lines(), None);
+}
+
 /// A run ends at its stop's `ended_at` where the stop records one, and
 /// otherwise at the stop's own time; an event that is no stop gives none.
 #[test]

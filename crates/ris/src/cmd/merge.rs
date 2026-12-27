@@ -215,6 +215,7 @@ fn land(
             &Command::Merge {
                 item,
                 commit: CommitHash(commit.unwrap_or_default().to_owned()),
+                lines: None,
             },
         )?;
         unreachable!("the core refuses a merge of an item that is not done");
@@ -245,6 +246,9 @@ fn land(
         &Command::Merge {
             item,
             commit: CommitHash(commit.clone()),
+            // Counted once the branch has moved: a count git cannot give
+            // is recorded as not known, and does not undo a merge made.
+            lines: ris::git::lines_changed(&p.work, &commit),
         },
     )?;
     ris::checkpoint::remove(&p.root, item);

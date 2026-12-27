@@ -53,7 +53,7 @@ pub struct InstallConfig {
 /// The last good build: the commit and item of the last merge in `log`.
 pub fn last_merged(log: &[Event]) -> Option<(ItemId, String)> {
     log.iter().rev().find_map(|e| match &e.structure {
-        Structure::ItemMerged { item, commit } => Some((*item, commit.0.clone())),
+        Structure::ItemMerged { item, commit, .. } => Some((*item, commit.0.clone())),
         _ => None,
     })
 }

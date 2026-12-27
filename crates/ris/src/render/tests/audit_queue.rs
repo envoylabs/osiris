@@ -51,6 +51,7 @@ fn merged() -> Loaded {
             Command::Merge {
                 item: ItemId(1),
                 commit: CommitHash("c1".to_owned()),
+                lines: None,
             },
         ],
     )

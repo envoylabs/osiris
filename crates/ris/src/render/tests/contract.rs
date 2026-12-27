@@ -267,6 +267,7 @@ fn every_view() -> Vec<Data> {
             Command::Merge {
                 item: ItemId(1),
                 commit: CommitHash("c1".to_owned()),
+                lines: None,
             },
         ],
     );

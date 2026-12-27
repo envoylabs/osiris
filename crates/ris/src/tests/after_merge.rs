@@ -91,6 +91,7 @@ fn merged(p: &Project, made: &str) -> ItemId {
         &Command::Merge {
             item,
             commit: commit(made),
+            lines: None,
         },
     );
     item

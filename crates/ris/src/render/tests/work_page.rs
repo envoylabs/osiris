@@ -2652,7 +2652,7 @@ fn the_metrics_view_draws_the_phase_it_opens_on() {
         "spend: not known (no run of the phase reported a spend), over 0 run(s); P-1: not known \
          (no run of the phase reported a spend), over 0 run(s)"
     );
-    assert_eq!(lines[9], "tokens and spend");
+    assert_eq!(lines[10], "tokens and spend");
     // The sums, as `ris metrics P-2 --json` gives them.
     assert_eq!(sum_line(&s, "runs"), "runs: 0");
     assert_eq!(sum_line(&s, "failed checks"), "failed checks: 0");

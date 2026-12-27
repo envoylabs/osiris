@@ -1809,6 +1809,14 @@
           "description": "The runs that ended on their agent tool's usage limit, by seat: a\nstop recorded as one (`usage_limit` on `run_stopped`), or one that\nrecords when its limit resets (`resets_at`). A seat with none is\nabsent.",
           "type": "object"
         },
+        "line_merges": {
+          "$ref": "#/$defs/CoveredMerges",
+          "description": "The merges `lines_merged` is over, and those it leaves out, which\nrecord no count of their lines."
+        },
+        "lines_merged": {
+          "$ref": "#/$defs/Measure",
+          "description": "The lines the merges made while the phase was open changed (each\nmerge's `lines_added` and `lines_removed` on `item_merged`, added\nup), over the merges that record them; not known where nothing\nmerged, or no merge recorded them."
+        },
         "merged": {
           "description": "The merges made while the phase was open, as its tally counts\nthem: what each figure \"for each merged item\" divides by.",
           "format": "uint",
@@ -1842,6 +1850,10 @@
           "$ref": "#/$defs/Measure",
           "description": "`spend_nano_usd` for each of `merged`; not known where the spend\nis not, or nothing merged."
         },
+        "spend_per_thousand_lines_nano_usd": {
+          "$ref": "#/$defs/Measure",
+          "description": "`spend_nano_usd` for each thousand of `lines_merged`; not known\nwhere either is not, or the merges changed no line. The spend is\nthat of every run that reported one, and the lines those of the\nmerges that record them, so where `line_merges` leaves merges out\nthe figure is higher than the phase's whole change would give."
+        },
         "spend_runs": {
           "$ref": "#/$defs/Covered",
           "description": "The runs `spend_nano_usd` is over, and those it leaves out: a run\nwith no usage report, or one a model of which reported no spend."
@@ -1867,7 +1879,10 @@
         "cache_read_share",
         "token_runs",
         "ended_on_limit",
-        "stops"
+        "stops",
+        "lines_merged",
+        "line_merges",
+        "spend_per_thousand_lines_nano_usd"
       ],
       "type": "object"
     },
@@ -1903,6 +1918,26 @@
       },
       "required": [
         "runs",
+        "left_out"
+      ],
+      "type": "object"
+    },
+    "CoveredMerges": {
+      "description": "How many of a phase's merges a figure is over, and how many it leaves\nout because they do not record what it needs.",
+      "properties": {
+        "left_out": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "merges": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "merges",
         "left_out"
       ],
       "type": "object"
@@ -10290,6 +10325,7 @@
         },
         {
           "additionalProperties": false,
+          "description": "`item`'s merge put `commit` on the branch merges land on.\n`lines_added` and `lines_removed` are the lines the commit adds\nand removes against its parent, as the merge counted them; both\nare written or neither, and both are absent where the merge could\nnot count them, and on events written before they existed, which\nkeep their hash.",
           "properties": {
             "commit": {
               "$ref": "#/$defs/CommitHash"
@@ -10300,6 +10336,22 @@
             },
             "item": {
               "$ref": "#/$defs/ItemId"
+            },
+            "lines_added": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "lines_removed": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             }
           },
           "required": [

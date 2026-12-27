@@ -140,6 +140,7 @@ fn item_in(kind: ItemStateKind) -> Harness {
         ItemStateKind::Merged => done().must(Command::Merge {
             item,
             commit: CommitHash("abc".into()),
+            lines: None,
         }),
     };
     assert_eq!(item_state_kind(&h.state.items[&item].state), kind);
@@ -205,6 +206,7 @@ fn item_command(kind: CommandKind) -> Option<Command> {
         CommandKind::Merge => Command::Merge {
             item,
             commit: CommitHash("def".into()),
+            lines: None,
         },
         CommandKind::HandOver => Command::HandOver {
             item,
@@ -1058,6 +1060,7 @@ fn a_dependency_on_a_superseded_item_waits_on_its_replacement() {
     let h = h.must(Command::Merge {
         item: ItemId(2),
         commit: CommitHash("abc".into()),
+        lines: None,
     });
     h.must(Command::Claim {
         item: ItemId(3),
@@ -1112,6 +1115,7 @@ fn an_item_given_a_dependency_on_a_claimed_item_leaves_ready_until_it_merges() {
         .must(Command::Merge {
             item: ItemId(1),
             commit: CommitHash("abc".into()),
+            lines: None,
         });
     assert_eq!(ready(&h), [2]);
     assert_eq!(h.state.check_index(), Ok(()));
@@ -1430,6 +1434,7 @@ fn an_item_whose_merge_is_in_the_line_is_retired_only_once_the_merge_ends() {
     let merged = asked.must(Command::Merge {
         item: ItemId(1),
         commit: CommitHash("def".into()),
+        lines: None,
     });
     assert!(merged.state.merging.is_empty());
 }
@@ -1689,6 +1694,7 @@ fn random_step(h: Harness, rng: Rng) -> (Harness, Rng) {
                 .tried(&Command::Merge {
                     item,
                     commit: CommitHash(format!("c{item}")),
+                    lines: None,
                 });
             (merged, rng)
         }
@@ -1824,6 +1830,7 @@ fn a_paused_seat_finishes_what_it_holds_and_takes_nothing_new() {
     let h = h.must(Command::Merge {
         item: ItemId(1),
         commit: CommitHash("abc".into()),
+        lines: None,
     });
     // Nothing new: no claim, and no audit for the paused auditor.
     assert_eq!(
@@ -3168,6 +3175,7 @@ fn dependencies_must_merge_before_a_claim() {
     let h = h.must(Command::Merge {
         item: ItemId(1),
         commit: CommitHash("abc".into()),
+        lines: None,
     });
     h.must(Command::Claim {
         item: ItemId(2),
@@ -3265,6 +3273,7 @@ fn a_review_stands_until_the_phase_merges_again() {
     let h = h.must(Command::Merge {
         item: ItemId(1),
         commit: CommitHash("c3".into()),
+        lines: None,
     });
     assert!(!h.state.reviews.contains_key(&PhaseId(1)));
     // The fold gives the same from the log alone.

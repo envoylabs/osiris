@@ -1,20 +1,21 @@
 //! What a phase cost, in the few figures its measurements open with:
 //! its spend, the spend, the runs and the writing seats' agent time for
-//! each merge, whose spend it was by model and by seat, how much of its tokens were
-//! cache reads, and how many of its runs ended on a usage limit. Each is
-//! worked out from the events the log records for the phase's runs: a
-//! run's usage report, its stop, and the merges made beside them.
+//! each merge, the spend for each thousand lines merged, whose spend it
+//! was by model and by seat, how much of its tokens were cache reads, and
+//! how many of its runs ended on a usage limit. Each is worked out from
+//! the events the log records for the phase's runs: a run's usage report,
+//! its stop, and the merges made beside them, with the lines each changed.
 
 use std::collections::BTreeMap;
 
 use itertools::Itertools;
 use ris_core::event::Event;
 use ris_core::ids::{AgentName, PhaseId};
-use ris_core::primitives::RunUsage;
+use ris_core::primitives::{MergedLines, RunUsage};
 
 use super::{reported, runs_of, usage_reports};
 use crate::project::{Loaded, during};
-use crate::schema::metrics::{Cost, CostBefore, Covered, Measure, ModelShare};
+use crate::schema::metrics::{Cost, CostBefore, Covered, CoveredMerges, Measure, ModelShare};
 
 #[cfg(test)]
 #[path = "tests/cost.rs"]
@@ -56,6 +57,8 @@ pub(super) fn of(l: &Loaded, phase: PhaseId, merged: usize, running_ms: u64) -> 
         .filter_map(|run| tokens_of(&reports, run))
         .collect();
     let stops = stops(&during);
+    let lines = lines_merged(&during);
+    let spend_per_thousand_lines_nano_usd = per_thousand_lines(&spend, &lines.0);
     Cost {
         merged,
         spend_per_merged_nano_usd: match &spend {
@@ -104,6 +107,45 @@ pub(super) fn of(l: &Loaded, phase: PhaseId, merged: usize, running_ms: u64) -> 
             stops.iter().filter(|(_, known)| known.is_some()).count(),
             stops.len(),
         ),
+        spend_per_thousand_lines_nano_usd,
+        lines_merged: lines.0,
+        line_merges: lines.1,
+    }
+}
+
+/// The lines the merges among `during` changed, over those that record
+/// them, and the merges that sum is over and leaves out.
+fn lines_merged(during: &[&Event]) -> (Measure<u64>, CoveredMerges) {
+    let merges: Vec<Option<MergedLines>> = during
+        .iter()
+        .filter_map(|e| e.structure.merged_lines())
+        .collect();
+    let counted: Vec<u64> = merges
+        .iter()
+        .flatten()
+        .map(|l| l.added + l.removed)
+        .collect();
+    let lines = match (merges.len(), counted.len()) {
+        (0, _) => Measure::unknown(NONE_MERGED),
+        (_, 0) => Measure::unknown("no merge of the phase recorded the lines it changed"),
+        _ => Measure::Known(counted.iter().sum()),
+    };
+    let over = CoveredMerges {
+        merges: counted.len(),
+        left_out: merges.len() - counted.len(),
+    };
+    (lines, over)
+}
+
+/// `spend` for each thousand of `lines`; not known where either is not,
+/// or there are no lines.
+fn per_thousand_lines(spend: &Measure<u64>, lines: &Measure<u64>) -> Measure<u64> {
+    match (spend, lines) {
+        (Measure::Known(_), Measure::Known(0)) => Measure::unknown("the merges changed no line"),
+        (Measure::Known(n), Measure::Known(lines)) => {
+            Measure::Known((*n as f64 * 1000.0 / *lines as f64).round() as u64)
+        }
+        (Measure::Known(_), unknown) | (unknown, _) => unknown.clone(),
     }
 }
 
@@ -194,11 +236,12 @@ pub(super) fn opening(phase: PhaseId, cost: &Cost, before: Option<&CostBefore>) 
         Some(b) => format!("what {phase} cost, with {} beside it:", b.phase),
         None => format!("what {phase} cost; no phase came before it:"),
     };
-    let figures: [Figure; 8] = [
+    let figures: [Figure; 9] = [
         ("spend", spend),
         ("spend for each merged item", |c| {
             known(&c.spend_per_merged_nano_usd, |n| usd(*n))
         }),
+        ("spend for each thousand lines merged", per_thousand),
         ("runs for each merged item", |c| {
             known(&c.runs_per_merged, |n| format!("{n:.2}"))
         }),
@@ -268,13 +311,37 @@ fn by(shares: impl Iterator<Item = String>) -> String {
     }
 }
 
-/// What a figure is over: `c`'s `what`, and how many more it leaves out,
-/// with what each of those `lacked`.
-fn over(c: Covered, what: &str, lacked: &str) -> String {
-    match c.left_out {
-        0 => format!("over {} {what}", c.runs),
-        n => format!("over {} {what}, and {n} more {lacked}", c.runs),
+/// What a figure is over: `count` of `what`, and how many more it leaves
+/// out, `left_out`, with what each of those `lacked`.
+fn over(count: usize, left_out: usize, what: &str, lacked: &str) -> String {
+    match left_out {
+        0 => format!("over {count} {what}"),
+        n => format!("over {count} {what}, and {n} more {lacked}"),
     }
+}
+
+/// What a figure over runs or stops, `c`, is over.
+fn over_runs(c: Covered, what: &str, lacked: &str) -> String {
+    over(c.runs, c.left_out, what, lacked)
+}
+
+/// The phase's spend for each thousand lines merged, the lines, and the
+/// merges they are over.
+fn per_thousand(c: &Cost) -> String {
+    let lines = match &c.lines_merged {
+        Measure::Known(n) => format!("{n} line(s) "),
+        Measure::Unknown { .. } => String::new(),
+    };
+    format!(
+        "{}, {lines}{}",
+        known(&c.spend_per_thousand_lines_nano_usd, |n| usd(*n)),
+        over(
+            c.line_merges.merges,
+            c.line_merges.left_out,
+            "merge(s)",
+            "recorded no count of its lines"
+        )
+    )
 }
 
 /// The phase's spend and the runs it is over.
@@ -282,7 +349,7 @@ fn spend(c: &Cost) -> String {
     format!(
         "{}, {}",
         known(&c.spend_nano_usd, |n| usd(*n)),
-        over(c.spend_runs, "run(s)", "reported no spend")
+        over_runs(c.spend_runs, "run(s)", "reported no spend")
     )
 }
 
@@ -292,7 +359,7 @@ fn cache_reads(c: &Cost) -> String {
     format!(
         "{}, {}",
         known(&c.cache_read_share, |share| percent(*share, 1)),
-        over(c.token_runs, "run(s)", "reported no count of every kind")
+        over_runs(c.token_runs, "run(s)", "reported no count of every kind")
     )
 }
 
@@ -312,6 +379,6 @@ fn ended_on_limit(c: &Cost) -> String {
     format!(
         "{}{by_seat}, {}",
         c.ended_on_limit.values().sum::<usize>(),
-        over(c.stops, "stop(s)", "did not record how its run ended")
+        over_runs(c.stops, "stop(s)", "did not record how its run ended")
     )
 }

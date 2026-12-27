@@ -76,21 +76,27 @@ fn used(name: &str, run: u64, used: &[Used]) -> (Structure, TextPart) {
     (report, text)
 }
 
-fn merged(item: u32) -> (Structure, TextPart) {
+/// The merge of `item`, recording the lines it added and removed where
+/// `lines` gives them.
+fn merged(item: u32, lines: Option<(u64, u64)>) -> (Structure, TextPart) {
     let merge = Structure::ItemMerged {
         item: ItemId(item),
         commit: CommitHash("abc".into()),
+        lines_added: lines.map(|(added, _)| added),
+        lines_removed: lines.map(|(_, removed)| removed),
     };
     (merge, TextPart::new())
 }
 
 /// Two phases, each event at its sequence number times 100 ms. P-1,
 /// closed: finch's one run, on the model alpha, spends 4 dollars and
-/// merges I-1. P-2, open: finch's run, on alpha and beta, spends 6 and 2
-/// dollars and ends on its usage limit; rook's, on beta, spends 2 and
-/// ends at a stop that records only when its limit resets; I-2 and I-3
-/// merge; and a second run of rook's reports no spend and no closing
-/// count of its output, and its stop does not record how it ended.
+/// merges I-1, which changes 400 lines. P-2, open: finch's run, on alpha
+/// and beta, spends 6 and 2 dollars and ends on its usage limit; rook's,
+/// on beta, spends 2 and ends at a stop that records only when its limit
+/// resets; I-2 merges, changing 2000 lines, and I-3 merges with no count
+/// of its lines; and a second run of rook's reports no spend and no
+/// closing count of its output, and its stop does not record how it
+/// ended.
 fn two_phases() -> Loaded {
     let plain = |s: Structure| (s, TextPart::new());
     loaded_with_text(vec![
@@ -101,7 +107,7 @@ fn two_phases() -> Loaded {
         plain(claimed(1, "finch")),
         used("finch", 3, &[("alpha", Some(4), [10, 0], Some(10), 80)]),
         stopped("finch", Some(false), None),
-        merged(1),
+        merged(1, Some((300, 100))),
         plain(Structure::PhaseClosed {
             phase: PhaseId(1),
             report: Hash::ZERO,
@@ -126,8 +132,8 @@ fn two_phases() -> Loaded {
         stopped("finch", Some(true), None),
         used("rook", 14, &[("beta", Some(2), [50, 0], Some(50), 900)]),
         stopped("rook", None, Some(5_000)),
-        merged(2),
-        merged(3),
+        merged(2, Some((1500, 500))),
+        merged(3, None),
         // 22 to 24: rook's second run, 200 ms long.
         started("rook"),
         used("rook", 22, &[("alpha", None, [5, 0], None, 0)]),
@@ -145,6 +151,8 @@ fn a_phase_opens_with_what_it_cost_and_the_phase_before_beside_it() {
         "what P-2 cost, with P-1 beside it:",
         "  spend: $10.00, over 2 run(s), and 1 more reported no spend; P-1: $4.00, over 1 run(s)",
         "  spend for each merged item: $5.00; P-1: $4.00",
+        "  spend for each thousand lines merged: $5.00, 2000 line(s) over 1 merge(s), and 1 more \
+         recorded no count of its lines; P-1: $10.00, 400 line(s) over 1 merge(s)",
         "  runs for each merged item: 1.50; P-1: 1.00",
         "  agent time of the writing seats for each merged item: 0.00 h; P-1: 0.00 h",
         "  spend by model: alpha 60%, beta 40%; P-1: alpha 100%",
@@ -189,6 +197,10 @@ fn a_phase_s_cost_is_counted_from_its_runs_reports_and_stops() {
             "token_runs": {"runs": 2, "left_out": 1},
             "ended_on_limit": {"finch": 1, "rook": 1},
             "stops": {"runs": 2, "left_out": 1},
+            // I-2's 1500 added and 500 removed; I-3 records none.
+            "lines_merged": 2000,
+            "line_merges": {"merges": 1, "left_out": 1},
+            "spend_per_thousand_lines_nano_usd": 5_000_000_000u64,
         })
     );
     // The phase before is the one with the next lower number, and its
@@ -240,8 +252,81 @@ fn a_phase_whose_run_reported_no_spend_says_its_spend_is_not_known() {
          reported no spend"
     );
     assert_eq!(
-        opening[5],
+        opening[6],
         "  spend by model: not known (no spend is known)"
+    );
+    assert_eq!(cost.lines_merged, Measure::unknown(super::NONE_MERGED));
+    assert_eq!(
+        opening[3],
+        "  spend for each thousand lines merged: not known (no run of the phase reported a \
+         spend), over 0 merge(s)"
+    );
+}
+
+/// A phase whose merges record no count of their lines, as merges made
+/// before they recorded one do, says that its lines and its spend for
+/// each thousand of them are not known, and how many merges it leaves
+/// out.
+#[test]
+fn a_phase_whose_merges_record_no_lines_says_its_spend_for_each_thousand_is_not_known() {
+    let plain = |s: Structure| (s, TextPart::new());
+    let l = loaded_with_text(vec![
+        plain(Structure::PhaseOpened { phase: PhaseId(1) }),
+        plain(added(1, 1, None)),
+        plain(added(2, 1, None)),
+        started("finch"),
+        used("finch", 4, &[("alpha", Some(3), [5, 0], Some(1), 0)]),
+        merged(1, None),
+        merged(2, None),
+    ]);
+    let cost = phase_metrics(&l, PhaseId(1)).cost;
+    let none = Measure::unknown("no merge of the phase recorded the lines it changed");
+    assert_eq!(cost.lines_merged, none);
+    assert_eq!(cost.spend_per_thousand_lines_nano_usd, none);
+    assert_eq!(
+        serde_json::to_value(cost.line_merges).unwrap(),
+        json!({"merges": 0, "left_out": 2})
+    );
+    assert_eq!(
+        phase(&l, PhaseId(1)).json["opening"][3],
+        "  spend for each thousand lines merged: not known (no merge of the phase recorded the \
+         lines it changed), over 0 merge(s), and 2 more recorded no count of its lines"
+    );
+}
+
+/// Merges that record their lines, every one, give the spend for each
+/// thousand over all of them; merges that changed no line give no such
+/// figure, rather than one divided by nothing.
+#[test]
+fn a_phase_whose_merges_all_record_their_lines_is_counted_over_every_merge() {
+    let plain = |s: Structure| (s, TextPart::new());
+    let phase_with = |lines: [(u64, u64); 2]| {
+        loaded_with_text(vec![
+            plain(Structure::PhaseOpened { phase: PhaseId(1) }),
+            plain(added(1, 1, None)),
+            plain(added(2, 1, None)),
+            started("finch"),
+            used("finch", 4, &[("alpha", Some(3), [5, 0], Some(1), 0)]),
+            merged(1, Some(lines[0])),
+            merged(2, Some(lines[1])),
+        ])
+    };
+    let cost = phase_metrics(&phase_with([(1000, 200), (250, 50)]), PhaseId(1)).cost;
+    assert_eq!(cost.lines_merged, Measure::Known(1500));
+    assert_eq!(
+        serde_json::to_value(cost.line_merges).unwrap(),
+        json!({"merges": 2, "left_out": 0})
+    );
+    // $3 over 1500 lines is $2 for each thousand.
+    assert_eq!(
+        cost.spend_per_thousand_lines_nano_usd,
+        Measure::Known(2_000_000_000)
+    );
+    let unchanged = phase_metrics(&phase_with([(0, 0), (0, 0)]), PhaseId(1)).cost;
+    assert_eq!(unchanged.lines_merged, Measure::Known(0));
+    assert_eq!(
+        unchanged.spend_per_thousand_lines_nano_usd,
+        Measure::unknown("the merges changed no line")
     );
 }
 

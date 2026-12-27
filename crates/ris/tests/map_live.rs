@@ -112,6 +112,7 @@ fn merge_an_item(dir: &Path, item: u32, file: &str) {
         &Step::Merge {
             item: ItemId(item),
             commit,
+            lines: None,
         },
     );
     git(dir, &["switch", "-q", "main"]);

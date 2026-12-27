@@ -215,6 +215,36 @@ pub fn records(out: &[u8]) -> Vec<String> {
         .collect()
 }
 
+/// The lines `commit` adds and removes against its first parent, in the
+/// repository at `dir`, as git counts them: none where git cannot say
+/// (a commit with no parent, or one git does not hold).
+pub fn lines_changed(dir: &Path, commit: &str) -> Option<ris_core::primitives::MergedLines> {
+    numstat(&git(dir, &["diff", "--numstat", &format!("{commit}^"), commit]).ok()?)
+}
+
+/// The lines `git diff --numstat` printed as `out` adds and removes,
+/// summed over its files: each line is the lines added, the lines
+/// removed and the path, apart by tabs, and a binary file's counts are
+/// `-`, which count none. None where a line is not of that form.
+pub fn numstat(out: &str) -> Option<ris_core::primitives::MergedLines> {
+    let count = |n: &str| match n {
+        "-" => Some(0),
+        n => n.parse::<u64>().ok(),
+    };
+    let files: Vec<(u64, u64)> = out
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| match line.splitn(3, '\t').collect::<Vec<_>>()[..] {
+            [added, removed, _] => Some((count(added)?, count(removed)?)),
+            _ => None,
+        })
+        .collect::<Option<_>>()?;
+    Some(ris_core::primitives::MergedLines {
+        added: files.iter().map(|(added, _)| added).sum(),
+        removed: files.iter().map(|(_, removed)| removed).sum(),
+    })
+}
+
 /// A commit as ris names it to a reader: its first twelve characters.
 pub fn short(commit: &str) -> &str {
     &commit[..commit.len().min(12)]

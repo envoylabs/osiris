@@ -110,6 +110,7 @@ fn the_document_carries_the_phase_its_items_seats_decisions_checks_and_events() 
         Command::Merge {
             item: ItemId(1),
             commit: CommitHash("abc".to_owned()),
+            lines: None,
         },
         Command::Audit {
             item: ItemId(1),

@@ -1345,6 +1345,7 @@ fn a_merge_that_landed_starts_the_seat_only_where_it_has_more_to_take() {
             &Command::Merge {
                 item: ItemId(1),
                 commit: ris_core::ids::CommitHash("abc".to_owned()),
+                lines: None,
             },
         )
         .unwrap();
@@ -1365,6 +1366,7 @@ fn a_message_after_a_merge_that_starts_nothing_starts_the_seat() {
         &Command::Merge {
             item: ItemId(1),
             commit: ris_core::ids::CommitHash("abc".to_owned()),
+            lines: None,
         },
     )
     .unwrap();
@@ -1433,6 +1435,7 @@ fn the_supervisor_does_not_end_while_a_hand_over_s_work_is_open() {
         &Command::Merge {
             item: ItemId(1),
             commit: CommitHash("abc".to_owned()),
+            lines: None,
         },
     )
     .unwrap();

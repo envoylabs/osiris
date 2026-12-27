@@ -338,9 +338,12 @@ pub enum Command {
         by: AgentName,
         evidence: Vec<EvidenceId>,
     },
+    /// `item`'s merge put `commit` on the branch merges land on. `lines`
+    /// are the lines the commit changed, where the merge counted them.
     Merge {
         item: ItemId,
         commit: CommitHash,
+        lines: Option<crate::primitives::MergedLines>,
     },
     /// The seat that holds an item hands it over at `commit` (`ris
     /// done`), for ris to run its checks and then its merge with no
@@ -1189,11 +1192,17 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             })])
         }
 
-        Command::Merge { item, commit } => {
+        Command::Merge {
+            item,
+            commit,
+            lines,
+        } => {
             item_move(state, *item, kind)?;
             Ok(vec![Effect::new(Structure::ItemMerged {
                 item: *item,
                 commit: commit.clone(),
+                lines_added: lines.map(|l| l.added),
+                lines_removed: lines.map(|l| l.removed),
             })])
         }
 

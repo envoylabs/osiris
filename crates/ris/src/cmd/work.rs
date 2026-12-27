@@ -127,6 +127,7 @@ fn refuse_merge(l: &Loaded, actor: &Actor, item: ItemId) -> Result<(), CliError>
         &Command::Merge {
             item,
             commit: CommitHash(String::new()),
+            lines: None,
         },
     )?;
     if let Actor::Agent(seat) = actor {

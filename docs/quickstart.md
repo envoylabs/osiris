@@ -1028,11 +1028,13 @@ previous one, to show it. For the phase shown it opens, as `ris metrics
 P-n` does in the terminal, with what the phase cost, each figure with
 that of the phase before beside it: its spend, the spend, the runs and
 the writing seats' agent time for each merged item (the runs count
-every seat's, the agent time only the lead's and the builders'), whose
-spend it was by model and by
-seat, the share of its tokens that were cache reads, and how many of
-its runs ended on a usage limit, by seat. A figure that some runs do
-not record is given for the rest, with how many it leaves out; a run
+every seat's, the agent time only the lead's and the builders'), the
+spend for each thousand lines merged, whose spend it was by model and
+by seat, the share of its tokens that were cache reads, and how many of
+its runs ended on a usage limit, by seat. A figure that some runs or
+merges do not record is given for the rest, with how many it leaves
+out; a merge made before `ris` recorded the lines a merge changed
+records none; a run
 that ended before `ris` recorded whether a run ended on its usage limit
 is left out of that count unless its stop recorded when the limit
 resets. Then it gives its sums:

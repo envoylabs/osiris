@@ -1328,6 +1328,20 @@ fields under them. In `cost`:
   existed does. `stops` says what that is counted over: `runs`, the
   stops that record how their run ended, and `left_out`, those that
   record neither key.
+- `lines_merged` is the lines the merges made while the phase was open
+  changed: each `item_merged`'s `lines_added` and `lines_removed`, added
+  up, over the merges that record them. A merge records them as it is
+  made, counted by git against the commit's parent, a binary file
+  counting none; a merge recorded before the keys existed, or one whose
+  lines git could not count, has neither. `line_merges` says what the
+  sum is over: `merges`, the merges summed, and `left_out`, those with
+  no count. `lines_merged` is unknown where nothing merged or no merge
+  records its lines. `spend_per_thousand_lines_nano_usd` is
+  `spend_nano_usd` for each thousand of `lines_merged`, unknown where
+  either is or where the merges changed no line. The spend is every
+  reporting run's and the lines only the counted merges', so where
+  `line_merges` leaves merges out the figure is higher than the phase's
+  whole change would give.
 
 ## The schema
 

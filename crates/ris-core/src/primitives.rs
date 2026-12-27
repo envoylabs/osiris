@@ -656,6 +656,14 @@ pub enum ConfigCommand {
     SeatNameRunners,
 }
 
+/// The lines a merged commit adds and removes, against its parent, as
+/// git counts them (`git diff --numstat`); a binary file counts none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MergedLines {
+    pub added: u64,
+    pub removed: u64,
+}
+
 /// The stage that kept a merge from landing. Contains no command output.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

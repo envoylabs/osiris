@@ -388,6 +388,7 @@ fn a_waiting_auditor_starts_again_for_the_reviews_of_the_phase_once_every_item_h
         &Command::Merge {
             item,
             commit: CommitHash("abc".into()),
+            lines: None,
         },
     );
     let l = p.load().unwrap();

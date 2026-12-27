@@ -166,6 +166,20 @@ pub struct Cost {
     /// The stops `ended_on_limit` is counted over, and those it leaves
     /// out, which do not record how the run ended.
     pub stops: Covered,
+    /// The lines the merges made while the phase was open changed (each
+    /// merge's `lines_added` and `lines_removed` on `item_merged`, added
+    /// up), over the merges that record them; not known where nothing
+    /// merged, or no merge recorded them.
+    pub lines_merged: Measure<u64>,
+    /// The merges `lines_merged` is over, and those it leaves out, which
+    /// record no count of their lines.
+    pub line_merges: CoveredMerges,
+    /// `spend_nano_usd` for each thousand of `lines_merged`; not known
+    /// where either is not, or the merges changed no line. The spend is
+    /// that of every run that reported one, and the lines those of the
+    /// merges that record them, so where `line_merges` leaves merges out
+    /// the figure is higher than the phase's whole change would give.
+    pub spend_per_thousand_lines_nano_usd: Measure<u64>,
 }
 
 /// How many of a phase's runs a figure is over, and how many it leaves
@@ -173,6 +187,14 @@ pub struct Cost {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Covered {
     pub runs: usize,
+    pub left_out: usize,
+}
+
+/// How many of a phase's merges a figure is over, and how many it leaves
+/// out because they do not record what it needs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct CoveredMerges {
+    pub merges: usize,
     pub left_out: usize,
 }
 

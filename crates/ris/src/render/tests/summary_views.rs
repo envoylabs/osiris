@@ -71,6 +71,7 @@ fn landed(item: u32) -> [Command; 2] {
         Command::Merge {
             item: ItemId(item),
             commit: CommitHash(format!("c{item}")),
+            lines: None,
         },
     ]
 }

@@ -115,6 +115,7 @@ pub(crate) fn merge(item: u32) -> Command {
     Command::Merge {
         item: ItemId(item),
         commit: ris_core::ids::CommitHash(format!("commit-of-{item}")),
+        lines: None,
     }
 }
 

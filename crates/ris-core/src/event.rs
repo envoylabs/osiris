@@ -213,9 +213,19 @@ pub enum Structure {
         commit: CommitHash,
         onto: CommitHash,
     },
+    /// `item`'s merge put `commit` on the branch merges land on.
+    /// `lines_added` and `lines_removed` are the lines the commit adds
+    /// and removes against its parent, as the merge counted them; both
+    /// are written or neither, and both are absent where the merge could
+    /// not count them, and on events written before they existed, which
+    /// keep their hash.
     ItemMerged {
         item: ItemId,
         commit: CommitHash,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lines_added: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lines_removed: Option<u64>,
     },
     /// The merge of a done item was asked for by `seat`, which holds
     /// it. Merges are made one at a time in the order of these records;
@@ -828,6 +838,24 @@ impl Structure {
             Self::ItemMerged { item, .. }
             | Self::MergeRefused { item, .. }
             | Self::MergeLeft { item } => Some(LineMove::Leave(*item)),
+            _ => None,
+        }
+    }
+
+    /// The record of a merge made, `ItemMerged`, with the lines its
+    /// commit changed where it records them: `Some(None)` for a merge
+    /// that records no count, `None` for a record that is no merge.
+    pub fn merged_lines(&self) -> Option<Option<crate::primitives::MergedLines>> {
+        match self {
+            Self::ItemMerged {
+                lines_added,
+                lines_removed,
+                ..
+            } => Some(
+                lines_added
+                    .zip(*lines_removed)
+                    .map(|(added, removed)| crate::primitives::MergedLines { added, removed }),
+            ),
             _ => None,
         }
     }

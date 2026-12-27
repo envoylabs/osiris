@@ -239,6 +239,7 @@ pub(crate) fn merged(p: &Project, item: u32, commit: &str) {
         &Command::Merge {
             item,
             commit: CommitHash(commit.to_owned()),
+            lines: None,
         },
     );
 }

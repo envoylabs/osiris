@@ -74,6 +74,8 @@ pub(in crate::render) fn two_phases() -> Loaded {
         Structure::ItemMerged {
             item: i,
             commit: CommitHash("abc".into()),
+            lines_added: None,
+            lines_removed: None,
         },
         added(2, 1, Some(i)),
         Structure::PhaseClosed {
@@ -268,6 +270,8 @@ fn finished(id: u32) -> Vec<Structure> {
         Structure::ItemMerged {
             item,
             commit: CommitHash("abc".into()),
+            lines_added: None,
+            lines_removed: None,
         },
     ]
 }

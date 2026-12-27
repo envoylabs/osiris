@@ -14,6 +14,7 @@ fn merged(item: u32, at: &str) -> [Command; 3] {
         Command::Merge {
             item: ItemId(item),
             commit: CommitHash(at.to_owned()),
+            lines: None,
         },
     ]
 }

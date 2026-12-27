@@ -120,7 +120,9 @@ pub fn document(
 /// recorded: the latest, were there two.
 fn merged_at(l: &Loaded, commit: &str) -> Option<(ris_core::ids::ItemId, u64)> {
     l.log.iter().rev().find_map(|e| match &e.structure {
-        Structure::ItemMerged { item, commit: at } if at.0 == commit => Some((*item, e.at)),
+        Structure::ItemMerged {
+            item, commit: at, ..
+        } if at.0 == commit => Some((*item, e.at)),
         _ => None,
     })
 }

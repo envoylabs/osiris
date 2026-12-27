@@ -123,7 +123,7 @@ impl State {
                     evidence: evidence.clone(),
                 },
             )?,
-            Structure::ItemMerged { item, commit } => self.item_merged(seq, *item, commit)?,
+            Structure::ItemMerged { item, commit, .. } => self.item_merged(seq, *item, commit)?,
             Structure::ActionRaised {
                 action,
                 by,
