@@ -194,6 +194,7 @@ fn the_files_that_set_limits_are_denied_by_absolute_path() {
         "Edit(//r/.osiris/OSIRIS.md)",
         "Edit(//r-rook/CLAUDE.local.md)",
         "Edit(//r/.osiris/after-merge)",
+        "Edit(//r/.osiris/.cargo)",
     ] {
         assert!(d.contains(&want.to_owned()), "{want} in {d:?}");
     }
@@ -213,6 +214,39 @@ fn the_files_that_set_limits_are_denied_by_absolute_path() {
     assert!(p.contains(&PathBuf::from("/r/.osiris/OSIRIS.md")));
     let unique: Vec<_> = p.iter().cloned().dedup().collect();
     assert_eq!(unique, p, "each path once");
+}
+
+#[test]
+fn what_cargo_reads_as_configuration_in_its_home_is_denied() {
+    let home = Path::new("/h/.cargo");
+    let d = deny_edits(&cargo_protected(home));
+    for want in [
+        "Edit(//h/.cargo/config.toml)",
+        "Edit(//h/.cargo/config)",
+        "Edit(//h/.cargo/credentials.toml)",
+        "Edit(//h/.cargo/credentials)",
+        "Edit(//h/.cargo/bin)",
+    ] {
+        assert!(d.contains(&want.to_owned()), "{want} in {d:?}");
+    }
+    // The build cache beside them is not.
+    assert!(!d.iter().any(|e| e.contains("registry")), "{d:?}");
+}
+
+#[test]
+fn cargo_s_home_is_where_its_variable_says_else_under_the_home_directory() {
+    let home = Some(Path::new("/h"));
+    assert_eq!(
+        cargo_home(Some("/c".into()), home),
+        Some(PathBuf::from("/c"))
+    );
+    assert_eq!(cargo_home(None, home), Some(PathBuf::from("/h/.cargo")));
+    // Set to nothing, it names no directory.
+    assert_eq!(
+        cargo_home(Some("".into()), home),
+        Some(PathBuf::from("/h/.cargo"))
+    );
+    assert_eq!(cargo_home(None, None), None);
 }
 
 #[test]

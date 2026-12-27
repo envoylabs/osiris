@@ -624,6 +624,10 @@ fn start_once(
         let own = abs(&dir, "--git-dir").filter(|g| *g != common);
         ris::runner::GitDirs { common, own }
     });
+    // The seat's environment is this process's, as is the person's run
+    // of the checks after merges, which the supervisor starts too.
+    let cargo_home =
+        ris::runner::cargo_home(std::env::var_os("CARGO_HOME"), ris::home::dir().as_deref());
     let args = agent_args(
         adapter,
         seat,
@@ -634,6 +638,7 @@ fn start_once(
             root: &p.root,
             rules: &p.rules_path(),
             dir: &dir,
+            cargo_home: cargo_home.as_deref(),
             git: git_dirs.as_ref(),
             rebase: rebase.as_ref(),
         },
@@ -743,13 +748,15 @@ fn start_once(
 }
 
 /// Where a seat's agent runs and what stands around it: the main
-/// checkout (`root`), the rules file in force, the seat's own directory
-/// and, in a git repository, its git directories and a rebase left
-/// unfinished in its directory.
+/// checkout (`root`), the rules file in force, the seat's own directory,
+/// cargo's home where it is known (`ris::runner::cargo_home`) and, in a
+/// git repository, its git directories and a rebase left unfinished in
+/// its directory.
 struct Places<'a> {
     root: &'a Path,
     rules: &'a Path,
     dir: &'a Path,
+    cargo_home: Option<&'a Path>,
     git: Option<&'a ris::runner::GitDirs>,
     rebase: Option<&'a ris::status::Rebase>,
 }
@@ -778,9 +785,11 @@ fn agent_args(
     let git_protected = places
         .git
         .map(|g| ris::runner::git_protected(g, places.dir));
+    let cargo_protected = places.cargo_home.map(ris::runner::cargo_protected);
     let protected: Vec<_> = ris::runner::protected(places.root, places.rules, places.dir)
         .into_iter()
         .chain(git_protected.into_iter().flatten())
+        .chain(cargo_protected.into_iter().flatten())
         .collect();
     let prompt = match places.rebase {
         Some(r) => format!(

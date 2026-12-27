@@ -118,7 +118,8 @@ fn a_seat_s_agent_is_started_with_what_its_role_and_the_project_allow() {
         hold_back: std::collections::BTreeMap::new(),
     };
     let runner = RunnerConfig {
-        write: vec!["cache/of/the/build".to_owned()],
+        // Cargo's home, granted whole as a build cache.
+        write: vec!["cache/of/the/build".to_owned(), "home/.cargo".to_owned()],
         network: vec!["crates.example".to_owned()],
         allow: BTreeMap::from([
             ("builder".to_owned(), vec!["Bash(make:*)".to_owned()]),
@@ -137,6 +138,7 @@ fn a_seat_s_agent_is_started_with_what_its_role_and_the_project_allow() {
         root: Path::new("repo"),
         rules: Path::new("repo/OSIRIS.md"),
         dir: Path::new("repo-rook"),
+        cargo_home: Some(Path::new("home/.cargo")),
         git: Some(&git),
         rebase: None,
     };
@@ -193,8 +195,18 @@ fn a_seat_s_agent_is_started_with_what_its_role_and_the_project_allow() {
         write.contains(&"cache/of/the/build".to_owned()),
         "{write:?}"
     );
+    assert!(write.contains(&"home/.cargo".to_owned()), "{write:?}");
     let deny = list(&settings["sandbox"]["filesystem"]["denyWrite"]);
-    for file in ["repo/.osiris/config.toml", "repo/.osiris/after-merge"] {
+    for file in [
+        "repo/.osiris/config.toml",
+        "repo/.osiris/after-merge",
+        "repo/.osiris/.cargo",
+        // What cargo, run as the person, reads as configuration or runs.
+        "home/.cargo/config.toml",
+        "home/.cargo/config",
+        "home/.cargo/credentials.toml",
+        "home/.cargo/bin",
+    ] {
         assert!(deny.contains(&file.to_owned()), "{file}: {deny:?}");
     }
     assert_eq!(
@@ -263,6 +275,7 @@ fn a_seat_loads_the_person_s_setup_unless_its_binding_or_the_runner_says_not() {
         root: Path::new("repo"),
         rules: Path::new("repo/OSIRIS.md"),
         dir: Path::new("repo-rook"),
+        cargo_home: None,
         git: None,
         rebase: None,
     };
@@ -321,6 +334,7 @@ fn a_seat_s_own_entry_is_in_its_run_alone() {
         root: Path::new("repo"),
         rules: Path::new("repo/OSIRIS.md"),
         dir: Path::new("repo-rook"),
+        cargo_home: None,
         git: None,
         rebase: None,
     };

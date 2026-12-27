@@ -127,8 +127,11 @@ pub fn rebase_unfinished(branch: &str, onto: &str) -> String {
 /// which the person's run checks out and builds in outside any sandbox:
 /// a seat that wrote it could point its `.git` at a git directory of its
 /// own, or leave a file in its build cache for the person's checks to
-/// use. The store and evidence beside them stay writable; the chain
-/// shows any tampering with the store.
+/// use. With it, the `.cargo` directory in `.osiris/`, a parent of that
+/// worktree: cargo reads the configuration in every parent of where it
+/// runs, and what it names it runs (see [`cargo_protected`]). The store
+/// and evidence beside them stay writable; the chain shows any
+/// tampering with the store.
 pub fn protected(root: &Path, rules: &Path, dir: &Path) -> Vec<PathBuf> {
     let osiris = root.join(crate::project::DIR);
     let rendered = [root, dir].into_iter().flat_map(|base| {
@@ -143,6 +146,7 @@ pub fn protected(root: &Path, rules: &Path, dir: &Path) -> Vec<PathBuf> {
         osiris.join(crate::project::RULES_FILE),
         rules.to_path_buf(),
         crate::status::after_merge_dir(root),
+        osiris.join(".cargo"),
     ]
     .into_iter()
     .chain(rendered)
@@ -581,6 +585,55 @@ pub fn git_protected(git: &GitDirs, dir: &Path) -> Vec<PathBuf> {
             .chain([dir.join(".git")])
     });
     common.chain(own).collect()
+}
+
+/// What in cargo's home cargo reads as configuration, or keeps
+/// credentials or installed programs in. From the Cargo Book, read
+/// 2026-12-27: the reference's Configuration page, "Hierarchical
+/// structure", lists "`$CARGO_HOME/config.toml`" among the files probed
+/// and says "Cargo also reads config files without the `.toml`
+/// extension, such as `.cargo/config`"; its "Credentials" section says
+/// "Configuration values with sensitive information are stored in the
+/// `$CARGO_HOME/credentials.toml` file" and that cargo "reads and writes
+/// credential files without the `.toml` extension"; the guide's "Cargo
+/// Home" page says "The bin directory contains executables of crates
+/// that were installed via `cargo install` or `rustup`".
+const CARGO_HOME_PROTECTED: [&str; 5] = [
+    "config.toml",
+    "config",
+    "credentials.toml",
+    "credentials",
+    "bin",
+];
+
+/// What in cargo's home at `cargo_home` a seat must never write, though
+/// a project may let it write the home as a build cache
+/// (`[runner] write`): the files cargo reads as configuration, its
+/// credentials, and the programs installed there. The person's run of
+/// the checks after merges runs cargo outside any sandbox, and the
+/// configuration names programs cargo runs (the Configuration page,
+/// read 2026-12-27, under `build.rustc-wrapper`: "Sets a wrapper to
+/// execute instead of `rustc`"), so a seat that wrote it would have
+/// its code run as the person. They are denied whether or not a grant
+/// covers them, so a wider grant (the home directory whole) does not
+/// reach them either.
+pub fn cargo_protected(cargo_home: &Path) -> Vec<PathBuf> {
+    CARGO_HOME_PROTECTED
+        .iter()
+        .map(|f| cargo_home.join(f))
+        .collect()
+}
+
+/// Cargo's home: `set`, the value of `CARGO_HOME`, where it is set to
+/// something, and `.cargo` in the `home` directory otherwise (the Cargo
+/// Book's "Cargo Home" page, read 2026-12-27: "By default, the Cargo
+/// home is located in `$HOME/.cargo/`" and "You can alter the location
+/// of the Cargo home by setting the `CARGO_HOME` environmental
+/// variable"). `None` where neither is known.
+pub fn cargo_home(set: Option<std::ffi::OsString>, home: Option<&Path>) -> Option<PathBuf> {
+    set.filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| home.map(|h| h.join(".cargo")))
 }
 
 #[cfg(test)]
