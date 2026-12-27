@@ -1,5 +1,5 @@
 //! The commands whose `--json` data a function under `render` builds
-//! from the loaded log alone, as the schema names them. Their data is
+//! from the loaded log alone, as the schema calls them. Their data is
 //! held to the committed schema on a log a test writes, with no
 //! process (`render/tests/contract.rs`, which fails unless it validates
 //! each of these and no other). The schema's process test

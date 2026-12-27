@@ -530,7 +530,7 @@
               "type": "null"
             }
           ],
-          "description": "Its author, the seat that is to hand it over; absent where the\nlog names none."
+          "description": "Its author, the seat that is to hand it over; absent where the\nlog gives none."
         }
       },
       "required": [
@@ -640,7 +640,7 @@
           ]
         },
         "depends_on": {
-          "description": "The items it depends on, merged or not, a replaced one named by\nwhat replaced it, in the order it was added with.",
+          "description": "The items it depends on, merged or not, a replaced one given by\nwhat replaced it, in the order it was added with.",
           "items": {
             "$ref": "#/$defs/ItemId"
           },
@@ -1033,7 +1033,7 @@
           "type": "integer"
         },
         "id": {
-          "description": "`path:start`, which `calls` and `callers` name it by.",
+          "description": "`path:start`, which `calls` and `callers` cite it by.",
           "type": "string"
         },
         "lines": {
@@ -1215,7 +1215,7 @@
           "type": "integer"
         },
         "calls": {
-          "description": "The functions of the repository it calls, where the text says\nwhich: by a path, by the caller's own file, or for a method by\nthe type written for the value it is called on. A call the text\nleaves open to more than one function names each.",
+          "description": "The functions of the repository it calls, where the text says\nwhich: by a path, by the caller's own file, or for a method by\nthe type written for the value it is called on. A call the text\nleaves open to more than one function lists each.",
           "items": {
             "$ref": "#/$defs/Callee"
           },
@@ -2037,7 +2037,7 @@
           "type": "object"
         }
       ],
-      "description": "`ris decide`: a named decision taken, the walk's outcome, or with\n`--json` and no decision the queue."
+      "description": "`ris decide`: a cited decision taken, the walk's outcome, or with\n`--json` and no decision the queue."
     },
     "Decision": {
       "description": "A decision.",
@@ -2056,7 +2056,7 @@
           "$ref": "#/$defs/Actor"
         },
         "carried_by": {
-          "description": "The items that carry it out, named when they were added or in\nits follow-up, in id order; absent when there are none.",
+          "description": "The items that carry it out, cited when they were added or in\nits follow-up, in id order; absent when there are none.",
           "items": {
             "$ref": "#/$defs/ItemId"
           },
@@ -2386,7 +2386,7 @@
       "type": "object"
     },
     "Edge": {
-      "description": "One connection, from the file that names the other.",
+      "description": "One connection, from the file that cites the other.",
       "properties": {
         "from": {
           "type": "string"
@@ -2764,7 +2764,7 @@
       "type": "object"
     },
     "Fault": {
-      "description": "A point a decision fails, and the field that fails it, named as the\ntext fields of a decision are: `question`, `option.1`, `summary`.",
+      "description": "A point a decision fails, and the field that fails it, called as the\ntext fields of a decision are: `question`, `option.1`, `summary`.",
       "properties": {
         "field": {
           "type": "string"
@@ -2801,7 +2801,7 @@
           "type": "array"
         },
         "state": {
-          "description": "`queued` (nothing follows from it yet), `held` (someone is\nfollowing it up) or `done`; `unrecorded` only where a command's\nanswer names a decision with nothing recorded.",
+          "description": "`queued` (nothing follows from it yet), `held` (someone is\nfollowing it up) or `done`; `unrecorded` only where a command's\nanswer cites a decision with nothing recorded.",
           "type": "string"
         },
         "why": {
@@ -3035,7 +3035,7 @@
       "properties": {
         "held_ms": {
           "$ref": "#/$defs/Measure",
-          "description": "From the run's end to what `until` names; 0 for an item passed\non, which ris takes from the seat before it records the stop."
+          "description": "From the run's end to what `until` gives; 0 for an item passed\non, which ris takes from the seat before it records the stop."
         },
         "item": {
           "$ref": "#/$defs/ItemId"
@@ -3553,7 +3553,7 @@
               "type": "null"
             }
           ],
-          "description": "The merged item whose work it corrects; absent when it names\nnone. Unlike `depends_on`, it holds nothing back."
+          "description": "The merged item whose work it corrects; absent when it cites\nnone. Unlike `depends_on`, it holds nothing back."
         },
         "state": {
           "description": "`ready`, `claimed`, `blocked`, `done`, `merged`, `superseded` or\n`retired`.",
@@ -3775,7 +3775,7 @@
       "type": "object"
     },
     "ItemRef": {
-      "description": "A command that names one item.",
+      "description": "A command that cites one item.",
       "properties": {
         "item": {
           "$ref": "#/$defs/ItemId"
@@ -3818,7 +3818,7 @@
           "description": "Exactly the item's. A count is null where a run that gave it\nsome could not say it (a run with no closing report gives no\noutput tokens)."
         },
         "model": {
-          "description": "The model, in the agent tool's own naming; null where the runs'\noutput names none.",
+          "description": "The model, in the agent tool's own naming; null where the runs'\noutput gives none.",
           "type": [
             "string",
             "null"
@@ -3896,7 +3896,7 @@
           ]
         },
         "skill": {
-          "description": "The skill a review of this kind follows, as `ris skill` names it.\nThe spot check follows no skill: its row holds the words\n`spot check`, which `ris skill` does not take.",
+          "description": "The skill a review of this kind follows, as `ris skill` lists it.\nThe spot check follows no skill: its row holds the words\n`spot check`, which `ris skill` does not take.",
           "type": "string"
         },
         "skipped": {
@@ -4064,7 +4064,7 @@
           "type": "string"
         },
         "draw": {
-          "description": "The leap's number, the event that recorded it, as an answer\nnames it with `--draw`.",
+          "description": "The leap's number, the event that recorded it, as an answer\ngives it with `--draw`.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -4147,13 +4147,13 @@
               "type": "null"
             }
           ],
-          "description": "The commit that last changed one of its lines; null where git\nnames none."
+          "description": "The commit that last changed one of its lines; null where git\ngives none."
         },
         "path": {
           "type": "string"
         },
         "place": {
-          "description": "Its number in the leap, from 1, as an answer names it with\n`--place`.",
+          "description": "Its number in the leap, from 1, as an answer gives it with\n`--place`.",
           "format": "uint",
           "minimum": 0,
           "type": "integer"
@@ -4354,7 +4354,7 @@
               "type": "null"
             }
           ],
-          "description": "The item whose work that commit is: the item the log records as\nmerged at it, or else the item its `Item:` trailer names; null\nwhere it is no item's."
+          "description": "The item whose work that commit is: the item the log records as\nmerged at it, or else the item its `Item:` trailer cites; null\nwhere it is no item's."
         },
         "line": {
           "format": "uint32",
@@ -4362,7 +4362,7 @@
           "type": "integer"
         },
         "path": {
-          "description": "The file, as the command named it.",
+          "description": "The file, as the command gave it.",
           "type": "string"
         }
       },
@@ -4744,7 +4744,7 @@
       "type": "object"
     },
     "MapTests": {
-      "description": "The test files `[map] tests` names, which are not nodes: how many\nthere are, how many the phase changed, and the lines it added and\nremoved in them.",
+      "description": "The test files `[map] tests` gives, which are not nodes: how many\nthere are, how many the phase changed, and the lines it added and\nremoved in them.",
       "properties": {
         "added": {
           "format": "uint64",
@@ -5250,7 +5250,7 @@
       "description": "One model's share of a phase's spend.",
       "properties": {
         "model": {
-          "description": "The model as the run's usage report names it; null where it names\nnone.",
+          "description": "The model as the run's usage report gives it; null where it gives\nnone.",
           "type": [
             "string",
             "null"
@@ -5269,7 +5269,7 @@
     },
     "ModelTokens": {
       "additionalProperties": false,
-      "description": "The tokens one model used in a run, by kind, as the tool names\nthem. What each kind includes is the tool's, and each adapter's notes\nsay what is known of it.",
+      "description": "The tokens one model used in a run, by kind, as the tool calls\nthem. What each kind includes is the tool's, and each adapter's notes\nsay what is known of it.",
       "properties": {
         "cache_read": {
           "format": "uint64",
@@ -5346,11 +5346,11 @@
       "description": "The tokens one model used in a run.",
       "properties": {
         "left_out": {
-          "description": "The run's output named the model, and the name was left out of\nthe log because the text checks (the confidentiality scan, a\nlength limit) refused it.",
+          "description": "The run's output gave the model, and the name was left out of\nthe log because the text checks (the confidentiality scan, a\nlength limit) refused it.",
           "type": "boolean"
         },
         "model": {
-          "description": "The model, in the agent tool's own naming; null where the run's\noutput names none, or where `left_out` is true.",
+          "description": "The model, in the agent tool's own naming; null where the run's\noutput gives none, or where `left_out` is true.",
           "type": [
             "string",
             "null"
@@ -5396,7 +5396,7 @@
           "type": "integer"
         },
         "contract": {
-          "description": "Whether a `[map] contracts` pattern names it.",
+          "description": "Whether a `[map] contracts` pattern matches it.",
           "type": "boolean"
         },
         "dependents": {
@@ -5423,7 +5423,7 @@
           ]
         },
         "language": {
-          "description": "The language its extension names; null for a contract file that\nis not source code.",
+          "description": "The language its extension means; null for a contract file that\nis not source code.",
           "type": [
             "string",
             "null"
@@ -6342,7 +6342,7 @@
       "type": "string"
     },
     "Process": {
-      "description": "A process as it named itself when it began: its process id and the\nprocess group it was in. The log holds one for each process `ris`\nmay later stop (a seat's run, a worker), and `ris` stops no process\nit reads of anywhere else.",
+      "description": "A process as it stated itself when it began: its process id and the\nprocess group it was in. The log holds one for each process `ris`\nmay later stop (a seat's run, a worker), and `ris` stops no process\nit reads of anywhere else.",
       "properties": {
         "group": {
           "format": "uint32",
@@ -6689,7 +6689,7 @@
           "$ref": "#/$defs/ItemId"
         },
         "kinds": {
-          "description": "The kinds of review that named it.",
+          "description": "The kinds of review that cited it.",
           "items": {
             "$ref": "#/$defs/ReviewKind"
           },
@@ -6788,7 +6788,7 @@
       "type": "object"
     },
     "RecordAnswer": {
-      "description": "The window's answer when the page asks for the record a word names.",
+      "description": "The window's answer when the page asks for the record a word cites.",
       "properties": {
         "asked": {
           "description": "The word asked for, as the page asked for it.",
@@ -6803,7 +6803,7 @@
               "type": "null"
             }
           ],
-          "description": "The record it names, as `ris show` names one by it; null where it\nnames none the window holds."
+          "description": "The record it cites, as `ris show` gives one by it; null where it\ncites none the window holds."
         }
       },
       "required": [
@@ -6853,7 +6853,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "A free-text field failed the confidentiality scan. The match is\nnever echoed: only the field and the category are named.",
+          "description": "A free-text field failed the confidentiality scan. The match is\nnever echoed: only the field and the category are given.",
           "properties": {
             "confidential": {
               "properties": {
@@ -6862,7 +6862,7 @@
                   "description": "What kind of thing the scan found."
                 },
                 "field": {
-                  "description": "The field that was refused, as the caller named it.",
+                  "description": "The field that was refused, as the caller gave it.",
                   "type": "string"
                 }
               },
@@ -6960,7 +6960,7 @@
                   "$ref": "#/$defs/ItemId"
                 },
                 "state": {
-                  "description": "The item's state, as the table names it.",
+                  "description": "The item's state, as the table calls it.",
                   "type": "string"
                 }
               },
@@ -7296,7 +7296,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "A reading that fails a decision names the points it fails; this\nnamed none.",
+          "description": "A reading that fails a decision lists the points it fails; this\nlisted none.",
           "properties": {
             "failed_reading_names_no_point": {
               "$ref": "#/$defs/DecisionId"
@@ -7652,7 +7652,7 @@
         },
         {
           "const": "nothing_to_retire",
-          "description": "A retirement names at least one item.",
+          "description": "A retirement cites at least one item.",
           "type": "string"
         },
         {
@@ -7801,7 +7801,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "A new item names as the work it corrects an item that has not\nmerged: a fault in work not yet merged is a finding for its\nauthor.",
+          "description": "A new item cites as the work it corrects an item that has not\nmerged: a fault in work not yet merged is a finding for its\nauthor.",
           "properties": {
             "reworks_unmerged": {
               "$ref": "#/$defs/ItemId"
@@ -7814,7 +7814,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "A new item's goal names `message`, a finding about `item`, which\nhas merged, and the item says neither that it corrects that work\nnor that it does not.",
+          "description": "A new item's goal cites `message`, a finding about `item`, which\nhas merged, and the item says neither that it corrects that work\nnor that it does not.",
           "properties": {
             "finding_not_reworked": {
               "properties": {
@@ -7903,7 +7903,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "A follow-up names the items that carry the decision out, or\nsays why none is needed; this did neither.",
+          "description": "A follow-up lists the items that carry the decision out, or\nsays why none is needed; this did neither.",
           "properties": {
             "follow_up_needs_reason": {
               "$ref": "#/$defs/DecisionId"
@@ -8006,7 +8006,7 @@
       "description": "`ris item retire`.",
       "properties": {
         "items": {
-          "description": "The items retired, each once, in the order named.",
+          "description": "The items retired, each once, in the order given.",
           "items": {
             "$ref": "#/$defs/ItemId"
           },
@@ -8215,7 +8215,7 @@
               "type": "string"
             },
             "source": {
-              "description": "The project's own part, as the command named it.",
+              "description": "The project's own part, as the command gave it.",
               "type": "string"
             }
           },
@@ -8237,7 +8237,7 @@
               "type": "boolean"
             },
             "source": {
-              "description": "The project's own part, as the command named it.",
+              "description": "The project's own part, as the command gave it.",
               "type": "string"
             }
           },
@@ -8286,7 +8286,7 @@
           "type": "integer"
         },
         "models": {
-          "description": "The tokens by model, one entry a model, in the order the adapter\nreads them. The event's text part carries each model's name as\n`model.{n}`, where the output names it.",
+          "description": "The tokens by model, one entry a model, in the order the adapter\nreads them. The event's text part carries each model's name as\n`model.{n}`, where the output gives it.",
           "items": {
             "$ref": "#/$defs/ModelTokens"
           },
@@ -8404,11 +8404,11 @@
       "description": "`ris seat name-runners`.",
       "properties": {
         "runner": {
-          "description": "The runner written for them, which is how a binding naming none\nis read.",
+          "description": "The runner written for them, which is how a binding giving none\nis read.",
           "type": "string"
         },
         "seats": {
-          "description": "The seats whose bindings named no runner and now name `runner`,\nin name order; empty when every binding named one.",
+          "description": "The seats whose bindings gave no runner and now give `runner`,\nin name order; empty when every binding gave one.",
           "items": {
             "type": "string"
           },
@@ -8566,7 +8566,7 @@
           "type": "object"
         },
         "model": {
-          "description": "The model it names; null where it names none and runs on the\ntool's default.",
+          "description": "The model it gives; null where it gives none and runs on the\ntool's default.",
           "type": [
             "string",
             "null"
@@ -8577,11 +8577,11 @@
           "type": "boolean"
         },
         "reasoning": {
-          "description": "The reasoning level its runs are given: the one it names, or\n`medium` where it names none.",
+          "description": "The reasoning level its runs are given: the one it gives, or\n`medium` where it gives none.",
           "type": "string"
         },
         "runner": {
-          "description": "The runner adapter it names, by name.",
+          "description": "The runner adapter it gives, by name.",
           "type": "string"
         },
         "seat": {
@@ -8691,7 +8691,7 @@
       "type": "object"
     },
     "SeatRef": {
-      "description": "A command that names one seat.",
+      "description": "A command that cites one seat.",
       "properties": {
         "seat": {
           "type": "string"
@@ -8822,7 +8822,7 @@
           "type": "object"
         },
         "hold_back_unmatched": {
-          "description": "The windows `hold_back` names that `usage` does not give, in name\norder: thresholds with nothing to be compared with, which hold\nnothing back.",
+          "description": "The windows `hold_back` lists that `usage` does not give, in name\norder: thresholds with nothing to be compared with, which hold\nnothing back.",
           "items": {
             "type": "string"
           },
@@ -8840,7 +8840,7 @@
           "description": "What the seat's latest run that has stopped used and how long it\nran, as the log records it when a run stops. Null before a run\nhas stopped, and for a run whose output reported no use."
         },
         "model": {
-          "description": "The model the seat's binding asks for, in the agent tool's own\nnaming; null where the binding names none and the seat runs on\nthe tool's default.",
+          "description": "The model the seat's binding asks for, in the agent tool's own\nnaming; null where the binding gives none and the seat runs on\nthe tool's default.",
           "type": [
             "string",
             "null"
@@ -8854,7 +8854,7 @@
           "type": "boolean"
         },
         "reasoning": {
-          "description": "The reasoning level the seat's next run is given, in the agent\ntool's own naming: its binding's, or `medium` where the binding\nnames none.",
+          "description": "The reasoning level the seat's next run is given, in the agent\ntool's own naming: its binding's, or `medium` where the binding\ngives none.",
           "type": "string"
         },
         "rebase": {
@@ -9135,7 +9135,7 @@
       "type": "object"
     },
     "SeatsSet": {
-      "description": "`ris seat pause` and `ris seat resume`: one of `paused` and\n`resumed`, the seats named.",
+      "description": "`ris seat pause` and `ris seat resume`: one of `paused` and\n`resumed`, the seats given.",
       "properties": {
         "finishing": {
           "description": "What each paused seat holding an item finishes first.",
@@ -9297,7 +9297,7 @@
           "$ref": "#/$defs/EvidenceContent"
         }
       ],
-      "description": "`ris show <id>`: the record the id names."
+      "description": "`ris show <id>`: the record of that id."
     },
     "Signal": {
       "description": "One signal that counts toward a computed level.",
@@ -9388,7 +9388,7 @@
           "type": "string"
         },
         "tool": {
-          "description": "The adapter's name, as a seat's `runner` names it.",
+          "description": "The adapter's name, as a seat's `runner` gives it.",
           "type": "string"
         },
         "wrote": {
@@ -10027,7 +10027,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "`phase` is the phase open when the item was added, or null when\nnone was: the item then has no phase, which is the backlog.\n`reworks` is the merged item whose work this one corrects, where\nit names one; it holds nothing back, as `depends_on` does. `by`\nis who added it: the person or a seat, and for an item the\nharness adds in the course of a command (the docs item of a phase\nopening, an item an import or a finding adds), whoever ran that\ncommand. Each is left out of the stored form when absent, so that\nan event written before it existed keeps its hash; `by` is absent\nonly on such events, which do not record who added the item.",
+          "description": "`phase` is the phase open when the item was added, or null when\nnone was: the item then has no phase, which is the backlog.\n`reworks` is the merged item whose work this one corrects, where\nit cites one; it holds nothing back, as `depends_on` does. `by`\nis who added it: the person or a seat, and for an item the\nharness adds in the course of a command (the docs item of a phase\nopening, an item an import or a finding adds), whoever ran that\ncommand. Each is left out of the stored form when absent, so that\nan event written before it existed keeps its hash; `by` is absent\nonly on such events, which do not record who added the item.",
           "properties": {
             "by": {
               "anyOf": [
@@ -10470,7 +10470,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "A worker began: the process that does the work of `by`'s `ris\ndone` or `ris merge` of `item` apart from the command, as it\nnamed itself, a record that nothing signals by; the latest for an\nitem and a kind is the one that stands.",
+          "description": "A worker began: the process that does the work of `by`'s `ris\ndone` or `ris merge` of `item` apart from the command, as it\nstated itself, a record that nothing signals by; the latest for an\nitem and a kind is the one that stands.",
           "properties": {
             "by": {
               "$ref": "#/$defs/Actor"
@@ -10522,7 +10522,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "The person took items that will not be built out of the work,\nfor good, with nothing to replace them. The text part carries\n`reason`, one for every item named.",
+          "description": "The person took items that will not be built out of the work,\nfor good, with nothing to replace them. The text part carries\n`reason`, one for every item given.",
           "properties": {
             "event": {
               "const": "items_retired",
@@ -10666,7 +10666,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "The runner started a seat's agent. The text part carries\n`runner` and, when configured, `model`: the binding behind the\nseat's name for this run. `by` is who started it; absent on\nevents written before it existed, which keep their hash.\n`holding` is the items the seat held as the run started\n(`State::held_by`), which the run's token split counts as worked\nfrom its first message; left out where it held none, and read as\nnone on events written before it existed, which keep their hash.\n`process` is the process that runs the agent and waits for it,\nas it named itself, a record that nothing signals by; absent on\nevents written before it existed, which keep their hash.\n`at_reset` is true for a run the supervisor started because the\ntime the seat's previous stop recorded for its usage limit to\nreset (`resets_at`, or `held_back_until`) had come; absent where\nfalse, and on events written before it existed, which keep their\nhash.",
+          "description": "The runner started a seat's agent. The text part carries\n`runner` and, when configured, `model`: the binding behind the\nseat's name for this run. `by` is who started it; absent on\nevents written before it existed, which keep their hash.\n`holding` is the items the seat held as the run started\n(`State::held_by`), which the run's token split counts as worked\nfrom its first message; left out where it held none, and read as\nnone on events written before it existed, which keep their hash.\n`process` is the process that runs the agent and waits for it,\nas it stated itself, a record that nothing signals by; absent on\nevents written before it existed, which keep their hash.\n`at_reset` is true for a run the supervisor started because the\ntime the seat's previous stop recorded for its usage limit to\nreset (`resets_at`, or `held_back_until`) had come; absent where\nfalse, and on events written before it existed, which keep their\nhash.",
           "properties": {
             "at_reset": {
               "type": "boolean"
@@ -10713,7 +10713,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "The seat's agent stopped, with its exit status when it had one.\n`resets_at` is when the agent tool's usage limit resets, in\nmilliseconds since the Unix epoch, for a run that stopped on that\nlimit where the tool gave a time that names one instant; absent\notherwise, and on events written before it existed, which keep\ntheir hash. `ended_at` is when the run ended, in milliseconds\nsince the Unix epoch, for a stop recorded after the run's process\nwas gone, where the event's own time is when it was recorded;\nabsent for a stop recorded as the run ended, whose event's time is\nits end, and on events written before it existed, which keep their\nhash. `held_back_until` is, for a run that stopped while its\nseat held back near its usage limit (a share of a usage window at\nthe threshold the person set for the seat), when the last window\nthat held it resets, in the same unit; absent otherwise, and on\nevents written before it existed, which keep their hash.\n`unreachable` says that the run ended because its agent tool\ncould not reach its service, as the tool's adapter read the run's\nresult; left out where it did not, and read as not so on events\nwritten before it existed, which keep their hash.\n`usage_limit` says whether the run ended on its agent tool's usage\nlimit, as the tool's adapter read the run's result: true where it\ndid, with or without a time in `resets_at`, and false where the\nresult was read and says otherwise; absent where how the run ended\nwas not read, and on events written before it existed, which keep\ntheir hash.",
+          "description": "The seat's agent stopped, with its exit status when it had one.\n`resets_at` is when the agent tool's usage limit resets, in\nmilliseconds since the Unix epoch, for a run that stopped on that\nlimit where the tool gave a time that means one instant; absent\notherwise, and on events written before it existed, which keep\ntheir hash. `ended_at` is when the run ended, in milliseconds\nsince the Unix epoch, for a stop recorded after the run's process\nwas gone, where the event's own time is when it was recorded;\nabsent for a stop recorded as the run ended, whose event's time is\nits end, and on events written before it existed, which keep their\nhash. `held_back_until` is, for a run that stopped while its\nseat held back near its usage limit (a share of a usage window at\nthe threshold the person set for the seat), when the last window\nthat held it resets, in the same unit; absent otherwise, and on\nevents written before it existed, which keep their hash.\n`unreachable` says that the run ended because its agent tool\ncould not reach its service, as the tool's adapter read the run's\nresult; left out where it did not, and read as not so on events\nwritten before it existed, which keep their hash.\n`usage_limit` says whether the run ended on its agent tool's usage\nlimit, as the tool's adapter read the run's result: true where it\ndid, with or without a time in `resets_at`, and false where the\nresult was read and says otherwise; absent where how the run ended\nwas not read, and on events written before it existed, which keep\ntheir hash.",
           "properties": {
             "ended_at": {
               "format": "uint64",
@@ -10814,7 +10814,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "What a seat's run used, as its agent tool reported it, written\nwith the `RunStopped` of a run whose output reports any use.\n`run` is the `RunStarted` event of the run, whose sequence number\nits run file carries. The text part carries `model.{n}` for each\nof `usage.models` whose model the output names. `left_out` lists,\nin order, the positions in `usage.models` of each model the\noutput named whose name the text checks refused (the\nconfidentiality scan, a length limit), so it is not in the text\npart; it is left out when empty, as an event written before it\nexisted has none.",
+          "description": "What a seat's run used, as its agent tool reported it, written\nwith the `RunStopped` of a run whose output reports any use.\n`run` is the `RunStarted` event of the run, whose sequence number\nits run file carries. The text part carries `model.{n}` for each\nof `usage.models` whose model the output gives. `left_out` lists,\nin order, the positions in `usage.models` of each model the\noutput gave whose name the text checks refused (the\nconfidentiality scan, a length limit), so it is not in the text\npart; it is left out when empty, as an event written before it\nexisted has none.",
           "properties": {
             "event": {
               "const": "run_used",
@@ -10986,7 +10986,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "The person changed the harness's configuration with one of its\ncommands: a seat's binding or an allow list. It names the\ncommand and nothing it wrote: no value from the configuration.",
+          "description": "The person changed the harness's configuration with one of its\ncommands: a seat's binding or an allow list. It gives the\ncommand and nothing it wrote: no value from the configuration.",
           "properties": {
             "command": {
               "$ref": "#/$defs/ConfigCommand"
@@ -11290,7 +11290,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "An auditor did a review of one kind over the phase's whole\nchange set as it stood at `tip`, the commit at the head of the\nphase's work, or null when the project is not in git. What it\nfound travels as items and messages; this records only that the\nreview was done. An item merged after it does not undo it, and a\nkind recorded again stands beside the earlier record. `raised`\nis the items the review added for what it found, as the seat\nnamed them.",
+          "description": "An auditor did a review of one kind over the phase's whole\nchange set as it stood at `tip`, the commit at the head of the\nphase's work, or null when the project is not in git. What it\nfound travels as items and messages; this records only that the\nreview was done. An item merged after it does not undo it, and a\nkind recorded again stands beside the earlier record. `raised`\nis the items the review added for what it found, as the seat\nlisted them.",
           "properties": {
             "event": {
               "const": "kind_reviewed",
@@ -11488,7 +11488,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "An item carries out decisions, named when it was added. Written\nwith its `ItemAdded`.",
+          "description": "An item carries out decisions, cited when it was added. Written\nwith its `ItemAdded`.",
           "properties": {
             "decisions": {
               "items": {
@@ -11575,7 +11575,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "What follows from a taken decision: the items that carry it out,\nor, with none, that nothing is to be queued, the text part then\ncarrying `why`. Written with the `DecisionTaken` of a decision\nabout an item still in the work, answered by an offered option,\nnaming that item.",
+          "description": "What follows from a taken decision: the items that carry it out,\nor, with none, that nothing is to be queued, the text part then\ncarrying `why`. Written with the `DecisionTaken` of a decision\nabout an item still in the work, answered by an offered option,\nciting that item.",
           "properties": {
             "by": {
               "$ref": "#/$defs/Actor"
@@ -12480,7 +12480,7 @@
       "description": "A line of a tree as `ris summary` draws it.",
       "properties": {
         "above": {
-          "description": "The node is drawn in full on a line above, under another parent:\nthis line names it only.",
+          "description": "The node is drawn in full on a line above, under another parent:\nthis line gives its name only.",
           "type": "boolean"
         },
         "branch": {

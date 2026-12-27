@@ -3,7 +3,7 @@ use std::collections::HashSet;
 
 /// `terminal` lists the states no command leaves or reaches: they
 /// are written by another mechanism (a later decision superseding
-/// this one) and must be named here deliberately.
+/// this one) and must be listed here deliberately.
 fn assert_well_formed<K: Copy + PartialEq + Eq + std::hash::Hash + std::fmt::Debug>(
     table: &[(K, CommandKind, Move<K>)],
     all_states: &[K],

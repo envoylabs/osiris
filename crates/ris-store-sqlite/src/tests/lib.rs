@@ -379,13 +379,13 @@ fn the_merge_lock_is_waited_for_while_it_is_held() {
     MergeLock::acquire(&path, Duration::from_millis(0)).unwrap();
 }
 
-/// The variable that names, to [`hold_the_merge_lock_until_killed`], the
+/// The variable that gives, to [`hold_the_merge_lock_until_killed`], the
 /// lock to take.
 const HOLD_LOCK_AT: &str = "RIS_TEST_HOLD_MERGE_LOCK_AT";
 
 /// Not a test of its own: the child process of
 /// [`the_merge_lock_is_let_go_when_its_holder_dies`]. It takes the lock
-/// named by [`HOLD_LOCK_AT`], writes a file beside it to say so, and
+/// given by [`HOLD_LOCK_AT`], writes a file beside it to say so, and
 /// blocks on its standard input, which is never closed, until killed.
 /// Run with no such variable, as in a run of every test with the ignored
 /// ones included, it is not that child, and returns at once.

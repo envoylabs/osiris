@@ -51,7 +51,7 @@ impl World {
 
     /// What the hook's `command` prints when the tool asks it about the
     /// shell command `asked`, in the documented shape. The hook runs as
-    /// the tool would run it: outside any project, with no seat named,
+    /// the tool would run it: outside any project, with no seat given,
     /// given the call on standard input. It succeeds whatever it says.
     fn hook_answer(&self, command: &str, asked: &str) -> String {
         let words: Vec<&str> = command.split(' ').collect();
@@ -194,7 +194,7 @@ fn up_refuses_a_seat_whose_tool_is_not_on_path_before_anything_changes() {
 }
 
 /// `ris up` does not start a seat on this tool that has no command to
-/// read files with, and names it with the command that lists them; the
+/// read files with, and says so with the command that lists them; the
 /// other seats start. Nothing is recorded for the seat left alone.
 #[test]
 fn up_names_a_seat_with_nothing_to_read_with_and_starts_the_others() {
@@ -370,7 +370,7 @@ fn a_seat_on_the_second_tool_runs_under_a_profile_of_its_limits() {
     let enable = args.iter().position(|a| *a == "--enable").unwrap();
     assert_eq!(args[enable + 1], "network_proxy");
 
-    // The run's record names the tool.
+    // The run's record gives the tool.
     let log = w.ok(&["log"]);
     let started: Value = log
         .lines()

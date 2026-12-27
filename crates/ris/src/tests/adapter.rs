@@ -79,7 +79,7 @@ fn every_call_in_a_command_line_is_taken_in_order() {
 }
 
 /// Words inside quotes are an argument: a commit message or a message's
-/// text that names a call makes none.
+/// text that quotes a call makes none.
 #[test]
 fn a_call_named_inside_a_quoted_argument_is_none() {
     for line in [
@@ -177,7 +177,7 @@ fn seat(runner: Option<&str>) -> AgentConfig {
     }
 }
 
-/// Every adapter names the folder its tool reads a user's skills from,
+/// Every adapter gives the folder its tool reads a user's skills from,
 /// under the home directory, so `ris skill --install` has somewhere to
 /// write for each tool it finds.
 #[test]
@@ -186,7 +186,7 @@ fn every_adapter_names_its_user_skills_folder() {
         let dir = std::path::Path::new(a.skills_dir());
         assert!(
             !a.skills_dir().is_empty(),
-            "{} names no skills folder",
+            "{} gives no skills folder",
             a.name()
         );
         assert!(
@@ -199,8 +199,8 @@ fn every_adapter_names_its_user_skills_folder() {
     }
 }
 
-/// A seat that names no runner gets Claude Code's adapter, as does one
-/// that names it; a name no adapter has gets none.
+/// A seat that gives no runner gets Claude Code's adapter, as does one
+/// that gives it; a name no adapter has gets none.
 #[test]
 fn a_seat_s_adapter_is_the_one_its_runner_field_names() {
     assert_eq!(named(None).unwrap().name(), "claude");
@@ -215,7 +215,7 @@ fn a_seat_s_adapter_is_the_one_its_runner_field_names() {
 }
 
 /// With no record of a run to go by, a seat's runs are read by its
-/// adapter. A seat naming a runner with no adapter was never started
+/// adapter. A seat giving a runner with no adapter was never started
 /// as that, so its runs read as the default tool's.
 #[test]
 fn a_seat_s_runs_are_read_by_its_adapter() {
@@ -225,10 +225,10 @@ fn a_seat_s_runs_are_read_by_its_adapter() {
     assert_eq!(reading(&seat(Some("another-tool")), None).name(), "claude");
 }
 
-/// A run is read by the adapter its own record names, whatever the
+/// A run is read by the adapter its own record gives, whatever the
 /// seat's runner field says now: a seat moved from one tool to the
 /// other has its last run read as the tool that wrote it. A record
-/// naming no adapter falls back to the seat's.
+/// giving no adapter falls back to the seat's.
 #[test]
 fn a_run_is_read_by_the_adapter_its_record_names() {
     assert_eq!(
@@ -278,7 +278,7 @@ fn the_rules_files_are_every_adapter_s_each_once() {
 
 /// A seat on a tool that reads by shell command has nothing to read with
 /// until a command is listed for it under read; a tool with reading tools
-/// of its own needs none. What is said names the seat, the tool, and a
+/// of its own needs none. What is said gives the seat, the tool, and a
 /// command that lists each usual read command.
 #[test]
 fn a_seat_reading_by_shell_needs_a_command_to_read_with() {

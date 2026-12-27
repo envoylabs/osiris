@@ -125,7 +125,7 @@ fn node<'a>(doc: &'a Value, path: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no node {path} in {doc}"))
 }
 
-/// The rows of a map's text that name a file, in order: the lines
+/// The rows of a map's text that cite a file, in order: the lines
 /// indented once, and not a next step.
 fn rows(text: &str) -> Vec<&str> {
     text.lines()
@@ -218,7 +218,7 @@ fn the_map_is_the_source_files_with_the_phase_diff_and_how_they_connect() {
         })
     );
 
-    // Outside: found from what a file imports, or named as a contract.
+    // Outside: found from what a file imports, or given as a contract.
     assert_eq!(
         node(&doc, "src/store.rs")["external"],
         json!(["filesystem"])
@@ -269,7 +269,7 @@ fn the_map_is_the_source_files_with_the_phase_diff_and_how_they_connect() {
     assert_eq!(node(&doc, "src/old.rs")["risk"]["level"], "low");
     assert!(node(&doc, "src/store.rs")["risk"].is_null());
 
-    // Edges: mod lines and use lines, from the file that names the
+    // Edges: mod lines and use lines, from the file that cites the
     // other. The deleted file has none.
     let edges: Vec<(&str, &str, &str)> = doc["edges"]
         .as_array()
@@ -295,7 +295,7 @@ fn the_map_is_the_source_files_with_the_phase_diff_and_how_they_connect() {
     );
     assert!(
         !doc.to_string().contains("tests/"),
-        "no node or edge names a test file: {doc}"
+        "no node or edge cites a test file: {doc}"
     );
 }
 
@@ -722,7 +722,7 @@ fn a_changed_file_s_functions_and_marked_lines_are_on_the_map() {
 
 /// The list shows a file's marked lines under its reasons, and under
 /// them the count of its functions one step from an effect; with
-/// `--steps` each is named in place of the count.
+/// `--steps` each is given in place of the count.
 #[test]
 fn the_list_shows_marked_lines_and_counts_or_names_the_steps() {
     let text = output(inside_files(), Show::List { steps: false })
@@ -740,7 +740,7 @@ fn the_list_shows_marked_lines_and_counts_or_names_the_steps() {
         "{text}"
     );
     assert!(
-        text.contains("\n  next: `ris map --list --steps` names each one step from an effect\n"),
+        text.contains("\n  next: `ris map --list --steps` lists each one step from an effect\n"),
         "{text}"
     );
     let text = output(inside_files(), Show::List { steps: true })

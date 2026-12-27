@@ -22,7 +22,7 @@
 //! value made in place (`Command::new(..).arg(..)`), writes no `mut`
 //! and is not seen. A passing test covers neither of those two: the
 //! borrow of a constant or a unit struct, and the method called on a
-//! value made in place. And whether an interface named in a
+//! value made in place. And whether an interface cited in a
 //! justification demands what the comment says of it is for a reader to
 //! judge.
 
@@ -317,7 +317,7 @@ fn named(rest: &str) -> Option<(&str, &str)> {
     (!name.trim().is_empty()).then_some((name, after))
 }
 
-/// Each thing `words` names after `opening`, with what follows it up to
+/// Each thing `words` cites after `opening`, with what follows it up to
 /// the next justification.
 fn each_named<'a>(words: &'a str, opening: &'a str) -> impl Iterator<Item = (&'a str, &'a str)> {
     words
@@ -333,7 +333,7 @@ fn each_named<'a>(words: &'a str, opening: &'a str) -> impl Iterator<Item = (&'a
         })
 }
 
-/// Whether `path` names a benchmark as the repository keeps one: a path
+/// Whether `path` is that of a benchmark as the repository keeps one: a path
 /// from the repository's root, through a `benches` directory.
 fn is_a_benchmark(path: &str) -> bool {
     !path.starts_with('/')
@@ -350,7 +350,7 @@ fn justifications(words: &str, in_repository: &dyn Fn(&str) -> bool) -> Vec<Opti
     let by_speed = each_named(words, SPEED).map(|(benchmark, measured)| {
         if !(is_a_benchmark(benchmark) && in_repository(benchmark)) {
             Some(format!(
-                "names the benchmark `{benchmark}`, which is no file under a `benches` directory of the repository"
+                "cites the benchmark `{benchmark}`, which is no file under a `benches` directory of the repository"
             ))
         } else if !measured.chars().any(char::is_alphanumeric) {
             Some(format!("does not say what `{benchmark}` measured"))
@@ -401,7 +401,7 @@ fn faults(files: &BTreeMap<String, String>, in_repository: &dyn Fn(&str) -> bool
 }
 
 /// The workspace's Rust source, path from the workspace root to text:
-/// every `.rs` file of each crate the workspace names, its tests and
+/// every `.rs` file of each crate the workspace lists, its tests and
 /// benchmarks among them.
 fn workspace() -> BTreeMap<String, String> {
     let sources = common::workspace_crates()
@@ -432,7 +432,7 @@ fn count() -> u8 {
     );
 }
 
-/// Every route the rule names is found: a binding, a parameter, a
+/// Every route the rule lists is found: a binding, a parameter, a
 /// mutable reference in what the code writes, and a cell, a lock or an
 /// atomic, and a borrow of a value made in place. A borrow of a
 /// binding, of its field, of its index or through its dereference, a
@@ -651,7 +651,7 @@ fn a_justification_by_speed_names_a_benchmark_that_exists() {
     assert_eq!(
         unjustified(&with(measured), &|_| false),
         [
-            "3: a binding declared mutable names the benchmark `crates/ris/benches/sorting.rs`, \
+            "3: a binding declared mutable cites the benchmark `crates/ris/benches/sorting.rs`, \
              which is no file under a `benches` directory of the repository"
         ]
     );
@@ -661,7 +661,7 @@ fn a_justification_by_speed_names_a_benchmark_that_exists() {
             &|_| true
         ),
         [
-            "3: a binding declared mutable names the benchmark `crates/ris/src/lib.rs`, \
+            "3: a binding declared mutable cites the benchmark `crates/ris/src/lib.rs`, \
              which is no file under a `benches` directory of the repository"
         ]
     );

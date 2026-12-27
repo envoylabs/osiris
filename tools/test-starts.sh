@@ -34,7 +34,7 @@ built=$(cargo test --no-run "$@" 2>&1) || {
     exit 1
 }
 
-# cargo names each program it built on a line of its own:
+# cargo lists each program it built on a line of its own:
 #   Executable unittests src/lib.rs (target/debug/deps/ris-<hash>)
 printf '%s\n' "$built" |
     sed -n 's/^ *Executable \(.*\) (\(.*\))$/\2|\1/p' |

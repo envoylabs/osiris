@@ -181,7 +181,7 @@ fn worker_running(dir: &Path, item: &str) -> fs::File {
 
 /// While a seat's checks or merge run apart from its command, the
 /// person's commands leave the installed program as it is, since that
-/// work runs in it, and say so, naming the items; the first command
+/// work runs in it, and say so, listing the items; the first command
 /// once the work has ended installs the build. A close is refused while
 /// the build waits. `ris install`, asked for by name, installs whether
 /// or not work runs, and says what runs.

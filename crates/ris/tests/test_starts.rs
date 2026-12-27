@@ -1,6 +1,6 @@
 //! `tools/test-starts.sh`, the tool this repository declares for timing
 //! the starts of its test programs, run by `bash` against a stand-in for
-//! cargo that names stand-in test programs, so nothing is built. It is a
+//! cargo that lists stand-in test programs, so nothing is built. It is a
 //! bash script for bash's `time`, so the test runs it with `bash`, given
 //! the script as an argument as the tool's declaration does.
 
@@ -37,7 +37,7 @@ fn starts(dir: &Path, args: &[&str]) -> Output {
 }
 
 /// Each line the script prints, for each program the stand-in cargo
-/// names: its source, the program, and two times in seconds.
+/// lists: its source, the program, and two times in seconds.
 fn line_is_timed(line: &str, source: &str, program: &Path) -> bool {
     let Some(rest) = line.strip_prefix(&format!("{source} ({}): first start ", program.display()))
     else {
@@ -57,7 +57,7 @@ fn each_test_program_cargo_built_is_timed_twice_one_line_for_each() {
     for program in [&lib, &integration] {
         common::stand_in(program, "[ \"$1\" = --list ] && exit 0\nexit 9\n");
     }
-    // cargo names what it built on its standard error, between lines
+    // cargo lists what it built on its standard error, between lines
     // that are no program; it is given the script's arguments.
     common::stand_in(
         &dir.join("bin/cargo"),

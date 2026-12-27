@@ -40,10 +40,10 @@
 //!   that is not retried was reported, and otherwise normally: a
 //!   finished run ends in `turn.completed`, a failed one in `turn.failed`
 //!   or `error`.
-//! - No line names the model the run used: `thread.started` carries only
+//! - No line gives the model the run used: `thread.started` carries only
 //!   `thread_id`, in the source and in a run of codex-cli 0.175.0 in this
 //!   project. So the adapter reads no model (`Adapter::run_model`), and a
-//!   seat's model is known only where its binding names one.
+//!   seat's model is known only where its binding gives one.
 //! - A usage limit's message begins, in every form, "You’ve hit your
 //!   usage limit" (with a typographic apostrophe), and ends "Try again at
 //!   TIME." or "or try again at TIME." when the tool knows when the limit
@@ -167,7 +167,7 @@ fn render_item(item: &Value, completed: bool) -> Shown {
         },
         // A web search is shown once, as it completes, not as it starts:
         // in the source read its query is known only on completion, so a
-        // line as it starts would name no search. Unknown: whether the
+        // line as it starts would give no search. Unknown: whether the
         // tool gives a search a `status`; the source read gives it none.
         // Where one is given and is not `completed`, the line says how
         // the search ended, as a failed MCP call's does.
@@ -208,7 +208,7 @@ fn mcp_call(item: &Value) -> String {
     tool_line(&mcp_name(item), shown.as_deref())
 }
 
-/// An MCP call's tool as the drill names it: `mcp__SERVER__TOOL`.
+/// An MCP call's tool as the drill calls it: `mcp__SERVER__TOOL`.
 fn mcp_name(item: &Value) -> String {
     format!(
         "mcp__{}__{}",
@@ -365,7 +365,7 @@ fn resets(said: &str) -> Option<String> {
 /// clock time and a zone, as "Dec 12th, 2026 9:00 AM UTC", the day with
 /// or without its ordinal ending, the zone `UTC` or `GMT`, bare or in
 /// brackets, or an offset such as `+01:00`. A clock time with no date,
-/// or a date and time with no zone, names no instant and gives `None`,
+/// or a date and time with no zone, means no instant and gives `None`,
 /// as do words in any other form (D-341).
 ///
 /// Unknown: how TIME is written (see the module's notes). The forms
@@ -476,7 +476,7 @@ fn item_uses(item: &Value) -> Vec<ToolUse> {
 
 /// What a run used and how large it was, from its whole output `text`:
 /// the `usage` of each `turn.completed`, summed, since the source
-/// describes it as the use "during a turn". The tool names no model and
+/// describes it as the use "during a turn". The tool gives no model and
 /// reports no spend, no count of the model's turns, and no message's
 /// use, so the one entry of tokens has no model's name, and the turns,
 /// the spend and the largest prompt are not given. The messages are the
@@ -484,7 +484,7 @@ fn item_uses(item: &Value) -> Vec<ToolUse> {
 /// those `tool_uses` reads. `None` for an output with no
 /// `turn.completed`.
 ///
-/// The counts are recorded as the tool names them: `input_tokens` as
+/// The counts are recorded as the tool calls them: `input_tokens` as
 /// input, `cached_input_tokens` as cache read, `cache_write_input_tokens`
 /// as cache write, `output_tokens` as output and `reasoning_output_tokens`
 /// as reasoning output, each with no sum taken across them.
@@ -532,7 +532,7 @@ pub fn run_usage(text: &str, holding: &BTreeSet<ItemId>) -> Option<super::super:
             models: vec![tokens.clone()],
         }],
     };
-    // The tool names no model.
+    // The tool gives no model.
     Some(super::super::Used::new(usage, [(None, tokens)]))
 }
 

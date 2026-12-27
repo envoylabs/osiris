@@ -201,7 +201,7 @@ pub struct CoveredMerges {
 /// One model's share of a phase's spend.
 #[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 pub struct ModelShare {
-    /// The model as the run's usage report names it; null where it names
+    /// The model as the run's usage report gives it; null where it gives
     /// none.
     pub model: Option<String>,
     pub share: f64,
@@ -401,7 +401,7 @@ pub struct UsageLimits {
 pub struct HeldAtLimit {
     pub item: ItemId,
     pub seat: AgentName,
-    /// From the run's end to what `until` names; 0 for an item passed
+    /// From the run's end to what `until` gives; 0 for an item passed
     /// on, which ris takes from the seat before it records the stop.
     pub held_ms: Measure<u64>,
     pub until: HeldUntil,

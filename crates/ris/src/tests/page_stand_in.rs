@@ -70,7 +70,7 @@ fn tag(markup: &str) -> Option<(Option<serde_json::Value>, &str)> {
 
 /// `doc` with what `change` makes of the value at `pointer` in that
 /// value's place, for a test that needs a page's document other than as
-/// it was made. `pointer` names the place as a JSON pointer does: a `/`
+/// it was made. `pointer` gives the place as a JSON pointer does: a `/`
 /// before each key of an object or index of a list on the way down. A
 /// key the object there lacks is added, its value made from null; an
 /// index the list there lacks is a fault of the test.

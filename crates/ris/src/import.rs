@@ -10,7 +10,7 @@
 //! reworks = "I-2"               # optional; the merged item whose work it
 //!                               # corrects, as `ris item add --reworks`;
 //!                               # or: no_rework = true, where its goal
-//!                               # names a finding about merged work and
+//!                               # cites a finding about merged work and
 //!                               # it corrects none of it, as
 //!                               # `ris item add --no-rework`
 //!
@@ -32,7 +32,7 @@
 //! every answer in range. The commands the file comes to are then put
 //! to the core, each applied to the state the ones before it leave, so
 //! that what the core would refuse when the file is written (an item
-//! whose goal names a finding about merged work and does not say whether
+//! whose goal cites a finding about merged work and does not say whether
 //! it corrects that work, a dependency on a retired item) is a problem
 //! of the file as well. Only a file with no problems is written, so a
 //! bad entry anywhere means nothing is imported. A decision with an
@@ -116,7 +116,7 @@ struct RawItem {
     depends: Vec<String>,
     /// The merged item whose work this one corrects, by its id.
     reworks: Option<String>,
-    /// Its goal names a finding about merged work, and it corrects none.
+    /// Its goal cites a finding about merged work, and it corrects none.
     #[serde(default)]
     no_rework: bool,
 }
@@ -139,7 +139,7 @@ fn rework(it: &RawItem, state: &State) -> Result<Rework, String> {
 
 /// What the core refuses an entry's command with, as a problem of the
 /// file: the refusal, and the key of the file that answers it, where the
-/// core's own next step names a flag of the command line.
+/// core's own next step gives a flag of the command line.
 fn refused(label: &str, refusal: &Refusal) -> String {
     let next = match refusal {
         Refusal::FindingNotReworked { item, .. } => format!(
@@ -285,7 +285,7 @@ fn item_entry(
         .flatten()
         .filter_map(|c| checks.unknown(c))
         .map(|why| format!("{label}: {why}"));
-    // A key names the first earlier item that has it, by the id the
+    // A key cites the first earlier item that has it, by the id the
     // plan gives that item.
     let keyed = |key: &str| {
         earlier
@@ -360,7 +360,7 @@ fn decision_entry(
     let norm = normalise(&d.question);
     let same = match recorded.questions.iter().find(|(q, _)| *q == norm) {
         Some((_, existing)) => Some(format!(
-            "{label}: the same question as {existing}, already recorded; to revisit it, ask a new question that names {existing}"
+            "{label}: the same question as {existing}, already recorded; to revisit it, ask a new question that cites {existing}"
         )),
         None => earlier
             .iter()

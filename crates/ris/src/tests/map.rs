@@ -92,7 +92,7 @@ fn test_files_are_counted_and_left_off_unless_a_contract_names_them() {
     assert_eq!(map.edges.len(), 1, "src/lib.rs to src/lib_test.rs");
 
     // A pattern of the project's own, and a contract under tests
-    // stays on the map: the person named it.
+    // stays on the map: the person gave it.
     let config = crate::config::MapConfig {
         contracts: vec!["tests/*.proto".to_owned()],
         tests: vec!["**/tests/**".to_owned(), "**/*_test.rs".to_owned()],
@@ -552,7 +552,7 @@ fn a_changed_function_one_step_from_an_effect_triggers_or_feeds_it() {
             ("src/app.rs:3", true, vec![]),
             ("src/app.rs:9", true, vec![9]),
             ("src/app.rs:11", true, vec![]),
-            // Called by run, which is one call out: named only.
+            // Called by run, which is one call out: listed only.
             ("src/store.rs:6", false, vec![]),
             ("src/store.rs:9", false, vec![]),
         ]
@@ -759,7 +759,7 @@ fn a_call_means_the_functions_its_path_or_its_file_says() {
         ("get", None, "elsewhere/x.rs", &[]),
         // A type in front: that method, wherever it is written.
         ("Store::get", None, "elsewhere/x.rs", &rust[..]),
-        // A module: the file or the directory its last segment names.
+        // A module: the file or the directory its last segment gives.
         (
             "get",
             Some("crate::store"),
@@ -774,7 +774,7 @@ fn a_call_means_the_functions_its_path_or_its_file_says() {
         ),
         ("get", Some("crate::net"), "src/app.rs", &[]),
         // `self` is the caller's file; `super` its directory or the one
-        // above; the package itself names no file.
+        // above; the package itself gives no file.
         ("get", Some("self"), "src/store.rs", &["src/store.rs"]),
         (
             "get",
@@ -807,7 +807,7 @@ fn a_call_means_the_functions_its_path_or_its_file_says() {
     );
     assert_eq!(bare("typescript", "store/index.go"), [] as [&str; 0]);
 
-    // The other languages name a module by a path or a namespace.
+    // The other languages give a module by a path or a namespace.
     for (language, module, candidates, expected) in [
         (
             "typescript",

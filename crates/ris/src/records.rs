@@ -1,9 +1,9 @@
 //! The program's side of the records the window's page shows beside a
 //! view (`ris ui`): when an id on the page is clicked, the record it
-//! names, as `ris show` gives it (`crate::render::record`).
+//! refers to, as `ris show` gives it (`crate::render::record`).
 //!
 //! A follower ([`crate::log_follower`]) holds the log as it last read
-//! it, with the evidence the views name, and the window answers the
+//! it, with the evidence the views cite, and the window answers the
 //! page's request for one record from what it holds, so the page runs
 //! no command to show one. The page follows only when they were read
 //! and whether the latest look failed (`schema::Records`), and asks
@@ -75,14 +75,14 @@ impl Followed for Held {
     }
 }
 
-/// The record `asked` names in `held`, as `ris show` gives it
+/// The record `asked` refers to in `held`, as `ris show` gives it
 /// (`crate::render::record`).
 pub fn answer(held: &Held, asked: &str) -> schema::RecordAnswer {
     crate::render::record(&held.log, &held.reader, &held.evidence, asked)
 }
 
 /// The window's answer, as JSON, when the page asks for the record
-/// `asked` names: from the records `latest` holds, and none before any
+/// `asked` refers to: from the records `latest` holds, and none before any
 /// are held.
 pub fn lookup(latest: &Latest<Held>, asked: &str) -> String {
     let answered = latest.document().map_or_else(
@@ -142,7 +142,7 @@ pub(crate) fn held(
 }
 
 /// What reads the records for the person who opened the window: the
-/// log, and the evidence the views name read from the store.
+/// log, and the evidence the views cite read from the store.
 pub struct Reading {
     reader: Actor,
 }
@@ -161,7 +161,7 @@ impl Build<Held> for Reading {
 }
 
 /// What a first read that failed is carried in: an empty log, which
-/// names no record.
+/// holds no record.
 fn unread(built_at: u64) -> Held {
     let empty = Loaded::new(Vec::new(), State::default(), SpotScope::default());
     held(Arc::new(empty), Vec::new(), Actor::Person, built_at)

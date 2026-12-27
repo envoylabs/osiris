@@ -30,7 +30,7 @@ fn leaves(command: &clap::Command, path: &[&str]) -> BTreeSet<String> {
 
 /// The root help lists the top-level commands by area, from a table
 /// kept beside them; a command added without an area would be missing
-/// from it, and an area naming a command that is gone or hidden would
+/// from it, and an area listing a command that is gone or hidden would
 /// list one nobody can run. Either fails here, as does a command in two
 /// areas.
 #[test]
@@ -191,7 +191,7 @@ fn typed(args: &[&str]) -> Vec<String> {
 }
 
 /// An answer to `ris decide` needs a decision to answer: `--choose`
-/// with none named is a usage error. Named, the reason may be left
+/// with none given is a usage error. Given, the reason may be left
 /// out, and is then empty.
 #[test]
 fn an_answer_to_decide_needs_a_decision_and_its_reason_is_optional() {
@@ -257,7 +257,7 @@ fn audit_help_says_what_the_pick_and_the_place_of_a_finding_are() {
     );
 }
 
-/// `ris audit --all` names a queue, not a review: it does not go with
+/// `ris audit --all` shows a queue, not a review: it does not go with
 /// an item.
 #[test]
 fn audit_all_does_not_go_with_an_item() {
@@ -283,7 +283,7 @@ fn a_phase_tag_is_a_phase_or_none() {
     ));
 }
 
-/// A person action's items and the action itself may be named in lower
+/// A person action's items and the action itself may be given in lower
 /// case and with no hyphen.
 #[test]
 fn a_person_action_and_its_items_are_named_in_any_case() {
@@ -356,7 +356,7 @@ fn a_failure_under_json_is_its_envelope_on_stdout() {
     assert_eq!(printed(false, &unset()).stderr, Some(text));
 }
 
-/// A role's refusal under `--json` names the seat and its role.
+/// A role's refusal under `--json` gives the seat and its role.
 #[test]
 fn a_role_refusal_s_envelope_names_the_seat_and_its_role() {
     let refused = ris::project::CliError::RoleForbids {
@@ -458,7 +458,7 @@ fn each_command_that_takes_a_reason_takes_it_with_reason() {
 }
 
 /// An old spelling of a command's reason is refused with one line that
-/// names `--reason`; any other usage error is clap's own.
+/// gives `--reason`; any other usage error is clap's own.
 #[test]
 fn an_old_spelling_of_a_reason_is_refused_naming_reason() {
     let refusal = |args: &[&str]| {
@@ -512,7 +512,7 @@ fn the_window_command_is_not_listed_in_help() {
     );
 }
 
-/// The root help ends with the line naming the kinds of id `ris` knows,
+/// The root help ends with the line listing the kinds of id `ris` knows,
 /// written from the one list in `render::ids`.
 #[test]
 fn the_root_help_names_the_kinds_of_id() {
@@ -521,8 +521,8 @@ fn the_root_help_names_the_kinds_of_id() {
     assert!(help.trim_end().ends_with(line.trim_end()), "{help}");
 }
 
-/// Every `ris <command>` a skill names is a command of the program, so
-/// the skills cannot drift from it unnoticed. A named command is read as
+/// Every `ris <command>` a skill gives is a command of the program, so
+/// the skills cannot drift from it unnoticed. A given command is read as
 /// its first word.
 #[test]
 fn every_ris_command_in_a_skill_exists() {
@@ -531,7 +531,7 @@ fn every_ris_command_in_a_skill_exists() {
         .iter()
         .flat_map(|skill| {
             let named = ris::skills::commands_named(skill.text, "ris");
-            assert!(!named.is_empty(), "{} names no ris command", skill.name);
+            assert!(!named.is_empty(), "{} gives no ris command", skill.name);
             named.into_iter().map(move |command| {
                 let word: String = command["ris ".len()..]
                     .chars()
@@ -545,7 +545,7 @@ fn every_ris_command_in_a_skill_exists() {
     for (skill, word) in &words {
         assert!(
             program.find_subcommand(word).is_some(),
-            "{skill} names `ris {word}`, which is not a command"
+            "{skill} gives `ris {word}`, which is not a command"
         );
     }
     assert!(
@@ -744,7 +744,7 @@ fn a_failure_s_envelope_names_its_kind_and_what_a_client_acts_on() {
     assert_eq!(error["kind"], "other", "{error}");
 }
 
-/// A leak names the file, the line and the category, never the text.
+/// A leak gives the file, the line and the category, never the text.
 /// The canary is assembled at runtime: the exit scan has no exceptions.
 #[test]
 fn a_leak_s_envelope_names_the_place_and_never_the_text() {

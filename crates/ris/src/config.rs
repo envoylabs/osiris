@@ -1,6 +1,6 @@
 //! Configuration: `.osiris/config.toml` and `.osiris/checks.toml`.
 //!
-//! `config.toml` names the agent seats and holds the local denylist. It
+//! `config.toml` lists the agent seats and holds the local denylist. It
 //! is local to the machine and is never exported; the denylist is
 //! itself sensitive. `checks.toml` declares the project's checks: a
 //! command and its pass condition.
@@ -13,7 +13,7 @@ use ris_core::primitives::ReviewKind;
 use ris_core::text::{Policy, scan};
 use serde::{Deserialize, Serialize};
 
-/// The file that names the seats, in `.osiris/`.
+/// The file that lists the seats, in `.osiris/`.
 pub const CONFIG_FILE: &str = "config.toml";
 
 /// The file that declares the checks, in `.osiris/`.
@@ -166,7 +166,7 @@ pub struct MapConfig {
     /// Path patterns for the files that are tests, in the same form. A
     /// test file is left off the map and counted in its totals instead:
     /// the behaviour lands in the source, and the tests only verify it.
-    /// A file a contracts pattern names stays on the map.
+    /// A file a contracts pattern matches stays on the map.
     #[serde(default = "default_map_tests")]
     pub tests: Vec<String>,
     /// Effect patterns beside the shipped ones, by language and then by
@@ -287,7 +287,7 @@ pub struct RunnerConfig {
     pub check_stuck_multiple: u64,
     /// Check, before `ris up` starts any seat, that the writing seats
     /// can run the project's checks: each check's program is on PATH,
-    /// and the build tools it names may write their caches and reach
+    /// and the build tools it uses may write their caches and reach
     /// their registries (`crate::preflight`). Off for a project whose
     /// build needs none of that, such as one with vendored dependencies.
     #[serde(default = "default_true")]
@@ -580,7 +580,7 @@ fn is_true(b: &bool) -> bool {
 
 impl AgentConfig {
     /// The reasoning level the seat's runs are given: its binding's, or
-    /// `medium` where it names none.
+    /// `medium` where it gives none.
     pub fn reasoning_level(&self) -> &str {
         self.reasoning
             .as_deref()
@@ -588,7 +588,7 @@ impl AgentConfig {
     }
 
     /// Refused when the seat's agent tool takes the same reasoning
-    /// levels for every model and the binding names another, naming
+    /// levels for every model and the binding gives another, listing
     /// those it takes. A tool whose levels depend on the model, and a
     /// runner no adapter has (refused when the seat starts), are not
     /// checked here.
@@ -672,7 +672,7 @@ pub fn started<'a>(
 
 impl Config {
     /// The configuration `text` holds, or why it is refused, the refusal
-    /// naming the file.
+    /// citing the file.
     pub fn parse(text: &str) -> Result<Self, String> {
         toml::from_str::<Self>(text)
             .map_err(|e| e.to_string())
@@ -766,7 +766,7 @@ impl Config {
 
     /// `text` (the file as it stands) with a seat added, comments and
     /// layout untouched: the seat is appended as its own table, after
-    /// every top-level key, naming its role, its runner and, where
+    /// every top-level key, giving its role, its runner and, where
     /// given, its model. Refused when the name is not a plain lowercase
     /// word, is already a seat, was a seat once (`retired`: names in the
     /// log, since a name is never given to another seat), or fails the
@@ -915,11 +915,11 @@ impl Config {
         Ok(out)
     }
 
-    /// `text` with a `runner` line naming `crate::adapter::default`, the
+    /// `text` with a `runner` line giving `crate::adapter::default`, the
     /// runner a binding with none is read as, written into every seat's
-    /// binding that names no runner, and the seats it was written for, in
+    /// binding that gives no runner, and the seats it was written for, in
     /// name order.
-    /// A seat that names one is left as it is, and
+    /// A seat that gives one is left as it is, and
     /// so is the rest of the file, comments included.
     pub fn with_runners_named(text: &str) -> Result<(String, Vec<String>), String> {
         let unnamed: Vec<String> = Self::parse(text)?
@@ -988,8 +988,8 @@ worktrees = \"../{repo}-{seat}\"
 # median of that check's passing runs in the open phase. Before
 # ris up starts any seat, preflight checks that the writing seats can
 # run the checks: each check's program is on PATH, and the build tools
-# it names may write their caches (write) and reach their registries
-# (network); it names any line missing. Set preflight = false if the
+# it uses may write their caches (write) and reach their registries
+# (network); it lists any line missing. Set preflight = false if the
 # build needs none of that. A seat ris up starts whose run ends with
 # nothing left for it waits, while the phase is open, and starts again
 # in a fresh session once there is something for its role; set
@@ -1016,7 +1016,7 @@ pass_on_after = \"off\"
 # name alone for a tool. read is allowed to every seat, write to every
 # writing seat, and a role's name (builder = [...]) to the seats of that
 # role; a seat's own lists are below. Nothing is allowed that no list
-# names. A seat on codex reads files with shell commands, and `ris up`
+# holds. A seat on codex reads files with shell commands, and `ris up`
 # does not start it until a command is listed for it under read: take
 # the comment marks off these to list the usual ones for every seat, or
 # use `ris seat allow --add-read ...`. A listed command is allowed with
@@ -1056,7 +1056,7 @@ record = \"off\"
 # What `ris map` marks as contracts and formats, beside the files it
 # finds touching the outside for itself: path patterns relative to the
 # repository root, where * matches within a path segment and ** any
-# number of segments. Uncomment and list your own. `tests` names the
+# number of segments. Uncomment and list your own. `tests` lists the
 # test files, which the map leaves out and counts instead; by default,
 # every file under a tests, test or __tests__ directory, and every file
 # named as a test: *_test.go, *.test.ts, *.spec.ts (and .tsx, .js,
@@ -1079,7 +1079,7 @@ record = \"off\"
 # started by `ris up` also has RIS_SEAT, its run's mark, which ris
 # reads first; never set it by hand.
 #
-# runner names the agent tool that runs a seat: claude (Claude Code) or
+# runner gives the agent tool that runs a seat: claude (Claude Code) or
 # codex (the OpenAI agent CLI). model, where given, is the model that
 # tool is asked for, in its own naming; without one the seat runs on the
 # tool's default. reasoning, where given, is the reasoning level it runs
@@ -1113,7 +1113,7 @@ runner = \"claude\"
 
 /// What `ris seat add` writes for a new seat: its role, the runner
 /// adapter that drives it, by name, and the model it asks for and the
-/// reasoning level it runs at, in the tool's own naming, where it names
+/// reasoning level it runs at, in the tool's own naming, where it gives
 /// them.
 pub struct Binding<'a> {
     pub role: Role,
@@ -1249,7 +1249,7 @@ fn thresholds_value(
     })
 }
 
-/// Refused unless a runner adapter has the name `runner`, naming the
+/// Refused unless a runner adapter has the name `runner`, listing the
 /// adapters there are.
 pub fn runner_known(runner: &str) -> Result<(), String> {
     let names = crate::adapter::names();
@@ -1471,8 +1471,8 @@ pub struct ChecksConfig {
 }
 
 impl ChecksConfig {
-    /// The checks an item is held to: the ones it names, or every
-    /// declared check when it names none (`None`). `Some(&[])` is an
+    /// The checks an item is held to: the ones it lists, or every
+    /// declared check when it lists none (`None`). `Some(&[])` is an
     /// item with no checks, which needs attached evidence to be done.
     pub fn for_item(&self, named: Option<&[String]>) -> Vec<ris_core::ids::CheckId> {
         match named {

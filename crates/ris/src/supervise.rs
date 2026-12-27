@@ -166,7 +166,7 @@ pub enum Rule {
 }
 
 impl Rule {
-    /// The rule as the supervisor's output names it.
+    /// The rule as the supervisor's output calls it.
     pub fn said(self) -> &'static str {
         match self {
             Self::GoneRun => "its run's process is gone",

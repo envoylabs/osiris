@@ -224,7 +224,7 @@ fn starts(p: &Project) -> Vec<u64> {
 /// A supervisor whose round carries on lets its lock go, and another may
 /// own the lock, start and end before it takes the lock again. The round
 /// that takes it again records a start of its own, later than the
-/// other's, and its end names that start: so the status shows this
+/// other's, and its end cites that start: so the status shows this
 /// supervisor's end, or that it has none, and not the other's.
 #[test]
 fn a_round_that_takes_the_lock_again_records_a_start_that_its_end_names() {
@@ -272,7 +272,7 @@ fn a_round_that_takes_the_lock_again_records_a_start_that_its_end_names() {
     assert_eq!(status().latest_run.unwrap().end, Some(reason));
 }
 
-/// An end that names a start older than the newest one is not the end of
+/// An end that cites a start older than the newest one is not the end of
 /// the newest lock owner's run, whatever it says.
 #[test]
 fn an_end_naming_an_earlier_start_is_not_the_latest_runs_end() {

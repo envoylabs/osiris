@@ -128,7 +128,7 @@ pub enum IdParseError {
 
 impl std::error::Error for IdParseError {}
 
-/// The ids of one kind that `text` names, in the order named: each word
+/// The ids of one kind that `text` cites, in the order cited: each word
 /// of the text, letters, digits and dashes, that is an id written in its
 /// display form (`M-3`). The forms an id typed at the command line may
 /// take (`m3`) are not read here, since in prose they are as often

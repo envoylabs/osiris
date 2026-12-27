@@ -120,7 +120,7 @@ pub struct Seat {
     /// (`crate::hold_back`), each by its agent tool's name with the
     /// share as a percentage (`"90%"`); empty where nothing holds it back.
     pub hold_back: std::collections::BTreeMap<String, crate::hold_back::Percent>,
-    /// The windows `hold_back` names that `usage` does not give, in name
+    /// The windows `hold_back` lists that `usage` does not give, in name
     /// order: thresholds with nothing to be compared with, which hold
     /// nothing back.
     pub hold_back_unmatched: Vec<String>,
@@ -132,16 +132,16 @@ pub struct Seat {
     /// The runner adapter the seat's next run uses, by name.
     pub runner: String,
     /// The model the seat's binding asks for, in the agent tool's own
-    /// naming; null where the binding names none and the seat runs on
+    /// naming; null where the binding gives none and the seat runs on
     /// the tool's default.
     pub model: Option<String>,
-    /// Whether that tool's output names the model a run used
+    /// Whether that tool's output gives the model a run used
     /// (`Adapter::names_model`), so that a default is known after a run.
     #[serde(skip)]
     pub runs_name_model: bool,
     /// The reasoning level the seat's next run is given, in the agent
     /// tool's own naming: its binding's, or `medium` where the binding
-    /// names none.
+    /// gives none.
     pub reasoning: String,
     /// Whether the seat's next run loads the person's own setup for its
     /// agent tool: as its binding says, else as `[runner] person_setup`
@@ -205,9 +205,9 @@ pub struct RunUse {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct ModelUse {
     /// The model, in the agent tool's own naming; null where the run's
-    /// output names none, or where `left_out` is true.
+    /// output gives none, or where `left_out` is true.
     pub model: Option<String>,
-    /// The run's output named the model, and the name was left out of
+    /// The run's output gave the model, and the name was left out of
     /// the log because the text checks (the confidentiality scan, a
     /// length limit) refused it.
     pub left_out: bool,
@@ -528,7 +528,7 @@ fn stop_of(
 }
 
 /// The adapter that reads `seat`'s latest run in `runs`: the one its
-/// `run_started` event names, whose sequence number the run's file
+/// `run_started` event gives, whose sequence number the run's file
 /// carries, and the seat's own (`cfg`) when it has not run or the
 /// record cannot be read. A seat moved to another tool since its last
 /// run still has that run read as the tool that wrote it.
@@ -549,7 +549,7 @@ pub fn reads_latest(
 /// the tool's default, and `None` when the record cannot be read.
 pub fn run_asked(l: &Loaded, file: &Path, seat: &str) -> Option<Option<String>> {
     let n = crate::runner::run_number(file, seat)?;
-    // Every `run_started` event names its runner, so a record without
+    // Every `run_started` event gives its runner, so a record without
     // one is no run's record.
     l.log_text(n, "runner")?;
     Some(l.log_text(n, "model").map(str::to_owned))
@@ -647,7 +647,7 @@ pub fn seat_worktree<'a>(p: &Project, trees: &'a [Worktree], seat: &str) -> Opti
 }
 
 /// `path` with its links resolved, where it exists; as given otherwise.
-/// Git and the configuration may name one directory by two paths (a
+/// Git and the configuration may give one directory by two paths (a
 /// temporary directory behind a link, say).
 fn real(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
@@ -1082,13 +1082,13 @@ pub fn work_stage(kind: crate::work::Kind, done: bool, holds: bool) -> crate::sc
     }
 }
 
-/// The lock a seat's live run holds, which also names its process.
+/// The lock a seat's live run holds, which also gives its process.
 pub fn run_lock_file(p: &Project, seat: &str) -> PathBuf {
     p.runs_dir().join(format!("{seat}.lock"))
 }
 
 /// The lock the project's supervisor (`crate::supervise`) holds for as
-/// long as it lives, which also names its process.
+/// long as it lives, which also gives its process.
 pub fn supervisor_lock_file(p: &Project) -> PathBuf {
     p.runs_dir().join("supervisor.lock")
 }
@@ -1487,7 +1487,7 @@ pub fn stop_reason(p: &Project, l: &Loaded, seat: &str) -> Option<Stopped> {
 }
 
 /// A seat's stop from its latest run in `runs` and the log `l`, its
-/// configuration `cfg` naming its role and the tool that reads it.
+/// configuration `cfg` giving its role and the tool that reads it.
 fn run_stop(
     l: &Loaded,
     runs: &Path,
@@ -1700,7 +1700,7 @@ fn run_of(
     })
 }
 
-/// An item a seat has in hand, as its line names it: the id, and for
+/// An item a seat has in hand, as its line gives it: the id, and for
 /// one finished and not merged, that it waits for its merge.
 fn in_hand_words(item: &str, state: Option<&str>) -> String {
     match state {
@@ -1852,7 +1852,7 @@ fn shown(p: &Project, path: &Path) -> String {
 /// Which agent tool runs a seat, whether with the person's own setup
 /// for it, at which reasoning level and on which model: the model its
 /// binding asks for, or that it runs on the tool's own default, which
-/// is known after a run only where the tool's output names it.
+/// is known after a run only where the tool's output gives it.
 fn runs_on(s: &Seat) -> String {
     let setup = if s.person_setup { "with" } else { "without" };
     let on = format!(
@@ -1862,12 +1862,12 @@ fn runs_on(s: &Seat) -> String {
     match (&s.model, s.runs_name_model) {
         (Some(model), _) => format!("{on}, model {model}"),
         (None, true) => format!(
-            "{on}, model: the tool's default; `ris logs {}` names the one a run used",
+            "{on}, model: the tool's default; `ris logs {}` gives the one a run used",
             s.seat
         ),
         (None, false) => format!(
             "{on}, model: the tool's default, which its runs do not record; \
-             name one in the seat's binding to know it"
+             give one in the seat's binding to know it"
         ),
     }
 }
@@ -2091,7 +2091,7 @@ fn last_said(last: &crate::runner::LastLine) -> String {
     }
 }
 
-/// Where `seat` works, as its line in `ris status` names it: its
+/// Where `seat` works, as its line in `ris status` gives it: its
 /// worktree as `shown` gives it, or the command that makes one.
 fn place(shown: Option<String>, seat: &str) -> String {
     shown.unwrap_or_else(|| format!("no worktree (ris worktree {seat})"))

@@ -18,7 +18,7 @@
 //! to exit. Once the the process exits, the assertion is also released."
 //! A system with no adapter is not kept awake, and `ris up` says so.
 //! `[runner] keep_awake = false` turns the guard off, and `[runner]
-//! keep_awake_with` names a program to run in the system's place, with
+//! keep_awake_with` gives a program to run in the system's place, with
 //! the arguments `caffeinate` takes.
 //!
 //! The guard is against idle sleep alone. A sleep the system begins for
@@ -50,7 +50,7 @@ fn as_caffeinate(program: &str) -> Guard {
     }
 }
 
-/// The guard of the system named `os`, as `std::env::consts::OS` names
+/// The guard of the system named `os`, as `std::env::consts::OS` calls
 /// it: the adapter for that system, and none where ris has none.
 pub fn of_system(os: &str) -> Option<Guard> {
     (os == "macos").then(|| as_caffeinate(CAFFEINATE))
@@ -61,7 +61,7 @@ pub fn of_system(os: &str) -> Option<Guard> {
 pub enum Kept {
     /// The configuration turns the guard off.
     Off,
-    /// ris has no guard for this system, and the configuration names
+    /// ris has no guard for this system, and the configuration gives
     /// none.
     NoGuard,
     /// The guard's program is not found.
@@ -72,7 +72,7 @@ pub enum Kept {
 
 /// Whether a machine whose system is `os`, with programs found on
 /// `path`, is kept awake under `runner`, and by what: the program the
-/// configuration names where it names one, else the system's own.
+/// configuration gives where it gives one, else the system's own.
 pub fn kept(runner: &RunnerConfig, os: &str, path: Option<&str>) -> Kept {
     if !runner.keep_awake {
         return Kept::Off;

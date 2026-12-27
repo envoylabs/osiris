@@ -303,7 +303,7 @@ fn progress_event(l: &Loaded, e: &Event) -> Option<schema::ProgressEvent> {
     })
 }
 
-/// Who did something, as an event's line names them: the seat, or the
+/// Who did something, as an event's line gives them: the seat, or the
 /// person.
 fn who(actor: &Actor) -> String {
     match actor {

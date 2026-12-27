@@ -78,7 +78,7 @@ fn every_seat_the_log_names_is_found_and_the_person_is_not() {
 }
 
 /// A seat whose own setup for its tool would undo its limits is refused
-/// before it starts, naming each thing and the two ways out; with
+/// before it starts, listing each thing and the two ways out; with
 /// nothing undone it starts.
 #[test]
 fn a_seat_whose_own_setup_undoes_its_limits_is_refused_with_the_ways_out() {
@@ -147,7 +147,7 @@ fn a_seat_s_agent_is_started_with_what_its_role_and_the_project_allow() {
     let args = agent_args(claude, "rook", &cfg, &runner, &checks, &places);
 
     // The prompt is the seat's own, and the model and the reasoning
-    // level the ones it names.
+    // level the ones it gives.
     assert_eq!(
         after(&args, "-p"),
         ris::runner::prompt("rook", Role::Builder)
@@ -243,7 +243,7 @@ fn a_seat_s_agent_is_started_with_what_its_role_and_the_project_allow() {
     );
 
     // On the other tool the level goes as a setting, as written, and
-    // medium where the binding names none.
+    // medium where the binding gives none.
     let codex = ris::adapter::named(Some("codex")).unwrap();
     let on_codex = AgentConfig {
         runner: Some("codex".to_owned()),
@@ -721,7 +721,7 @@ fn a_seat_stopped_on_its_limit_shows_when_the_supervisor_starts_it_again() {
 
 /// A run that ended because its agent tool could not reach its service
 /// has its stop recorded as such, from what its run file holds, and
-/// `ris status` then names that end and, while the supervisor is alive,
+/// `ris status` then says that end and, while the supervisor is alive,
 /// when the seat is started again to try once more; with none alive,
 /// nothing starts it.
 #[test]
@@ -857,7 +857,7 @@ fn the_person_adds_seats_and_a_name_in_the_log_is_never_reused() {
     assert!(said.contains("never given to another seat"), "{said}");
 }
 
-/// A seat's binding names its runner and model without the file being
+/// A seat's binding gives its runner and model without the file being
 /// edited by hand: `ris seat add` writes them, `ris seat set` changes one
 /// seat's, and `ris seat name-runners` writes the runner a binding with
 /// none is read as. Each leaves the rest of the file as it was, each
@@ -901,7 +901,7 @@ fn the_person_binds_a_seat_to_its_runner_and_model() {
         read()
     );
     // A level the tool does not take, and a runner no adapter has, are
-    // refused, naming those there are, and nothing is written.
+    // refused, listing those there are, and nothing is written.
     let was = read();
     let said = seat_said(
         &p,

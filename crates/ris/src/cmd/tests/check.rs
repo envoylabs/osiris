@@ -1,7 +1,7 @@
 //! The checks command's own functions, against a project of the test's
 //! own (`cmd::own`). The checks that run after merges, on `ris
 //! after-merge`'s and the hand-over's functions: run by ris and the
-//! person only, and named where a hand-over leaves them for after the
+//! person only, and listed where a hand-over leaves them for after the
 //! merge; running them on the phase branch's head is a process's, in
 //! `tests/after_merge.rs`. And what `ris scan` gives back, on a store
 //! made a git repository; which files are read, and how a line is
@@ -17,7 +17,7 @@ use crate::cmd::own;
 /// `ris done` records each check's start and then its run, and `ris
 /// after-merge` each check's run in turn: every write after the first
 /// is made by a process that has appended. Where a newer ris writes
-/// after the first, each stops naming it, and is not handed over to be
+/// after the first, each stops citing it, and is not handed over to be
 /// run from its start.
 #[test]
 fn a_hand_over_and_the_checks_after_merges_carry_what_they_appended() {

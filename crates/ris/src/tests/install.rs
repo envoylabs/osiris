@@ -92,7 +92,9 @@ fn a_name_that_is_no_commit_is_said_to_name_none() {
         .unwrap_err()
         .to_string();
     assert!(
-        why.starts_with("could not install: `no-such-commit` names no commit in this repository"),
+        why.starts_with(
+            "could not install: `no-such-commit` refers to no commit in this repository"
+        ),
         "{why}"
     );
     assert!(!cfg.paths(&root).failed.exists());
@@ -100,13 +102,13 @@ fn a_name_that_is_no_commit_is_said_to_name_none() {
 }
 
 /// Only git's silence is a name that is no commit: an error git gave
-/// words to is passed on with them, and is not said to name none.
+/// words to is passed on with them, and is not said to be none.
 #[test]
 fn an_error_git_gave_words_to_is_passed_on() {
     let silent = unresolved("abc", "").to_string();
-    assert!(silent.contains("`abc` names no commit"), "{silent}");
+    assert!(silent.contains("`abc` refers to no commit"), "{silent}");
     let said = unresolved("abc", "fatal: not a git repository").to_string();
     assert!(said.contains("fatal: not a git repository"), "{said}");
     assert!(said.contains("`abc`"), "{said}");
-    assert!(!said.contains("names no commit"), "{said}");
+    assert!(!said.contains("refers to no commit"), "{said}");
 }

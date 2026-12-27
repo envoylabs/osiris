@@ -4,8 +4,8 @@
 // as `ris show` prints it for the person who opened the window. The
 // page asks the window for the record the word clicked names, at
 // `record/` and the word (`crate::records::ONE`); the window answers
-// from the log it holds and names the record by the rule `ris show`
-// names one by, so nothing is run to show one. The page follows
+// from the log it holds and finds the record by the rule `ris show`
+// finds one by, so nothing is run to show one. The page follows
 // `records`, which says when the window last read the log, and asks
 // again for the record it shows when that changes. A click on another
 // id, in a view or in the pane, shows its record in place of the first;

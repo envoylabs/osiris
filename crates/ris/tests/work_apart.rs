@@ -74,7 +74,7 @@ impl Project {
             "dies" => &DIES,
             other => panic!("no project here has an item whose check is {other}"),
         };
-        // Canonical, as the stand-in's command and the project name it.
+        // Canonical, as the stand-in's command and the project give it.
         let base = common::fresh(&format!("work-apart-{name}"));
         let (dir, steer) = (built.copy_to(&base.join("repo")), base.join("steer"));
         fs::create_dir_all(&steer).unwrap();
@@ -376,7 +376,7 @@ fn down_now_stops_a_seats_work_with_its_checks() {
 }
 
 /// A worker that dies on its own leaves a failure that the seat's inbox
-/// shows first, naming no cause it does not know. Since the log records
+/// shows first, stating no cause it does not know. Since the log records
 /// no failure of the item, what the worker printed, which stands in a
 /// file any seat may write, is not shown.
 #[test]

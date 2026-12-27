@@ -85,7 +85,7 @@ fn the_lock_is_held_while_its_holder_lives_and_free_once_it_has_gone() {
 /// The window's lock is owned as every process's lock is
 /// (`crate::lock::own`): a path that cannot be opened as a file is an
 /// error, said as one; where there is no lock file, no window is open;
-/// and the owner names its process in the file.
+/// and the owner gives its process in the file.
 ///
 /// What the window answers when the lock is opened and cannot be tried
 /// (`try_lock` failing with an error other than `WouldBlock`) is not

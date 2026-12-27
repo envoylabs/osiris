@@ -39,7 +39,7 @@ pub enum StepKind {
     Correction,
     /// Starting a seat again in a phase it has already run in, pausing
     /// or resuming seats (one step a command, however many seats it
-    /// names, and none for pausing seats that stay paused across a
+    /// lists, and none for pausing seats that stay paused across a
     /// phase's close or for resuming them after it), releasing an item a
     /// seat holds, changing a seat's binding or an allow list, marking a
     /// person action done, sending a decision back as unclear.
@@ -71,9 +71,9 @@ pub struct Counts {
 
 /// The kind of step `event` is, where it is a step of the person's:
 /// the one table. `started_before` says whether the seat a
-/// `RunStarted` names has already been started in this phase. An event
-/// that a seat or the person may cause counts only where it names the
-/// person as its cause, so one written before it named its cause, and
+/// `RunStarted` cites has already been started in this phase. An event
+/// that a seat or the person may cause counts only where it gives the
+/// person as its cause, so one written before it gave its cause, and
 /// one an advisor or a seat caused, is not counted.
 pub fn step(event: &Structure, started_before: bool) -> Option<StepKind> {
     let person = |by: &Option<Actor>| *by == Some(Actor::Person);
@@ -119,7 +119,7 @@ pub fn answer(options: usize, recommended: usize, chosen: usize) -> Answer {
 
 /// Whether `e` was written by the same command as `prev`, the event
 /// before it, where that command writes one event a seat: pausing or
-/// resuming seats, which is one step however many seats it names. One
+/// resuming seats, which is one step however many seats it lists. One
 /// command's events are sealed with one reading of the clock and
 /// appended together (`Project::run`), so they stand next to one another
 /// with the same `at`. An event whose time is unknown (`at` 0, upgraded

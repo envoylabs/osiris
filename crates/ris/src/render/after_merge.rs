@@ -15,7 +15,7 @@ fn short(c: &CommitHash) -> &str {
     crate::git::short(&c.0)
 }
 
-/// The items of `since`, as a line names them.
+/// The items of `since`, as a line lists them.
 fn items_said(since: &[ItemId]) -> String {
     if since.is_empty() {
         "no merge since its last pass".to_owned()
@@ -96,7 +96,7 @@ pub fn failed_lines(failed: &[schema::AfterMergeRun]) -> String {
         .map(|r| failed_said(&r.check, &r.commit, r.evidence, &r.since))
         .join("\n");
     format!(
-        "{each}\n  next: read the failure (`ris show E-n`) and find the merge at fault among those named; \
+        "{each}\n  next: read the failure (`ris show E-n`) and find the merge at fault among those listed;\
          record a higher risk for its files (`ris audit --file <path> --risk high --reason \"...\"`) and send \
          its author the finding (`ris send <author> --kind finding --about I-n \"...\"`); where no one merge \
          is the cause, add an item for it (`ris item add \"...\"`)"

@@ -37,7 +37,7 @@ fn the_page_follows_when_the_records_were_read() {
 
 /// The window answers from the records held last: before any are held,
 /// with none; once they are, with the record as `ris show` gives it; and
-/// what a first read that failed holds names none.
+/// what a first read that failed holds has none.
 #[test]
 fn the_window_answers_from_the_records_it_holds() {
     let latest: Latest<super::Held> = Latest::default();

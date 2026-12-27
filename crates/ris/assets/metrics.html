@@ -486,7 +486,7 @@
     if (on !== null && rows[on]) { rows[on].focus({ preventScroll: true }); }
   };
 
-  // The part of the page's address that names the phase shown: its own
+  // The part of the page's address that gives the phase shown: its own
   // name, since the Decisions view keeps `phase` for its filter.
   var ADDRESSED = "metrics_phase";
   // Keep the phase shown in the page's address (`keepAddressed`).
@@ -508,7 +508,7 @@
   };
 
   // The address changed from outside the view (Back, Forward, or the
-  // reader editing it): the phase it names is drawn.
+  // reader editing it): the phase it gives is drawn.
   window.addEventListener("hashchange", function () {
     if (current === null) { return; }
     var named = addressed(ADDRESSED) || null;

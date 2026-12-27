@@ -74,7 +74,7 @@ function __openingRow(id) {
   return rows.length === 0 ? null : { row: rows[0], key: rows[0].getAttribute("data-key") };
 }
 
-// Whether the row that opens what `key` names is open, as its
+// Whether the row that opens what `key` refers to is open, as its
 // `aria-expanded` says; null where no row in the element `id` has it.
 function __rowOpen(id, key) {
   var rows = document.getElementById(id).having("opens").filter(function (r) {
@@ -94,7 +94,7 @@ function __clickInRow(id, word) {
   return __pointIn([at.row], word, "click") ? at.key : null;
 }
 
-// What a reader sees of the pane that shows the record an id names.
+// What a reader sees of the pane that shows the record an id refers to.
 function __record() {
   return JSON.stringify({
     hidden: document.getElementById("record").hidden,

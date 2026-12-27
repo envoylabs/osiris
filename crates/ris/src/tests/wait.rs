@@ -34,7 +34,7 @@ fn with_spot_scope(p: &Project, scope: &str) -> Project {
     )
 }
 
-/// `by` hands `item` over at a commit the test names, as `ris done`
+/// `by` hands `item` over at a commit the test gives, as `ris done`
 /// records it; nothing here reads the commit.
 fn hand_over(p: &Project, item: ItemId, by: &str) {
     own::run(

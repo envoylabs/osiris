@@ -2,10 +2,10 @@
 //! `merge`.
 //!
 //! A check is a shell command run in the project root; it passes on
-//! exit status zero. Its combined output, with a header naming the
+//! exit status zero. Its combined output, with a header giving the
 //! command and the status, is stored as evidence, and the log records
 //! the run by evidence id. A commit's message must carry exactly one
-//! `Item: I-n` trailer naming the item it merges.
+//! `Item: I-n` trailer citing the item it merges.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -275,7 +275,7 @@ fn trailers<'m>(message: &'m str, key: &str) -> Vec<&'m str> {
         .collect()
 }
 
-/// The items named by `Item:` trailers in a commit message.
+/// The items cited by `Item:` trailers in a commit message.
 pub fn item_trailers(message: &str) -> Vec<Result<ItemId, String>> {
     trailers(message, "Item")
         .into_iter()
@@ -283,9 +283,9 @@ pub fn item_trailers(message: &str) -> Vec<Result<ItemId, String>> {
         .collect()
 }
 
-/// The one item a commit message names: its `Item:` trailers, read as
+/// The one item a commit message cites: its `Item:` trailers, read as
 /// the merge reads them ([`require_trailer`]), are exactly one item id.
-/// A message with none, several, or one that is no id names no item.
+/// A message with none, several, or one that is no id cites no item.
 pub fn named_item(message: &str) -> Option<ItemId> {
     match item_trailers(message).as_slice() {
         [Ok(item)] => Some(*item),
@@ -293,7 +293,7 @@ pub fn named_item(message: &str) -> Option<ItemId> {
     }
 }
 
-/// The item `commit`'s message in `dir` names ([`named_item`]), or
+/// The item `commit`'s message in `dir` cites ([`named_item`]), or
 /// `None` where git gives no message.
 pub fn item_named_at(dir: &Path, commit: &str) -> Option<ItemId> {
     commit_message(dir, commit)
@@ -302,9 +302,9 @@ pub fn item_named_at(dir: &Path, commit: &str) -> Option<ItemId> {
 }
 
 /// The item whose work `commit` is: the item the log records as merged
-/// at it, or else the item its message names (`named`, by
-/// [`named_item`]), where that item is merged. A message naming an item
-/// not merged (a done commit in a seat's worktree) names no item: its
+/// at it, or else the item its message cites (`named`, by
+/// [`named_item`]), where that item is merged. A message citing an item
+/// not merged (a done commit in a seat's worktree) gives no item: its
 /// work is not merged work, which is what an item that reworks it must
 /// name.
 pub fn item_of_commit(
@@ -328,7 +328,7 @@ pub fn item_of_commit(
     })
 }
 
-/// Check that `message` names exactly `item`, and nothing else.
+/// Check that `message` cites exactly `item`, and nothing else.
 pub fn require_trailer(message: &str, item: ItemId, commit: &str) -> Result<(), CliError> {
     let short = short(commit);
     let trailers = item_trailers(message);
@@ -338,19 +338,19 @@ pub fn require_trailer(message: &str, item: ItemId, commit: &str) -> Result<(), 
             "commit {short} has no `Item:` trailer\n  next: amend or recommit with `Item: {item}` as a trailer"
         ))),
         [Ok(found)] => Err(CliError::Other(format!(
-            "commit {short} names {found}, not {item}\n  next: merge {found}, or recommit with `Item: {item}`"
+            "commit {short} cites {found}, not {item}\n  next: merge {found}, or recommit with `Item: {item}`"
         ))),
         [Err(bad)] => Err(CliError::Other(format!(
             "commit {short} has an `Item:` trailer that is not an item id ({bad})\n  next: use `Item: {item}`"
         ))),
         _ => Err(CliError::Other(format!(
-            "commit {short} names more than one item; one commit merges one item\n  next: split the commit, or recommit with only `Item: {item}`"
+            "commit {short} cites more than one item; one commit merges one item\n  next: split the commit, or recommit with only `Item: {item}`"
         ))),
     }
 }
 
 /// Check that `message` carries exactly one `Agent:` trailer and that
-/// it names `agent`, the seat that did the item. This is how a commit
+/// it cites `agent`, the seat that did the item. This is how a commit
 /// records co-authorship: by the agent's alias, with no address and no
 /// model, so the message scan needs no exceptions.
 pub fn require_agent_trailer(message: &str, agent: &str, commit: &str) -> Result<(), CliError> {
@@ -362,10 +362,10 @@ pub fn require_agent_trailer(message: &str, agent: &str, commit: &str) -> Result
             "commit {short} has no `Agent:` trailer\n  next: amend with `Agent: {agent}` beside the `Item:` trailer"
         ))),
         [one] => Err(CliError::Other(format!(
-            "commit {short} names agent {one}, but the item was done by {agent}\n  next: amend with `Agent: {agent}`"
+            "commit {short} cites agent {one}, but the item was done by {agent}\n  next: amend with `Agent: {agent}`"
         ))),
         _ => Err(CliError::Other(format!(
-            "commit {short} names more than one agent; one item has one author\n  next: amend with only `Agent: {agent}`"
+            "commit {short} cites more than one agent; one item has one author\n  next: amend with only `Agent: {agent}`"
         ))),
     }
 }

@@ -56,7 +56,7 @@ impl View {
     ];
 
     /// The view's name: as `--view` takes it, as the page's address
-    /// keeps it, and as the page's own script names it.
+    /// keeps it, and as the page's own script calls it.
     pub fn as_str(self) -> &'static str {
         match self {
             View::Progress => "progress",

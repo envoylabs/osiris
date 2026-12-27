@@ -301,7 +301,7 @@ fn a_merge_whose_worktree_changes_under_the_checks_is_refused() {
 
 /// A seat's sandbox refuses writes to a rules file, so a seat whose
 /// branch is behind a change to one cannot rebase. The merge is refused
-/// before the rebase starts, naming the file and the person's `ris up`,
+/// before the rebase starts, citing the file and the person's `ris up`,
 /// and the worktree is left exactly as it was: same commit, same branch,
 /// nothing modified and no rebase in progress. A read-only file stands
 /// in for the sandbox.

@@ -7,7 +7,7 @@
 <style>
   /* Every rule is for an element of this page by its id, or inside one,
      so the page's parts can stand in a page that holds another's
-     (`crate::render::work_page`). That page gives the colours named
+     (`crate::render::work_page`). That page gives the colours cited
      here, and the map page's style for a row of code (`.diff .row`),
      which this page's code is drawn in. */
   #leap-head, #leap-place, #leap-code {
@@ -157,7 +157,7 @@
   // and the leap and place whose code is drawn now.
   var chosen = null;
   var drawnAt = null;
-  // The part of the page's address that names the place shown.
+  // The part of the page's address that gives the place shown.
   var ADDRESSED = "leap_place";
 
   // The places of the leap shown, each by its number, in their order.
@@ -335,7 +335,7 @@
   });
 
   // The address changed from outside the view (Back, Forward, or the
-  // reader editing it): the place it names is drawn.
+  // reader editing it): the place it gives is drawn.
   window.addEventListener("hashchange", function () {
     if (current === null) { return; }
     var named = addressed(ADDRESSED) || null;

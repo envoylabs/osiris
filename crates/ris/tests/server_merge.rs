@@ -14,7 +14,7 @@
 //! commits is, given what git said, is `ris::onmain`'s, tested in
 //! `src/tests/onmain.rs`; the words of the close and its refusals are
 //! tested on their functions in `src/cmd/tests/phase.rs`, and the
-//! review's line naming the branch to push in `src/tests/review.rs`.
+//! review's line giving the branch to push in `src/tests/review.rs`.
 
 use crate::common;
 use common::built::{git, git_command};
@@ -71,7 +71,7 @@ const PROJECT: common::Build = common::Build {
 /// An empty bare repository, `server.git`, to stand for the server, and
 /// beside it the person's repository, `here`, with the library as its one
 /// commit on `main` and a project made in it by `ris init --local`.
-/// `here` has no remote yet: a remote is named by its path, which a copy
+/// `here` has no remote yet: a remote is given by its path, which a copy
 /// does not share.
 fn project(base: &Path) {
     git(base, &["init", "-q", "--bare", "-b", "main", "server.git"]);
@@ -397,7 +397,7 @@ fn a_merge_the_close_cannot_recognise_is_named_by_the_person() {
             "no-such",
         ],
     );
-    assert!(err.contains("`no-such` names no commit"), "{err}");
+    assert!(err.contains("`no-such` refers to no commit"), "{err}");
 
     // Named, it closes there.
     let closed = ok(
@@ -414,7 +414,7 @@ fn a_merge_the_close_cannot_recognise_is_named_by_the_person() {
     );
     assert!(
         closed.contains(&format!(
-            "at {}, as named; phase/P-1 deleted",
+            "at {}, as given; phase/P-1 deleted",
             &squash[..12]
         )),
         "{closed}"

@@ -229,7 +229,7 @@ fn nothing_stands_for_a_retired_or_a_superseded_item() {
     }
 }
 
-/// The brief of an item and `ris show` name its checkpoint's branch and
+/// The brief of an item and `ris show` give its checkpoint's branch and
 /// the seat whose work it holds, in the text and as data.
 #[test]
 fn the_brief_and_show_name_the_branch_and_the_seat_it_came_from() {
@@ -371,7 +371,7 @@ fn ok(dir: &Path, args: &[&str]) -> String {
 /// A repository of the test's own on `main`, which the machine's git
 /// configuration does not reach, whose commits are by the tests' fixed
 /// identity and unsigned: `make` commits with the identity git has in
-/// the worktree, so the repository names it.
+/// the worktree, so the repository gives it.
 fn repository(name: &str) -> PathBuf {
     let dir = crate::scratch::dir(&format!("checkpoint-{name}"));
     crate::git_apart::repository(|args| git(&dir, args));
@@ -399,7 +399,7 @@ fn commit_all(dir: &Path, message: &str) -> String {
 
 /// A checkpoint's commit holds the changed and the new files of the
 /// worktree and none that git ignores, follows the worktree's head, and
-/// names no item as a merge reads one. The worktree, its index and its
+/// cites no item as a merge reads one. The worktree, its index and its
 /// branch are as they were. A later one takes its place, and the branch
 /// goes when it is removed.
 #[test]
@@ -611,7 +611,7 @@ fn a_directory_made_for_a_checkpoints_index_is_new_each_time_and_its_users_alone
 }
 
 /// A checkpoint whose commit fails the scan a commit must pass is not
-/// made: no branch is left, and the reason names the place and never
+/// made: no branch is left, and the reason gives the place and never
 /// what was found there.
 #[test]
 fn a_checkpoint_that_fails_the_scan_is_not_made() {
@@ -697,8 +697,8 @@ fn a_checkpoint_commits_no_unmerged_path_and_leaves_an_unfinished_rebase_where_i
 /// limit in a worktree of its own: the first seat's worktree is put back
 /// to its head after its checkpoint, as a passing-on does, and the
 /// second makes its checkpoint without taking the first's in. The
-/// branch then names the second, and the first is still reachable from
-/// it, as its second parent, which the second's message names. Where the
+/// branch then is at the second, and the first is still reachable from
+/// it, as its second parent, which the second's message cites. Where the
 /// second seat merged the first checkpoint in, it is in that seat's
 /// history already, and the third checkpoint has no second parent.
 #[test]
@@ -959,7 +959,7 @@ fn a_checkpoint_that_leaves_the_files_out_keeps_the_one_its_worktree_holds() {
 }
 
 /// Where two seats wrote one file apart, taking in the checkpoint of
-/// each leaves the file with git's conflict markers and names it
+/// each leaves the file with git's conflict markers and lists it
 /// ([`Took::Conflicts`]), and so does taking in a checkpoint whose work
 /// changes a file the worktree's own branch changed since. The seat's
 /// own change to another file is still in its worktree afterwards, and

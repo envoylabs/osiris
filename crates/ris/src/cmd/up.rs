@@ -994,7 +994,7 @@ fn rebase_held_back(seat: &str, uncommitted: u32, running: bool) -> Option<Strin
 /// the person's `ris up` can do. The seat's commits are kept on a branch
 /// named for the seat and its head, its worktree is reset to the phase
 /// branch (which writes the rules files its sandbox refuses), and the
-/// seat is sent a handoff naming the cherry-pick that brings its commits
+/// seat is sent a handoff giving the cherry-pick that brings its commits
 /// back, so it resolves the conflict in its own worktree, where no rules
 /// file is touched. The worktree is clean and its agent stopped, so the
 /// kept branch holds everything the reset moves past. Beside the line

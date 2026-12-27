@@ -65,10 +65,10 @@ fn person_only(actor: &Actor, command: &str) -> Result<(), CliError> {
     )))
 }
 
-/// `ris seat add`: write a new seat into `.osiris/config.toml`, naming
-/// its runner (Claude Code's where `given` names none), and its model,
+/// `ris seat add`: write a new seat into `.osiris/config.toml`, giving
+/// its runner (Claude Code's where `given` gives none), and its model,
 /// reasoning level and whether it loads the person's setup where
-/// `given` names them. The person's.
+/// `given` gives them. The person's.
 pub(crate) fn add(
     p: &Project,
     actor: &Actor,
@@ -290,7 +290,7 @@ fn bound(text: &str, seat: &str) -> Result<Bound, CliError> {
 
 /// `ris seat name-runners`: write the default runner
 /// (`crate::adapter::default`) into every seat's binding in
-/// `.osiris/config.toml` that names no runner, which is how such a
+/// `.osiris/config.toml` that gives no runner, which is how such a
 /// binding is read, and change nothing else. The person's.
 pub(crate) fn name_runners(p: &Project, actor: &Actor) -> Result<Output, CliError> {
     person_only(actor, "name-runners")?;
@@ -592,7 +592,7 @@ fn start_once(
         .ok_or_else(|| CliError::UnknownAgent(seat.to_owned()))?;
     let adapter = ris::adapter::named(cfg.runner.as_deref()).ok_or_else(|| {
         CliError::Config(format!(
-            "seat {seat} names runner `{}`; the runner adapters are: {}",
+            "seat {seat} gives runner `{}`; the runner adapters are: {}",
             cfg.runner.as_deref().unwrap_or_default(),
             ris::adapter::names().join(", ")
         ))
@@ -1004,7 +1004,7 @@ fn run_end(reads: &dyn Adapter, output: Option<&str>) -> Option<RunEnd> {
 /// When the usage limit that stopped a run resets, as a time
 /// (`Command::RunStop`'s `resets_at`), the run having ended as `end`
 /// says ([`run_end`]): `None` where its output could not be read, the
-/// run did not stop on its limit, or the tool gave no time that names
+/// run did not stop on its limit, or the tool gave no time that is
 /// one instant.
 fn resets(end: Option<&RunEnd>) -> Option<u64> {
     match end {

@@ -53,7 +53,7 @@ function addressed(name) {
 }
 
 // Keep `parts` in the page's address, each a `name=value` as it is to
-// stand there, in place of every part named in `ours`, and beside the
+// stand there, in place of every part listed in `ours`, and beside the
 // parts the page keeps there for anything else.
 function keepAddressed(ours, parts) {
   "use strict";

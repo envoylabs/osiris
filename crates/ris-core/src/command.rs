@@ -31,7 +31,7 @@ use crate::transitions::{
 /// is known of the name of each of `usage.models`, in its order. Built
 /// only by [`RunUsed::new`], from one list of each model's name with its
 /// tokens, so it holds exactly one name for each model, and the event
-/// recorded from it names no position past the models the run used.
+/// recorded from it gives no position past the models the run used.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunUsed {
     usage: RunUsage,
@@ -60,11 +60,11 @@ impl RunUsed {
 /// The name of one model a run used, as the run's output gives it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModelName {
-    /// The output names it, and the name passes the text checks.
+    /// The output gives it, and the name passes the text checks.
     Named(Text),
-    /// The output does not name it.
+    /// The output does not give it.
     NotGiven,
-    /// The output names it, and the text checks (the confidentiality
+    /// The output gives it, and the text checks (the confidentiality
     /// scan, a length limit) refuse the name, so it is not recorded.
     LeftOut,
 }
@@ -89,17 +89,17 @@ pub enum Checkpointed {
 /// What a new item says of the merged work it corrects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rework {
-    /// Nothing: refused where its goal names a finding about an item
+    /// Nothing: refused where its goal cites a finding about an item
     /// that has merged.
     Unstated,
     /// It corrects this item's merged work; the item must have merged.
     Of(ItemId),
-    /// It names a finding about merged work and corrects none of it.
+    /// It cites a finding about merged work and corrects none of it.
     Disclaimed,
 }
 
 impl Rework {
-    /// The item whose merged work it corrects, where it names one.
+    /// The item whose merged work it corrects, where it cites one.
     pub fn item(self) -> Option<ItemId> {
         match self {
             Self::Of(item) => Some(item),
@@ -142,7 +142,7 @@ pub enum Command {
         by: Actor,
         tip: Option<CommitHash>,
     },
-    /// Adds an item. With no phase open and no tag named it has no
+    /// Adds an item. With no phase open and no tag given it has no
     /// phase, which is the backlog; it is never refused for lack of an
     /// open phase.
     ItemAdd {
@@ -171,7 +171,7 @@ pub enum Command {
         by: Actor,
     },
     /// Record what follows from a taken substantive decision: the items
-    /// that carry it out, or, with none named, that nothing is to be
+    /// that carry it out, or, with none given, that nothing is to be
     /// queued and `why`. Refused to anyone but the holder, or the
     /// person, while it is held.
     FollowUpRecord {
@@ -293,9 +293,9 @@ pub enum Command {
         reason: SupervisorEnd,
     },
     /// Record that a worker began the work of `by`'s `ris done` or `ris
-    /// merge` of `item`, as the process it named itself. An item the
-    /// log holds, in any state: the command the worker runs refuses
-    /// what it refuses.
+    /// merge` of `item`, as the process it identified itself as. An
+    /// item the log holds, in any state: the command the worker runs
+    /// refuses what it refuses.
     WorkBegin {
         item: ItemId,
         kind: WorkKind,
@@ -403,7 +403,7 @@ pub enum Command {
     /// paused seat, or one already running, is refused. The event's
     /// text records the runner, and the model and the reasoning level
     /// the run was given where it was given them.
-    /// `process` is the process that runs the agent, as it named
+    /// `process` is the process that runs the agent, as it identified
     /// itself. `at_reset` is true where the supervisor starts the seat
     /// because the time its previous stop recorded for its usage limit
     /// to reset has come. `held_back_until` is when the windows its seat
@@ -679,7 +679,7 @@ pub enum Tag {
     /// The open phase; none when no phase is open.
     #[default]
     Open,
-    /// A named phase: the open one, or a later one by number.
+    /// A given phase: the open one, or a later one by number.
     Phase(PhaseId),
     /// No phase: the backlog.
     None,
@@ -1756,8 +1756,8 @@ fn item_add(
         .collect())
 }
 
-/// The first message `goal` names that is a finding about an item that
-/// has merged, with that item. It goes by the ids the goal names and
+/// The first message `goal` cites that is a finding about an item that
+/// has merged, with that item. It goes by the ids the goal cites and
 /// what the log holds for each, and by none of the goal's other words.
 fn finding_about_merged(state: &State, goal: &Text) -> Option<(MessageId, ItemId)> {
     named_in::<MessageId>(goal.as_str()).find_map(|id| {
@@ -1968,7 +1968,7 @@ fn explain(
 }
 
 /// The `DecisionExplained` that gives `decision`, with `options`
-/// options, the case `case`; refused where a point names no option, or
+/// options, the case `case`; refused where a point cites no option, or
 /// the case is thin.
 fn case_effect(
     decision: DecisionId,
@@ -2350,7 +2350,7 @@ fn audit(
     })])
 }
 
-/// A run's start, naming the items its seat holds as it starts and the
+/// A run's start, listing the items its seat holds as it starts and the
 /// `process` that runs it, its text the runner and each of `given` (the
 /// model and the reasoning level) that the run was given. What the start
 /// changes of its seat's hold ([`hold_moved`]) the caller adds after it.
@@ -2404,7 +2404,7 @@ fn hold_moved(state: &State, seat: &AgentName, held_back_until: Option<u64>) -> 
 }
 
 /// A run's stop, and what it used where its output reports any: the
-/// use as an event of its own beside the stop, naming the run by the
+/// use as an event of its own beside the stop, citing the run by the
 /// event that started it, with each model's name in its text and the
 /// position of each name left out in its `left_out`. `stopped` is the
 /// stop's event, with what the command gave of it kept as given, and
@@ -2509,7 +2509,7 @@ fn check_leap(state: &State, by: &Actor, phase: PhaseId, draw: u64) -> Result<()
 /// The item a finding at a drawn place adds, followed by `finding`,
 /// the event that records where it came from. A finding `about` an item
 /// of `phase` goes into that phase, and one about none to the backlog.
-/// It reworks the item `about` names where that item has merged, and
+/// It reworks the item `about` cites where that item has merged, and
 /// nothing else: a finding its text cites is what it was read against,
 /// not work it corrects, and neither `ris audit` nor `ris leap` has a
 /// --reworks or --no-rework to say otherwise.
@@ -2688,7 +2688,7 @@ fn retire(
     if reason.as_str().trim().is_empty() {
         return Err(Refusal::RetireNeedsReason);
     }
-    // Each item once, in the order named.
+    // Each item once, in the order given.
     let named: Vec<ItemId> = items.iter().copied().unique().collect();
     if named.is_empty() {
         return Err(Refusal::NothingToRetire);
@@ -2699,8 +2699,8 @@ fn retire(
             return Err(Refusal::RetireWhileMerging(*item));
         }
     }
-    // An item still in the work that waits on one named here would wait
-    // for ever: refuse, unless it is named too.
+    // An item still in the work that waits on one given here would wait
+    // for ever: refuse, unless it is given too.
     for item in &named {
         let waiting = waiting_on_retired(state, *item, &named);
         if !waiting.is_empty() {

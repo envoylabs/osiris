@@ -48,7 +48,7 @@ fn an_id_is_found_in_the_question_and_in_each_option() {
             ("option.2", Point::NoId)
         ]
     );
-    // A phase is named by its id, and a word that only begins as an id
+    // A phase is cited by its id, and a word that only begins as an id
     // does is no id.
     assert_eq!(
         wording(
@@ -133,7 +133,7 @@ fn every_point_is_said_in_its_own_words() {
 fn a_reader_s_point_is_taken_by_its_name_and_recorded_under_it() {
     for point in ReaderPoint::ALL {
         assert_eq!(point.name().parse::<ReaderPoint>(), Ok(*point));
-        // The record names it as the command does, with `_` for `-`.
+        // The record calls it as the command does, with `_` for `-`.
         assert_eq!(
             serde_json::to_value(point).unwrap(),
             serde_json::Value::String(point.name().replace('-', "_"))

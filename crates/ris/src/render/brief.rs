@@ -5,7 +5,7 @@
 //! first and a provider's prompt cache can reuse the prefix:
 //!
 //! 1. **rules:** where the agents' rules are and the hash of their
-//!    content. They are named, not inlined: the agent tool already
+//!    content. They are cited, not inlined: the agent tool already
 //!    loads them through its rules file, so inlining would put the same
 //!    text in context twice.
 //! 2. **project:** the open phase and its goal, and the seat's role.
@@ -39,7 +39,7 @@ pub const BRIEF_MAX: usize = 4096;
 /// The most messages a brief lists.
 pub const BRIEF_MESSAGES: usize = 8;
 
-/// The rules as the brief names them: a path relative to the project
+/// The rules as the brief cites them: a path relative to the project
 /// root, or `None` when the project has no rules file and the built-in
 /// rules (`ris rules`) are meant; and their content.
 pub struct Rules<'a> {

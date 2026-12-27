@@ -65,7 +65,7 @@ fn a_retired_item_shows_its_reason_and_its_state() {
     }
 }
 
-/// An item that reworks merged work names it, the merged item names the
+/// An item that reworks merged work cites it, the merged item cites the
 /// item that reworks it, and the link is no dependency: neither waits.
 #[test]
 fn a_rework_is_shown_at_both_ends() {

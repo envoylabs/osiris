@@ -39,11 +39,11 @@ pub const PERSON: &str = "person";
 /// startup sets this, so a seat's commands stay the seat's.
 pub const SEAT_MARK: &str = "RIS_SEAT";
 
-/// The variable that names who runs a command: a seat's name, or
+/// The variable that says who runs a command: a seat's name, or
 /// [`PERSON`].
 pub const AGENT_VAR: &str = "RIS_AGENT";
 
-/// The variable that names the project a seat's run was started in.
+/// The variable that gives the project a seat's run was started in.
 pub const ROOT_VAR: &str = "RIS_ROOT";
 
 /// The store's file, in `.osiris/`.
@@ -139,7 +139,7 @@ pub enum CliError {
     /// Two writers kept colliding; the caller may retry.
     Contended,
     /// The exit scan found something in a commit or in files. Exit
-    /// status 2, like any confidentiality refusal. Hits name a place and
+    /// status 2, like any confidentiality refusal. Hits give a place and
     /// a category, never the text.
     Leak {
         /// What was scanned: a commit's short hash, or "working tree".
@@ -626,7 +626,7 @@ pub struct Project {
 /// one with its own events after it, and each read that can follow a
 /// write is given the newest ([`Project::load_after`]). With any event
 /// in it, a read that meets a kind this build does not know fails as
-/// [`CliError::Interrupted`] and names what was appended; with none,
+/// [`CliError::Interrupted`] and says what was appended; with none,
 /// the command is handed to a newer ris (`crate::newer`), which is
 /// right only where nothing was written. So a read given an older
 /// record than the newest would have the command run twice.
@@ -912,7 +912,7 @@ impl Project {
 /// A failure `e` to read the log, as a process that has appended
 /// `appended` fails with it: an event of a kind this build does not
 /// know, met once the process has appended, is
-/// [`CliError::Interrupted`], naming what it appended.
+/// [`CliError::Interrupted`], saying what it appended.
 fn unread(appended: &Appended, e: StoreError) -> CliError {
     match e {
         StoreError::UnknownKind { seq, kind } if !appended.0.is_empty() => CliError::Interrupted {
@@ -947,7 +947,7 @@ pub(crate) fn with_own(
 ///
 /// A mark is a run's, and a run is of one project: a command a seat's
 /// run makes against another project (a test's own scratch project,
-/// which it names by leaving `RIS_ROOT` out) is read by `RIS_AGENT`
+/// which it means by leaving `RIS_ROOT` out) is read by `RIS_AGENT`
 /// there.
 pub fn actor_from(
     mark: Option<&str>,

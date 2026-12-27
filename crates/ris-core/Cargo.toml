@@ -22,7 +22,7 @@ rpds.workspace = true
 schemars = { workspace = true, optional = true }
 
 # Each benchmark is a program of its own that prints what it measured;
-# a place that mutates for speed names the one that measured it.
+# a place that mutates for speed cites the one that measured it.
 [[bench]]
 name = "fold"
 harness = false

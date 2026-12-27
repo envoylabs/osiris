@@ -59,7 +59,7 @@ fn checks_of(p: &Plan) -> Vec<Vec<String>> {
 }
 
 /// The items are added first, in order, a dependency by key resolved to
-/// the item it names; then each decision is raised as the person's
+/// the item it cites; then each decision is raised as the person's
 /// substantive one, and taken by the person where the file answers it,
 /// by its option or by its answer outside them. The open question is
 /// raised with its recommendation and not taken.
@@ -130,8 +130,8 @@ fn a_file_plans_its_items_then_its_decisions_each_the_person_s() {
     );
 }
 
-/// An item that names no checks is held to every declared check, one
-/// that names some to those, and one that names an empty list to none.
+/// An item that lists no checks is held to every declared check, one
+/// that lists some to those, and one that gives an empty list to none.
 #[test]
 fn an_item_naming_no_checks_gets_every_declared_check_and_an_empty_list_none() {
     let l = loaded([open("defaults")]);
@@ -152,7 +152,7 @@ fn an_item_naming_no_checks_gets_every_declared_check_and_an_empty_list_none() {
 }
 
 /// The same file planned again, after it was written, is refused whole:
-/// each entry names what it repeats. A goal differing only in case,
+/// each entry cites what it repeats. A goal differing only in case,
 /// spacing and a full stop still counts as the same.
 #[test]
 fn a_file_already_recorded_is_refused_naming_what_each_entry_repeats() {
@@ -176,7 +176,7 @@ fn a_file_already_recorded_is_refused_naming_what_each_entry_repeats() {
     );
 }
 
-/// One bad entry anywhere: every problem in the file is named, by entry,
+/// One bad entry anywhere: every problem in the file is given, by entry,
 /// and the text that caused one is not echoed.
 #[test]
 fn every_problem_in_a_file_is_named_and_its_text_is_not_echoed() {
@@ -275,9 +275,9 @@ fn reworks_of(p: &Plan) -> Vec<Rework> {
 }
 
 /// What the core would refuse when the file is written is a problem of
-/// the file, found by the plan: an item whose goal names a finding about
+/// the file, found by the plan: an item whose goal cites a finding about
 /// merged work says whether it corrects that work, by a key of the file
-/// the problem names, and is planned once it says either. The item
+/// the problem gives, and is planned once it says either. The item
 /// before it in the file is planned with it or not at all.
 #[test]
 fn an_item_naming_a_finding_about_merged_work_says_whether_it_corrects_it() {

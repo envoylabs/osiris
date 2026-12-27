@@ -268,7 +268,7 @@ pub(crate) fn retire_request(
             Structure::MessageSent { to, .. } => Some(to.clone()),
             _ => None,
         })
-        .expect("a request names its seat, and a refusal sends it a message");
+        .expect("a request cites its seat, and a refusal sends it a message");
     let state = l.state.items[&item].state.name();
     let text = if refuse {
         format!(

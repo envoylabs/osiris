@@ -26,7 +26,7 @@ const SOURCE: &str = "docs/project-rules.md";
 const RULES_FILE: &str = "AGENTS.md";
 
 /// The starter rules are the project's own part: none of their headings
-/// is one of the rules every seat is given, and they name neither `ris`
+/// is one of the rules every seat is given, and they cite neither `ris`
 /// nor this repository's code.
 #[test]
 fn the_starter_rules_are_the_projects_own_part() {

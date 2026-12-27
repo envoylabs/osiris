@@ -95,8 +95,8 @@ fn commits_in_hand(p: &Project, l: &Loaded, seat: &AgentName) -> BTreeMap<ItemId
 
 /// For each of the `done` items, whether one of the commit `messages`
 /// (those on a seat's branch and not yet on the phase's) is its commit:
-/// one whose `Item:` trailer names it, or, in a project with trailers
-/// off, any commit at all, since nothing else in a message names an
+/// one whose `Item:` trailer cites it, or, in a project with trailers
+/// off, any commit at all, since nothing else in a message cites an
 /// item and the branch carries one item's commit at a time.
 pub(crate) fn committed(
     done: &[ItemId],

@@ -8,7 +8,7 @@
 //! For the person's own sessions, and a seat that loads the person's
 //! setup, `ris skill --install` also writes them into the user skills
 //! folder of each agent tool found on PATH, the folder its adapter
-//! names (`Adapter::skills_dir`); `ris skill --install --check` and `ris
+//! gives (`Adapter::skills_dir`); `ris skill --install --check` and `ris
 //! up` say what is missing there or differs, writing nothing.
 
 use std::fs;
@@ -20,7 +20,7 @@ use crate::config::{Role, RunnerConfig};
 
 /// A skill as shipped: the name of its folder, the text of its
 /// `SKILL.md`, and the roles whose seats can follow it. Every `ris` and
-/// `git` command the text names is one each of those roles may run,
+/// `git` command the text gives is one each of those roles may run,
 /// which a test holds against the seats' allow rules.
 #[derive(Clone, Copy, Debug)]
 pub struct Skill {
@@ -35,7 +35,7 @@ pub struct Skill {
 /// not one it can follow.
 const READS_GIT: &[Role] = &[Role::Lead, Role::Builder, Role::Auditor];
 
-/// The skills the three reviews of a phase follow, as `ris skill` names
+/// The skills the three reviews of a phase follow, as `ris skill` lists
 /// them (`crate::reviews::skill`).
 pub const REVIEW: &str = "osiris-review";
 pub const SECURITY: &str = "osiris-security";
@@ -71,9 +71,9 @@ pub const SHIPPED: &[Skill] = &[
 ];
 
 /// Those of `tools`, the names of one agent tool's own tools, that
-/// `text` names as tools: a name as a code span of its own, or one
+/// `text` cites as tools: a name as a code span of its own, or one
 /// followed by the word tool. The names are common words (`Read`,
-/// `Write`), so the word alone, as in "Read the diff", names nothing.
+/// `Write`), so the word alone, as in "Read the diff", cites nothing.
 pub fn tools_named<'a>(text: &str, tools: &[&'a str]) -> Vec<&'a str> {
     let said = text.split_whitespace().collect::<Vec<_>>().join(" ");
     tools
@@ -85,7 +85,7 @@ pub fn tools_named<'a>(text: &str, tools: &[&'a str]) -> Vec<&'a str> {
         .collect()
 }
 
-/// The commands of `program` that `text` names: each code span, and
+/// The commands of `program` that `text` gives: each code span, and
 /// each line of a fenced block, that starts with the program's name and
 /// a space, without a trailing `#` comment. A span that wraps over a
 /// line end is read as one line.

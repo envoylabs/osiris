@@ -93,9 +93,9 @@ fn a_line_written_in_two_parts_is_read_once_whole() {
     assert_eq!(lines_from(&cut, at, true), (vec!["cut"], cut.len()));
 }
 
-/// The model a run's output names, beside what its binding asked for
+/// The model a run's output gives, beside what its binding asked for
 /// where that differs or was none; alone where the run's record cannot
-/// be read; nothing where the output names none.
+/// be read; nothing where the output gives none.
 #[test]
 fn the_model_line_says_what_was_used_beside_what_was_asked() {
     let used = Some("claude-opus-5-5");
@@ -109,7 +109,7 @@ fn the_model_line_says_what_was_used_beside_what_was_asked() {
     );
     assert_eq!(
         model_line(used, Some(None)).as_deref(),
-        Some("model: claude-opus-5-5 (the tool's default: its binding names none)")
+        Some("model: claude-opus-5-5 (the tool's default: its binding gives none)")
     );
     assert_eq!(
         model_line(used, None).as_deref(),
@@ -121,8 +121,8 @@ fn the_model_line_says_what_was_used_beside_what_was_asked() {
 
 /// `ris logs` puts the model and what the run loaded of the person's
 /// setup at the top of a run, once, however the run's lines arrive; a
-/// run whose output has not named them yet has neither. A run of a tool
-/// whose output names neither says so at its top.
+/// run whose output has not given them yet has neither. A run of a tool
+/// whose output gives neither says so at its top.
 #[test]
 fn a_run_that_names_its_model_shows_it_first_and_once() {
     let init = r#"{"type":"system","subtype":"init","model":"claude-fable-5-2","plugins":[{"name":"notes","path":"cache/notes"}],"mcp_servers":[]}"#;
@@ -132,7 +132,7 @@ fn a_run_that_names_its_model_shows_it_first_and_once() {
     assert_eq!(
         first,
         [
-            "model: claude-fable-5-2 (the tool's default: its binding names none)",
+            "model: claude-fable-5-2 (the tool's default: its binding gives none)",
             "plugins: notes; MCP servers: none",
             "claiming I-3"
         ]
@@ -141,8 +141,8 @@ fn a_run_that_names_its_model_shows_it_first_and_once() {
     let (later, _) = shown_lines(&Claude, &[said], Some(None), named);
     assert_eq!(later, ["claiming I-3"]);
 
-    // A run whose output names none shows only its lines, and leaves
-    // the top to be shown should a later line name it.
+    // A run whose output gives none shows only its lines, and leaves
+    // the top to be shown should a later line give it.
     let (shown, named) = shown_lines(&Claude, &[said], Some(Some("opus")), false);
     assert_eq!(shown, ["claiming I-3"]);
     assert!(!named);
@@ -150,7 +150,7 @@ fn a_run_that_names_its_model_shows_it_first_and_once() {
     assert_eq!(shown, Vec::<String>::new());
     assert!(!named);
 
-    // The other tool's output names neither, and says so once.
+    // The other tool's output gives neither, and says so once.
     let codex = crate::adapter::named(Some("codex")).unwrap();
     let ran = r#"{"type":"item.completed","item":{"id":"0","type":"agent_message","text":"done"}}"#;
     let (shown, named) = shown_lines(codex, &[ran], Some(None), false);
@@ -165,7 +165,7 @@ fn a_run_that_names_its_model_shows_it_first_and_once() {
     assert_eq!(shown_lines(codex, &[ran], Some(None), named).0, ["done"]);
 }
 
-/// The setup line names each plugin and MCP server, or none of either.
+/// The setup line lists each plugin and MCP server, or none of either.
 #[test]
 fn the_setup_line_names_what_was_loaded() {
     let setup = crate::adapter::Setup {
@@ -242,7 +242,7 @@ fn cargo_s_home_is_where_its_variable_says_else_under_the_home_directory() {
         Some(PathBuf::from("/c"))
     );
     assert_eq!(cargo_home(None, home), Some(PathBuf::from("/h/.cargo")));
-    // Set to nothing, it names no directory.
+    // Set to nothing, it gives no directory.
     assert_eq!(
         cargo_home(Some("".into()), home),
         Some(PathBuf::from("/h/.cargo"))

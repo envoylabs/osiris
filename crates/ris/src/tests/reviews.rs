@@ -19,7 +19,7 @@ fn merged(item: u32, at: &str) -> [Command; 3] {
     ]
 }
 
-/// wren records a review of `kind` at `tip`, naming the items it raised.
+/// wren records a review of `kind` at `tip`, citing the items it raised.
 fn recorded(kind: ReviewKind, tip: &str, raised: &[u32]) -> Command {
     Command::RecordReview {
         by: seat("wren"),
@@ -50,7 +50,7 @@ fn a_close_is_refused_while_a_kind_is_missing_and_goes_without_only_those_skippe
     };
     let l = phase_with(SpotScope::Codebase, 1);
 
-    // None recorded: the refusal names the three and the spot check,
+    // None recorded: the refusal lists the three and the spot check,
     // each with its flag, and the auditor that does them.
     let why = close(&l, &[], false).unwrap_err();
     assert!(
@@ -177,7 +177,7 @@ fn the_kinds_are_due_once_every_item_has_merged_and_an_item_they_raised_asks_for
     );
     assert_eq!(due(&l), vec![ReviewKind::Simplify, ReviewKind::Security]);
 
-    // The simplify pass raises I-3, and is recorded naming it; the item
+    // The simplify pass raises I-3, and is recorded citing it; the item
     // merges after its kind was recorded and asks for no kind again.
     let l = after(
         l,
@@ -359,7 +359,7 @@ fn every_kind_has_its_own_skill_word_and_flag() {
     assert_eq!(distinct(skill), 3);
     assert_eq!(distinct(said), 3);
     assert_eq!(distinct(skip_flag), 3);
-    // Each skill named is one osiris ships.
+    // Each skill given is one osiris ships.
     for kind in ReviewKind::ALL {
         assert!(
             crate::skills::named(skill(kind)).is_some(),

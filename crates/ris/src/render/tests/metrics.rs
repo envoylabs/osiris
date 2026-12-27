@@ -478,7 +478,7 @@ fn phase_counts_whole_runs_once_when_their_output_is_shared() {
         added(1, 1, None),
         added(2, 1, None),
     ];
-    // A run is named by the place in the log of the event that starts
+    // A run is cited by the place in the log of the event that starts
     // it: each run here is two events, after those of the opening.
     let before = opening.len();
     let runs = [(2, 50, 8), (5, 10, 13)].into_iter().enumerate().flat_map(

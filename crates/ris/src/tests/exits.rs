@@ -47,7 +47,7 @@ fn added_lines_are_scanned_with_their_file_and_line() {
 }
 
 /// An added line whose text begins with `++ ` reads in the diff as
-/// `+++ `, the way a header names the new file. It is a line of its hunk
+/// `+++ `, the way a header gives the new file. It is a line of its hunk
 /// and is scanned as one: the file's name stays, and the line after it
 /// keeps its number.
 #[test]
@@ -78,7 +78,7 @@ fn an_added_line_that_reads_as_a_header_is_scanned_as_a_line() {
     );
 }
 
-/// A diff of two files names each hit's own file, and numbers its line
+/// A diff of two files gives each hit's own file, and numbers its line
 /// in that file: the second file's header is not read as lines of the
 /// first file's last hunk.
 #[test]
@@ -126,8 +126,8 @@ fn untracked_repo(name: &str) -> std::path::PathBuf {
     dir
 }
 
-/// `ris scan` reads an untracked file, named or not; an ignored file
-/// only when it is named; and refuses a named path that is not there,
+/// `ris scan` reads an untracked file, given or not; an ignored file
+/// only when it is given; and refuses a given path that is not there,
 /// so a typo is not reported clean.
 #[test]
 fn the_scan_reads_untracked_files_and_an_ignored_file_only_when_named() {
@@ -155,7 +155,7 @@ fn the_scan_reads_untracked_files_and_an_ignored_file_only_when_named() {
     );
     assert!(
         !whole.contains(&"ignored.txt".to_owned()),
-        "an ignored file is not read unless named: {whole:?}"
+        "an ignored file is not read unless given: {whole:?}"
     );
     assert_eq!(hit_in(&whole), ["new.md"]);
 
@@ -163,7 +163,7 @@ fn the_scan_reads_untracked_files_and_an_ignored_file_only_when_named() {
     assert_eq!(
         ignored,
         ["ignored.txt"],
-        "a named file is read even if ignored"
+        "a given file is read even if ignored"
     );
     let hits = scan_files(&dir, &ignored, &Policy::default()).unwrap();
     assert_eq!(hits.len(), 1);

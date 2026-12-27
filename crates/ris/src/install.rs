@@ -186,7 +186,7 @@ pub fn stage(root: &Path, cfg: &InstallConfig, commit: &str) -> Result<Staged, C
 fn unresolved(commit: &str, git_error: &str) -> CliError {
     CliError::Other(if git_error.is_empty() {
         format!(
-            "could not install: `{commit}` names no commit in this repository\n  \
+            "could not install: `{commit}` refers to no commit in this repository\n  \
              next: the build is of the last merge's commit; fetch or restore it here, then `ris install`"
         )
     } else {
@@ -244,7 +244,7 @@ pub fn running_items(root: &Path) -> Vec<ItemId> {
         .collect()
 }
 
-/// The items `running` names, as a line shows them.
+/// The items `running` lists, as a line shows them.
 fn items_line(running: &[ItemId]) -> String {
     running.iter().map(ItemId::to_string).join(", ")
 }

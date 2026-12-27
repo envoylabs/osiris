@@ -12,7 +12,7 @@ fn line(ahead: usize, merging_seconds: u64) -> SeatMergeLine {
     }
 }
 
-/// What a waiting merge waits for names the item being merged, its seat,
+/// What a waiting merge waits for gives the item being merged, its seat,
 /// for how long, and how many merges are ahead, one or several.
 #[test]
 fn a_waiting_merge_is_said_to_wait_for_the_one_being_merged_and_those_ahead() {

@@ -62,7 +62,7 @@ fn a_dependency_given_later_holds_the_item_out_of_ready_until_it_merges() {
     assert_eq!(ready(), [2]);
 }
 
-/// The brief `ris claim` prints names the project's rules file while it
+/// The brief `ris claim` prints cites the project's rules file while it
 /// is there and the built-in rules once it is not, and gives the seat
 /// the role the configuration gives it.
 #[test]
@@ -102,7 +102,7 @@ fn report_usage(p: &ris::project::Project, used: f64, resets_at: u64) {
 }
 
 /// A seat whose five-hour window is at the threshold its binding sets
-/// is refused a claim, naming the window, the share, the threshold and
+/// is refused a claim, giving the window, the share, the threshold and
 /// the reset, while it still hands back what it holds; below the
 /// threshold, or once the window has reset, it claims.
 #[test]
@@ -440,7 +440,7 @@ fn an_item_is_added_and_tagged_saying_where_it_is_and_only_a_planner_names_a_lat
     assert_eq!(out.text, "I-1 has no phase (the backlog)");
     assert!(out.json["phase"].is_null(), "{}", out.json);
 
-    // With P-1 open, a writing seat names it, and still no later one.
+    // With P-1 open, a writing seat gives it, and still no later one.
     open(&p, "the first");
     let out = super::add(&p, &seat("heron"), &item_add(&["here", "--phase", "P-1"])).unwrap();
     assert_eq!(out.text, "added I-8");
@@ -465,7 +465,7 @@ fn add_saying(goal: &str, reworks: Option<ItemId>, no_rework: bool) -> crate::It
     }
 }
 
-/// With I-1 merged and M-1 a finding about it, an item naming M-1 is
+/// With I-1 merged and M-1 a finding about it, an item citing M-1 is
 /// refused with neither flag, and each flag reaches the core as what it
 /// says: `--reworks I-1` links the item, `--no-rework` adds it with no
 /// link.
@@ -547,7 +547,7 @@ fn an_item_added_naming_no_checks_gets_every_declared_check_and_no_checks_none()
     );
 }
 
-/// Items retired in one command are named once each, in the order they
+/// Items retired in one command are listed once each, in the order they
 /// were given.
 #[test]
 fn retiring_names_each_item_once_in_the_order_given() {
@@ -709,9 +709,9 @@ fn retiring_and_superseding_remove_the_items_checkpoint_branches() {
     assert_eq!(there, [false, false, true]);
 }
 
-/// In a repository of the test's own, `ris item changed` names the
+/// In a repository of the test's own, `ris item changed` gives the
 /// merged item whose commit last changed a line, and no item for a line
-/// of a commit that is no item's, nor for one whose trailer names an
+/// of a commit that is no item's, nor for one whose trailer cites an
 /// item that has not merged. I-1's commit carries no trailer, as with
 /// trailers off, so it is found by the merge the log records at its
 /// hash alone.
@@ -760,7 +760,7 @@ fn a_line_names_the_merged_item_whose_commit_last_changed_it() {
 }
 
 /// A commit's item is the one merged at it, or else the merged item its
-/// trailer names; a trailer naming an item not merged names none.
+/// trailer cites; a trailer citing an item not merged cites none.
 #[test]
 fn a_commit_s_item_is_the_one_merged_at_it_or_the_merged_one_its_trailer_names() {
     let p = own::project("item-of-commit");

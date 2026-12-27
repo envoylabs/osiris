@@ -1,6 +1,6 @@
 //! The record the window's page shows beside a view when an id on it is
-//! clicked: the one the word clicked names, as `ris show` gives it, text
-//! and data, built by the same functions and named by the same rule.
+//! clicked: the one the word clicked refers to, as `ris show` gives it,
+//! text and data, built by the same functions and found by the same rule.
 //! From the loaded log, and evidence from the bytes read for it.
 
 use ris_core::ids::{Actor, EvidenceId};
@@ -11,11 +11,11 @@ use crate::project::Loaded;
 use crate::schema;
 use crate::style::Styling;
 
-/// The record `asked` names, as `ris show <asked>` gives it to `reader`:
-/// from the log `l`, or, where `asked` names evidence
+/// The record `asked` refers to, as `ris show <asked>` gives it to
+/// `reader`: from the log `l`, or, where `asked` refers to evidence
 /// ([`named_start`]), the one of `evidence` (an id with its stored
 /// output) whose hash it is the start of, where only one is. No record
-/// where it names none of them.
+/// where it refers to none of them.
 pub fn record(
     l: &Loaded,
     reader: &Actor,

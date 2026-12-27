@@ -514,7 +514,7 @@ fn a_stop_s_reason_is_the_first_that_holds() {
         stopped(RunEnd::Finished, true, false, false, work()).resets,
         None
     );
-    // Only a stop with work ready names the work.
+    // Only a stop with work ready gives the work.
     assert_eq!(
         stopped(RunEnd::Finished, false, false, false, work()).ready,
         work()
@@ -575,7 +575,7 @@ fn a_stopped_seat_says_why_beside_it() {
     let text = seat_lines(&s, "../rook");
     assert_eq!(text.lines().count(), 3, "{text}");
     // A seat on a tool that holds it otherwise says by what, a line
-    // each beneath the one naming the tool.
+    // each beneath the one giving the tool.
     let held = Seat {
         runner: "codex".into(),
         runs_name_model: false,
@@ -666,7 +666,7 @@ fn a_stopped_seat_says_why_beside_it() {
         "{text}"
     );
 
-    // Stopped with work ready: the work named, and beneath it what to do.
+    // Stopped with work ready: the work given, and beneath it what to do.
     let s = Seat {
         stopped: Some(Stopped::new(
             StopReason::WorkReady,
@@ -1002,7 +1002,7 @@ fn a_merge_is_told_where_it_stands_with_the_merge_lock() {
 /// Every seat says which agent tool runs it, whether with the person's
 /// own setup for it, at which reasoning level, and on which model: the
 /// one its binding asks for, or the tool's default, which `ris logs`
-/// names for a tool whose output says it and which is recorded nowhere
+/// gives for a tool whose output says it and which is recorded nowhere
 /// for one whose output does not. On each adapter, with a model and
 /// without, with a level and without, and with the setup and without.
 #[test]
@@ -1075,12 +1075,12 @@ fn every_seat_says_its_runner_and_its_model() {
     assert_eq!(
         said(seat("claude", None)),
         "on claude with the person's setup, reasoning medium, model: the tool's default; \
-         `ris logs rook` names the one a run used"
+         `ris logs rook` gives the one a run used"
     );
     assert_eq!(
         said(seat("codex", None)),
         "on codex without the person's setup, reasoning xhigh, model: the tool's default, \
-         which its runs do not record; name one in the seat's binding to know it"
+         which its runs do not record; give one in the seat's binding to know it"
     );
     // A seat whose tool reported its usage says it beneath; one whose
     // tool reported none says nothing of it.
@@ -1176,7 +1176,7 @@ fn every_seat_says_its_runner_and_its_model() {
 
 /// A seat's line in the summary: running and on what, or why it
 /// stopped with the command that brings it back and what comes before
-/// that command. A running seat and an attended one name no command.
+/// that command. A running seat and an attended one give no command.
 #[test]
 fn a_summary_line_says_what_brings_a_stopped_seat_back() {
     use crate::schema::SummarySeat;
@@ -1638,7 +1638,7 @@ fn possibly_stuck_is_said_from_the_check_while_work_runs() {
     );
 }
 
-/// A seat's status names the check its handed-over work runs beneath
+/// A seat's status gives the check its handed-over work runs beneath
 /// the line that says where the work stands, and marks it from the
 /// check.
 #[test]
@@ -1713,7 +1713,7 @@ fn a_seat_with_work_running_names_the_check_beneath_it() {
 }
 
 /// With nothing opened, a seat's line in `ris summary` and in `ris
-/// status` names what its item in hand waits on and that thing's state,
+/// status` says what its item in hand waits on and that thing's state,
 /// in the same words.
 #[test]
 fn a_seat_s_line_names_what_its_item_waits_on_and_its_state() {
@@ -2016,7 +2016,7 @@ fn the_supervisor_s_line_says_whether_a_seat_due_is_left_unstarted() {
 }
 
 /// With no supervisor, each seat that has something in its queue is
-/// named with what waits, due or not; with one, the line is as ever.
+/// given with what waits, due or not; with one, the line is as ever.
 #[test]
 fn the_supervisor_s_line_names_what_waits_in_a_seat_s_queue() {
     let queued = vec![

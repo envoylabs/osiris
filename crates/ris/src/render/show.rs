@@ -17,7 +17,7 @@ use crate::style::Styling;
 
 /// `ris show <id>`: one record in full, as `reader` sees it. `id` is an
 /// item, decision, phase or message id; anything else is an error
-/// naming the forms.
+/// listing the forms.
 pub fn show(l: &Loaded, id: &str, reader: &Actor, styling: Styling) -> Result<Output, String> {
     if let Ok(item) = id.parse::<ris_core::ids::ItemId>() {
         let i = l
@@ -407,7 +407,7 @@ fn tokens_block(rows: &[schema::ItemTokens]) -> String {
         std::iter::once(format!(
             "    {} {}: {}\n",
             r.seat,
-            r.model.as_deref().unwrap_or("(model not named)"),
+            r.model.as_deref().unwrap_or("(model not given)"),
             crate::runner::tokens_words(&r.exact)
         ))
         .chain(r.shared.iter().map(|shared| {

@@ -129,7 +129,7 @@ pub fn rebase_unfinished(branch: &str, onto: &str) -> String {
 /// own, or leave a file in its build cache for the person's checks to
 /// use. With it, the `.cargo` directory in `.osiris/`, a parent of that
 /// worktree: cargo reads the configuration in every parent of where it
-/// runs, and what it names it runs (see [`cargo_protected`]). And the
+/// runs, and what it specifies it runs (see [`cargo_protected`]). And the
 /// cargo home that run builds with (`crate::status::after_merge_cargo_home`),
 /// whose unpacked dependency sources it compiles and runs the build
 /// scripts of. The store
@@ -343,25 +343,25 @@ pub fn last_said(reads: &dyn Adapter, text: &str) -> Option<String> {
         })
 }
 
-/// The line `ris logs` shows at the top of a run whose output names the
+/// The line `ris logs` shows at the top of a run whose output gives the
 /// model it used (`used`): that model, and beside it what the run was
 /// started with where that differs (an alias of the tool's, or a model
 /// the tool did not give) or was none. `asked` is the model the run's
 /// record says it was started with, `Some(None)` for the tool's
 /// default, and `None` when the record cannot be read, in which case
-/// the model is named alone. `None` where the output names no model.
+/// the model is given alone. `None` where the output gives no model.
 pub fn model_line(used: Option<&str>, asked: Option<Option<&str>>) -> Option<String> {
     let used = used?;
     Some(match asked {
         Some(Some(a)) if a != used => format!("model: {used} (its binding asked for {a})"),
-        Some(None) => format!("model: {used} (the tool's default: its binding names none)"),
+        Some(None) => format!("model: {used} (the tool's default: its binding gives none)"),
         _ => format!("model: {used}"),
     })
 }
 
 /// The line `ris logs` shows at the top of a run for what it loaded of
 /// the person's own setup for its tool: the plugins and MCP servers its
-/// output names, or, for a tool whose output names neither (`None`),
+/// output lists, or, for a tool whose output lists neither (`None`),
 /// that it does not.
 pub fn setup_line(setup: Option<&crate::adapter::Setup>) -> String {
     let listed = |names: &[String]| {
@@ -410,12 +410,12 @@ pub fn usage_lines(used: &crate::status::RunUse) -> Vec<String> {
 }
 
 /// One model's tokens in a run, on one line. A model whose name the text
-/// checks refused is said to be left out, not unnamed.
+/// checks refused is said to be left out, not to be not given.
 fn model_use_line(m: &crate::status::ModelUse) -> String {
     let name = match (&m.model, m.left_out) {
         (Some(name), _) => name.as_str(),
         (None, true) => "model's name left out: the text checks refused it",
-        (None, false) => "model not named",
+        (None, false) => "model not given",
     };
     format!("  {name}: {}", tokens_words(&m.tokens))
 }
@@ -444,9 +444,9 @@ pub fn tokens_words(t: &ris_core::primitives::ModelTokens) -> String {
 
 /// The lines `ris logs` shows at the top of a run, from `lines`, the
 /// run's next lines: the model the run used (`model_line`) and what it
-/// loaded of the person's setup (`setup_line`), as its output names
-/// them. For a tool whose output names them, nothing until it does; for
-/// one whose output names neither, the line that says so, once there
+/// loaded of the person's setup (`setup_line`), as its output gives
+/// them. For a tool whose output gives them, nothing until it does; for
+/// one whose output gives neither, the line that says so, once there
 /// are lines. `asked` is as `model_line` takes it.
 fn top_lines(reads: &dyn Adapter, lines: &[&str], asked: Option<Option<&str>>) -> Vec<String> {
     if lines.is_empty() {
@@ -497,7 +497,7 @@ pub enum RunEnd {
     /// The tool stopped on its usage limit; `resets` is when the limit
     /// resets, in the tool's own words, when it said, and `resets_at` the
     /// same as a time, in milliseconds since the Unix epoch, where the
-    /// tool gave one that names a single instant.
+    /// tool gave one that states a single instant.
     UsageLimit {
         resets: Option<String>,
         resets_at: Option<u64>,
@@ -640,7 +640,7 @@ const CARGO_HOME_PROTECTED: [&str; 5] = [
 /// is the `.cargo` of a parent of the project (the Configuration page's
 /// "Hierarchical structure": cargo "looks for configuration files in the
 /// current directory and all parent directories"), and the
-/// configuration names programs cargo runs (the Configuration page,
+/// configuration gives programs cargo runs (the Configuration page,
 /// read 2026-12-27, under `build.rustc-wrapper`: "Sets a wrapper to
 /// execute instead of `rustc`"), so a seat that wrote it would have
 /// its code run as the person. They are denied whether or not a grant

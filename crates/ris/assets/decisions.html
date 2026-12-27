@@ -256,7 +256,7 @@
 
   // Keep the decision shown and the filters set in the page's address
   // (`keepAddressed`). The decision shown says which list is shown, the
-  // one that holds it, so the address names the list only where it
+  // one that holds it, so the address gives the list only where it
   // shows no decision.
   var keepInAddress = function () {
     var set = FILTERS.filter(function (name) { return filter[name] !== ""; });
@@ -273,8 +273,8 @@
     return name === "waiting" ? (current.waiting || []) : current.decisions;
   };
   // The list to show where the reader has chosen none: the one the
-  // page's address names; or the one that holds the decision the
-  // address names; or the waiting list where a decision waits to be
+  // page's address gives; or the one that holds the decision the
+  // address gives; or the waiting list where a decision waits to be
   // taken, and the taken list where none does.
   var listToShow = function () {
     var named = addressed("list");
@@ -711,9 +711,9 @@
     tabs[name].addEventListener("click", function () { show(name); });
   });
 
-  // The decision and the filters the page's address names, read into
+  // The decision and the filters the page's address gives, read into
   // the reader's place, and the list it has the page show
-  // (`listToShow`) once a document is here; a filter it does not name
+  // (`listToShow`) once a document is here; a filter it does not give
   // is not set.
   var readAddress = function () {
     chosen = addressed("decision") || null;
@@ -721,8 +721,8 @@
     which = current === null ? null : listToShow();
   };
   // The address changed from outside the view (Back, Forward, or the
-  // reader editing it): what it names is drawn. A change the view made
-  // itself names what is drawn already, and draws nothing.
+  // reader editing it): what it gives is drawn. A change the view made
+  // itself gives what is drawn already, and draws nothing.
   window.addEventListener("hashchange", function () {
     if (current === null) { return; }
     var was = JSON.stringify([which, chosen, filter]);

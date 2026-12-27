@@ -15,10 +15,10 @@
 //! log as it can write a file. A process id read from either could be
 //! aimed at a process group that is not ris's own: the person's shell,
 //! another seat's run, the supervisor. An entry a seat adds can at most
-//! record a stop, which ends the runs and the work of the seat it names
+//! record a stop, which ends the runs and the work of the seat it cites
 //! and no process outside them.
 //!
-//! Each run and each worker still names its own process in the log as
+//! Each run and each worker still gives its own process in the log as
 //! it begins ([`own`]): a record of it, which nothing signals by.
 
 use std::ops::ControlFlow::{Break, Continue};
@@ -31,7 +31,7 @@ use rustix::process::Pid;
 
 use crate::project::{CliError, Project};
 
-/// This process, as it names itself in the log: its process id and the
+/// This process, as it gives itself in the log: its process id and the
 /// process group it is in.
 pub fn own() -> Process {
     Process {

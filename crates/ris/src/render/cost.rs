@@ -28,7 +28,7 @@ const NONE_MERGED: &str = "nothing merged while the phase was open";
 type Reports<'a> = BTreeMap<u64, (u64, &'a RunUsage)>;
 
 /// What a run spent on each of its models, each with the model as the
-/// run's usage report names it.
+/// run's usage report gives it.
 type Spent<'a> = Vec<(Option<&'a str>, u64)>;
 
 /// One of the lines a phase's measurements open with: its label, and what
@@ -158,7 +158,7 @@ fn covered(over: usize, all: usize) -> Covered {
 }
 
 /// What `run` spent on each of its models, with the model as its usage
-/// report names it: none for a run with no report, or with a model that
+/// report gives it: none for a run with no report, or with a model that
 /// reported no spend, so that a run's spend is whole or left out.
 fn spend_of<'a>(l: &'a Loaded, reports: &Reports<'_>, run: &u64) -> Option<Spent<'a>> {
     let (seq, usage) = reported(reports, run)?;

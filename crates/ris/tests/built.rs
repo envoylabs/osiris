@@ -1,7 +1,7 @@
 //! The project built once for the tests that start from it
 //! ([`common::Build`]): built the first time a test asks, however many
-//! ask at once, and copied by its files where nothing in it names the
-//! directory it was built in.
+//! ask at once, and copied by its files where nothing in it gives the
+//! path of the directory it was built in.
 
 use crate::common;
 use common::{Build, ris};
@@ -111,9 +111,9 @@ fn a_project_that_names_where_it_was_built_is_not_copied() {
         (
             "built-worktrees",
             with_a_worktree,
-            "names the repository's worktrees",
+            "lists the repository's worktrees",
         ),
-        ("built-remote", with_a_remote, "names a remote"),
+        ("built-remote", with_a_remote, "gives a remote"),
         (
             "built-root",
             names_its_root,

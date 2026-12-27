@@ -1,8 +1,8 @@
 //! Where a seat reads its messages, on a log the test writes. `ris
 //! inbox` shows by default only those about an item not yet merged,
 //! retired or superseded and those sent since the open phase opened,
-//! newest first, and counts the rest in one line naming `--all`. An
-//! item's brief, as `ris claim` prints it, and `ris show` name the
+//! newest first, and counts the rest in one line giving `--all`. An
+//! item's brief, as `ris claim` prints it, and `ris show` list the
 //! messages about the item that the reader did not send.
 
 use itertools::Itertools;
@@ -21,7 +21,7 @@ use crate::written::{
     add, after, agent, claim, decide, explain, loaded, open, raise, read, retire, seat, send, text,
 };
 
-/// The built-in rules, as the brief names them in a project with no
+/// The built-in rules, as the brief cites them in a project with no
 /// rules file.
 const RULES: Rules = Rules {
     path: None,
@@ -174,7 +174,7 @@ fn the_brief_names_the_messages_about_the_item_the_reader_did_not_send() {
     assert_eq!(v["messages"][0]["kind"], "handoff");
     assert_eq!(v["messages_left_out"], 0);
 
-    // ris show names them too, as the one who runs it reads them: wren
+    // ris show lists them too, as the one who runs it reads them: wren
     // sent M-8 and sees heron's M-9; the person sees both.
     let text = shown(&l, "I-3", &agent("wren")).text;
     assert!(
@@ -228,7 +228,7 @@ fn a_message_s_kind_in_json_is_its_name_in_the_log() {
             }))
             .chain([claim(1, "heron")]),
     );
-    // Each message's id with its kind as the log names it: M-1 to M-4,
+    // Each message's id with its kind as the log calls it: M-1 to M-4,
     // in the order they were sent.
     let logged: Vec<(String, Value)> = kinds
         .iter()

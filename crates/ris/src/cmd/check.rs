@@ -252,7 +252,7 @@ pub(crate) fn scan(p: &Project, paths: &[String]) -> Result<Output, CliError> {
 }
 
 /// `ris done`: run the item's checks and, when all pass, record it done
-/// with their output and the files named as evidence. What it says, each
+/// with their output and the files cited as evidence. What it says, each
 /// check's line written with `styling`, and what the process has
 /// appended with the item recorded done, `appended` being what it had
 /// before.
@@ -315,7 +315,7 @@ pub(crate) fn done(
     Ok((Output::of(text, &data), appended))
 }
 
-/// The line that names the checks left for after the merge, which ris
+/// The line that lists the checks left for after the merge, which ris
 /// runs on the phase branch once it lands; none where there are none.
 fn left_for_after(after: &[String]) -> Option<String> {
     let (them, they) = if after.len() == 1 {

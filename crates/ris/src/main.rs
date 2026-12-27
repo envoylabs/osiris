@@ -228,7 +228,7 @@ enum Cmd {
     },
     /// List the skills osiris ships, or with a name print that skill.
     /// Reads no state, so it runs anywhere and for every role. Not
-    /// listed in help: the rules give it.
+    /// listed in help: the rules describe it.
     #[command(hide = true)]
     Skill {
         /// The skill to print; every skill is listed when none is named.
@@ -322,7 +322,7 @@ enum Cmd {
     /// view, where ris is built with one and you run it at a terminal,
     /// and printed otherwise. With --answer, say what is wrong at one,
     /// which ris adds as an item, in the open phase about the item
-    /// --about names or in the backlog, then shows what spot checks
+    /// --about cites or in the backlog, then shows what spot checks
     /// found at the place. With --nothing-wrong, say that nothing is
     /// wrong at one, which ris records for the place, adding no item,
     /// and then shows the same.
@@ -391,7 +391,7 @@ enum Cmd {
     /// List the project's tools, declared in .osiris/tools.toml, or run
     /// one by name in your worktree and print what it printed. An
     /// auditor and an advisor run only a tool declared `reads_only`. Not
-    /// listed in help: the rules give it.
+    /// listed in help: the rules describe it.
     #[command(hide = true)]
     Tool {
         /// The tool to run; every tool is listed when none is named.
@@ -524,7 +524,7 @@ enum Cmd {
     Verify,
     /// Print the JSON Schema of the `--json` contract: the envelope,
     /// the error, and every command's data. Not listed in help, which
-    /// must fit one screen: `docs/json.md` cites it for the clients
+    /// must fit one screen: `docs/json.md` documents it for the clients
     /// that validate against it.
     #[command(hide = true)]
     Schema,
@@ -538,7 +538,7 @@ enum Cmd {
     /// file into the open phase. The whole file is validated first; see `ris import
     /// --help` and the onboarding skill for the format. Not listed in
     /// help, which must fit one screen: it is run once, when a project
-    /// is onboarded, and the onboarding skill and the rules give it.
+    /// is onboarded, and the onboarding skill and the rules describe it.
     #[command(hide = true)]
     Import {
         file: PathBuf,
@@ -738,7 +738,7 @@ enum ItemCmd {
     },
     /// The item that last changed a line of a file, as this checkout's
     /// history has it: the item whose merged commit last changed the
-    /// line, or the item a commit's `Item:` trailer names. For naming
+    /// line, or the item a commit's `Item:` trailer cites. For citing
     /// the work an item corrects (`ris item add --reworks`).
     Changed {
         /// The file and the line, as `<path>:<line>`, the path relative
@@ -1705,7 +1705,7 @@ fn run_as(cli: &Cli, p: Project, actor: &Actor, styling: Styling) -> Result<Outp
     }
 }
 
-/// The view `--view` names; the argument's parser takes no other name.
+/// The view `--view` gives; the argument's parser takes no other name.
 fn window_view(name: &str) -> ris::ui::View {
     ris::ui::View::parse(name).expect("a view --view takes")
 }

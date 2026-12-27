@@ -238,7 +238,7 @@ fn standing_reads_the_run_on_the_tip_and_the_last_pass() {
     assert_eq!(on_c3[0].on_tip, OnTip::Waiting);
     let on_c1 = standing(&l, ph, &e2e(), Some(&commit("c1")));
     assert_eq!(on_c1[0].on_tip, OnTip::Passed);
-    // The JSON gives each as the word it is named by.
+    // The JSON gives each as the word it is called by.
     assert_eq!(
         [OnTip::Passed, OnTip::Failed, OnTip::Waiting].map(|s| serde_json::to_value(s).unwrap()),
         ["passed", "failed", "waiting"]
@@ -258,7 +258,7 @@ fn the_close_is_refused_until_the_check_passes_on_the_tip() {
     let open = unpassed(&on_c2);
     assert_eq!(open.iter().map(|s| s.check.as_str()).collect_vec(), ["e2e"]);
     let why = refusal(ph, &open);
-    // The head it names is the one each unpassed check carries.
+    // The head it cites is the one each unpassed check carries.
     assert!(why.contains("last commit c2 has not passed"), "{why}");
     assert!(why.contains("e2e: failed on c2;"), "{why}");
     assert!(why.contains("has not passed e2e"), "{why}");

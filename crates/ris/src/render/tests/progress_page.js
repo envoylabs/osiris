@@ -30,7 +30,7 @@ var __focused = function () {
   return at < 0 ? null : __lines()[at].getAttribute("data-id");
 };
 
-// The row anywhere on the page that opens what `key` names: an item's
+// The row anywhere on the page that opens what `key` refers to: an item's
 // id, `seat:` and a seat's name, or either with what it holds under it.
 function __opens(key) {
   return __page().having("opens").filter(function (r) {

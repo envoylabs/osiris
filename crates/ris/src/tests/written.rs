@@ -134,7 +134,7 @@ pub(crate) fn retire(item: u32, reason: &str) -> Command {
 }
 
 /// The person's `ris item retire <items> --reason <reason>`, the items
-/// named in the order given.
+/// listed in the order given.
 pub(crate) fn retire_all(items: &[u32], reason: &str) -> Command {
     Command::Retire {
         items: items.iter().copied().map(ItemId).collect(),
@@ -422,7 +422,7 @@ pub(crate) fn open(goal: &str) -> Command {
 
 /// The log `commands` write to an empty project, loaded. Each command
 /// is applied to the state the ones before it left, and its events are
-/// sealed at one time, later than the command before. Panics, naming
+/// sealed at one time, later than the command before. Panics, giving
 /// the command, where one is refused.
 pub(crate) fn loaded(commands: impl IntoIterator<Item = Command>) -> Loaded {
     loaded_with(SpotScope::Off, commands)

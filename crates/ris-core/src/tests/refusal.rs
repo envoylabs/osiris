@@ -1,4 +1,4 @@
-//! The words of a refusal and the step it names next: what `ris` prints
+//! The words of a refusal and the step it gives next: what `ris` prints
 //! when a command is refused. Which command is refused with which
 //! refusal is tested where the command is applied (`command.rs`).
 
@@ -27,7 +27,7 @@ fn every_refusal_opens_with_the_one_opening() {
 }
 
 /// A claim of an item with no phase says where the item is, and its
-/// next step names the command by which the person brings it in.
+/// next step gives the command by which the person brings it in.
 #[test]
 fn a_claim_outside_the_open_phase_names_the_command_that_brings_the_item_in() {
     let refusal = Refusal::NotInOpenPhase {
@@ -118,7 +118,7 @@ fn a_leap_refused_says_whose_it_is_or_which_leap_it_needs() {
     }
 }
 
-/// A supersede that would close a cycle names the two items.
+/// A supersede that would close a cycle cites the two items.
 #[test]
 fn a_replacement_that_cannot_replace_is_named_with_the_item() {
     assert_eq!(
@@ -131,7 +131,7 @@ fn a_replacement_that_cannot_replace_is_named_with_the_item() {
     );
 }
 
-/// A paused seat's claim says who paused it, and its next step names
+/// A paused seat's claim says who paused it, and its next step gives
 /// the command by which the person resumes it.
 #[test]
 fn a_paused_seat_is_told_who_paused_it_and_how_it_is_resumed() {
@@ -157,7 +157,7 @@ fn a_retirement_by_a_seat_or_with_no_reason_is_told_what_it_lacks() {
     assert!(refusal.next_step().contains("--reason"));
 }
 
-/// An item that others left in the work wait on names them, and its next
+/// An item that others left in the work wait on lists them, and its next
 /// step is to retire them with it.
 #[test]
 fn an_item_waited_on_names_what_waits_on_it() {
@@ -281,7 +281,7 @@ fn reworking_unmerged_work_names_the_finding_to_send_instead() {
     assert!(next.contains("--kind finding --about I-1"), "{next}");
 }
 
-/// A command an item's state does not accept names the item and the
+/// A command an item's state does not accept gives the item and the
 /// state it is in.
 #[test]
 fn a_command_an_item_s_state_refuses_names_the_state() {
@@ -317,7 +317,7 @@ fn a_seat_that_does_or_raises_a_person_action_is_told_it_is_the_person_s() {
 }
 
 /// A seat that takes a substantive decision is told the person takes it
-/// at review, with `ris decide`; no check-in is named, since none is
+/// at review, with `ris decide`; no check-in is given, since none is
 /// held while the phase runs.
 #[test]
 fn a_seat_that_takes_a_substantive_decision_is_told_the_person_takes_it_at_review() {
@@ -346,7 +346,7 @@ fn a_follow_up_another_seat_holds_names_its_holder() {
 
 /// A decision that fails the standard is refused with each point it
 /// fails, in the standard's own words beside the field that fails it,
-/// and the next step names the skill.
+/// and the next step cites the skill.
 #[test]
 fn a_decision_below_the_standard_is_told_each_point_and_the_skill() {
     let fault = |field: &str, point| Fault {

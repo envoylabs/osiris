@@ -41,7 +41,7 @@ pub(crate) struct Placed<'a> {
 /// What a line of a unified diff is.
 enum Line {
     /// A hunk's header, with the first old and new line numbers it
-    /// names.
+    /// gives.
     Hunk(u64, u64),
     /// A line of one of the files, or of both.
     Of(Side),
@@ -161,7 +161,7 @@ pub(crate) fn files(diff: &str) -> Vec<&str> {
 /// The name the header of one file's diff gives the new file
 /// (`+++ b/src/a.rs`), without the `b/` git puts before it and the tab
 /// it puts after a name with a space in it; `None` where the header
-/// names none.
+/// gives none.
 pub(crate) fn new_name(diff: &str) -> Option<&str> {
     diff.lines()
         .take_while(|line| hunk_start(line).is_none())
@@ -170,7 +170,7 @@ pub(crate) fn new_name(diff: &str) -> Option<&str> {
         .map(|name| name.split_once('\t').map_or(name, |(name, _)| name))
 }
 
-/// The first old and new line numbers a hunk's header names
+/// The first old and new line numbers a hunk's header gives
 /// (`@@ -3,7 +3,9 @@`), or `None` for any other line.
 fn hunk_start(line: &str) -> Option<(u64, u64)> {
     let (old, rest) = line.strip_prefix("@@ -")?.split_once(' ')?;

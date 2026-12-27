@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::event::key;
 use crate::ids::{DecisionId, ItemId, named_in};
 
-/// The skill that says how a decision is written, as `ris skill` names
+/// The skill that says how a decision is written, as `ris skill` calls
 /// it.
 pub const SKILL: &str = "osiris-decide";
 
@@ -139,13 +139,13 @@ impl std::str::FromStr for ReaderPoint {
                     .collect::<Vec<_>>()
                     .join("\n");
                 format!(
-                    "no point of the checklist is named so; the points a reader checks:\n{each}"
+                    "no point of the checklist is called so; the points a reader checks:\n{each}"
                 )
             })
     }
 }
 
-/// A point a decision fails, and the field that fails it, named as the
+/// A point a decision fails, and the field that fails it, called as the
 /// text fields of a decision are: `question`, `option.1`, `summary`.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

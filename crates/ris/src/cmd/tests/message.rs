@@ -17,7 +17,7 @@ fn a_done_item_is_committed_when_a_commit_s_trailer_names_it() {
         committed(&done, &[], true),
         BTreeMap::from([(ItemId(1), false), (ItemId(2), false)])
     );
-    // An item named only in the message's text is not its trailer.
+    // An item cited only in the message's text is not its trailer.
     let in_text = ["fix: as I-2 asked\n\nItem: I-1\n"];
     assert!(!committed(&[ItemId(2)], &in_text, true)[&ItemId(2)]);
 }

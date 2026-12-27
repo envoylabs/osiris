@@ -97,11 +97,11 @@ pub struct Item {
     /// Agents that have reviewed it, in order.
     pub audited_by: Vec<AgentName>,
     pub state: ItemState,
-    /// The decisions it carries out, in id order: named when it was
+    /// The decisions it carries out, in id order: cited when it was
     /// added, or recorded as a decision's follow-up.
     #[serde(default)]
     pub carries: Vec<DecisionId>,
-    /// The merged item whose work this one corrects, named when it was
+    /// The merged item whose work this one corrects, cited when it was
     /// added. Unlike `depends_on`, it holds nothing back.
     #[serde(default)]
     pub reworks: Option<ItemId>,
@@ -358,7 +358,7 @@ pub enum FollowUp {
     Queued,
     /// A seat or the person is following it up, since event `at`.
     Held { by: Actor, at: u64 },
-    /// Followed up at event `at`: by `items`, or, when none is named,
+    /// Followed up at event `at`: by `items`, or, when none is given,
     /// by nothing, with the event's text part holding `why`.
     Done {
         by: Actor,
@@ -452,7 +452,7 @@ impl WorkKind {
     }
 }
 
-/// A process as it named itself when it began: its process id and the
+/// A process as it stated itself when it began: its process id and the
 /// process group it was in. The log holds one for each process `ris`
 /// may later stop (a seat's run, a worker), and `ris` stops no process
 /// it reads of anywhere else.
@@ -710,7 +710,7 @@ pub struct RunUsage {
     pub partial: bool,
     /// The tokens by model, one entry a model, in the order the adapter
     /// reads them. The event's text part carries each model's name as
-    /// `model.{n}`, where the output names it.
+    /// `model.{n}`, where the output gives it.
     pub models: Vec<ModelTokens>,
     /// The turns the tool reports for the run; `None` for a tool that
     /// reports none, or a run with no closing report.
@@ -789,7 +789,7 @@ impl ShareTo {
     }
 }
 
-/// The tokens one model used in a run, by kind, as the tool names
+/// The tokens one model used in a run, by kind, as the tool calls
 /// them. What each kind includes is the tool's, and each adapter's notes
 /// say what is known of it.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

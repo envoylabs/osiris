@@ -203,7 +203,7 @@ fn the_pass_stands_with_its_note_until_the_item_merges() {
 }
 
 /// The brief of a passed-on item, for the seat that claims it next,
-/// names the checkpoint and gives the note: whose it was, the reset, the
+/// cites the checkpoint and gives the note: whose it was, the reset, the
 /// check runs recorded until the pass, the files and the start of the
 /// seat's last words, and how to build on it. `ris show` gives the note
 /// whole.
@@ -367,7 +367,7 @@ fn the_brief_of_a_passed_on_item_counts_each_earlier_checkpoint_it_has_to_take_i
     assert!(format!("{text}\n").contains(&one), "{text}");
 }
 
-/// The brief names at most so many files, with where to read the rest.
+/// The brief lists at most so many files, with where to read the rest.
 #[test]
 fn the_brief_names_the_first_files_and_counts_the_rest() {
     let many: Vec<String> = (1..=10).map(|n| format!("f{n}.rs")).collect();

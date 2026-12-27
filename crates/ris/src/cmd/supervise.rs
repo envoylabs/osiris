@@ -111,7 +111,7 @@ fn end_record(result: &Result<Round, CliError>) -> Option<SupervisorEnd> {
 /// and run by `round`, which is given the lock held and the round's
 /// number from 0, until one does not end by carrying on: how that round
 /// ended, with the start recorded for it, which is the start its end
-/// names; no start where the round took no lock.
+/// cites; no start where the round took no lock.
 fn rounds(
     p: &Project,
     lock: &Path,

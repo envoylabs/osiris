@@ -84,8 +84,8 @@ fn a_name_the_branch_cannot_take_is_refused_saying_why_and_what_to_give() {
 
 /// Where the closing merge is left to the git server: the close found
 /// the work, as `ris::onmain` says how, or refuses with the branch to
-/// push and how to name a merge it does not recognise; and where the
-/// merge is made here, a commit is not named.
+/// push and how to give a merge it does not recognise; and where the
+/// merge is made here, a commit is not given.
 #[test]
 fn a_close_left_to_the_server_says_where_the_work_is_or_what_to_push() {
     let on = OnMain {
@@ -201,7 +201,7 @@ fn close_unreviewed(p: &Project) -> Result<ris::render::Output, CliError> {
 }
 
 /// A close is refused while the phase's reviews are not recorded and no
-/// flag goes without them, and where it names a merge made elsewhere in
+/// flag goes without them, and where it gives a merge made elsewhere in
 /// a project whose closing merge is made here.
 #[test]
 fn a_close_is_refused_without_its_reviews_or_naming_a_merge_made_elsewhere() {
@@ -216,7 +216,7 @@ fn a_close_is_refused_without_its_reviews_or_naming_a_merge_made_elsewhere() {
         super::close(p, true, &all, true, Some("abc123"), plain)
     });
     assert!(
-        why.contains("refused: --merged-at names a merge made elsewhere"),
+        why.contains("refused: --merged-at refers to a merge made elsewhere"),
         "{why}"
     );
     close_unreviewed(&p).unwrap();
@@ -399,7 +399,7 @@ fn the_closing_merge_says_where_it_landed_what_it_deleted_and_what_it_rendered()
 /// phase review` records the review and then reads the log, and `ris
 /// phase close` records what it goes without and then the close: what
 /// follows the first write is done by a process that has appended.
-/// Where a newer ris writes in between, each stops naming its first
+/// Where a newer ris writes in between, each stops citing its first
 /// write, and is not handed over to be run from its start.
 #[test]
 fn an_open_a_review_and_a_close_carry_what_they_appended() {

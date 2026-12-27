@@ -682,7 +682,7 @@ fn the_person_sends_a_decision_back_and_its_raiser_writes_it_again() {
         h.state.items[&ItemId(1)].state,
         ItemState::Blocked { .. }
     ));
-    // The new wording is on the event the decision now names; the one
+    // The new wording is on the event the decision now cites; the one
     // it raised with stays on its own.
     let text = |seq: u64, field: &str| {
         h.log[seq as usize - 1]
@@ -1276,7 +1276,7 @@ fn only_the_person_retires_with_a_reason_and_a_merged_item_stands() {
         h.answer(&retire(&[], Actor::Person)),
         Err(Refusal::NothingToRetire)
     );
-    // The merged I-1 named beside the ready I-2 refuses both.
+    // The merged I-1 given beside the ready I-2 refuses both.
     assert!(matches!(
         h.answer(&retire(&[2, 1], Actor::Person)),
         Err(Refusal::IllegalItemTransition {
@@ -1699,7 +1699,7 @@ fn random_step(h: Harness, rng: Rng) -> (Harness, Rng) {
             (merged, rng)
         }
         7 if items > 0 => {
-            // Refused unless the item it names has merged.
+            // Refused unless the item it cites has merged.
             let (item, rng) = rng.item(items);
             (h.tried(&rework_of(item)), rng)
         }
@@ -1755,7 +1755,7 @@ fn the_reverse_index_always_matches_a_scan() {
     assert!(reworked > 0, "no history reworked an item");
 }
 
-/// The rework link is not a dependency: an item whose `reworks` names
+/// The rework link is not a dependency: an item whose `reworks` cites
 /// an item that has not merged is still ready, waits on nothing, and is
 /// no dependent of it. The command never adds such a link, so the state
 /// is given one directly; a ready computation or a dependency walk that
@@ -2455,7 +2455,7 @@ fn a_run_start_names_the_items_its_seat_holds() {
     let h = h.must(start("rook"));
     assert_eq!(holding(&h), [ItemId(1), ItemId(2)]);
     let h = h.must(start("kite"));
-    assert_eq!(holding(&h), [], "a seat that holds nothing names none");
+    assert_eq!(holding(&h), [], "a seat that holds nothing lists none");
     assert_eq!(State::fold(&h.log).unwrap(), h.state);
 }
 
@@ -2800,7 +2800,7 @@ fn an_item_naming_a_finding_about_merged_work_says_whether_it_reworks_it() {
             item: ItemId(1)
         })
     );
-    // The first id the goal names that is such a finding is the one named.
+    // The first id the goal cites that is such a finding is the one given.
     assert_eq!(
         h.answer(&add_saying("M-2, M-3 and M-1", Rework::Unstated)),
         Err(Refusal::FindingNotReworked {
@@ -2847,7 +2847,7 @@ fn spot_finding(pick: u64, about: Option<ItemId>, goal: &str) -> Command {
 #[test]
 fn a_spot_finding_citing_a_finding_about_merged_work_reworks_only_what_it_is_about() {
     // ris audit --pick has no --reworks or --no-rework, so the rule an
-    // item add keeps cannot refuse it: it reworks the item --about names
+    // item add keeps cannot refuse it: it reworks the item --about cites
     // where that has merged, and otherwise nothing.
     let h = findings_sent();
     let h = h.must(first_spot_pick());
@@ -3621,7 +3621,7 @@ fn a_review_of_a_kind_is_recorded_for_the_open_phase_and_stays_after_a_merge() {
     assert_eq!(latest.tip, Some(CommitHash("b2".into())));
     assert_eq!(latest.seat, agent("wren"));
 
-    // The items a review raised are named with it, and must exist.
+    // The items a review raised are listed with it, and must exist.
     let raising = |item| Command::RecordReview {
         by: agent("wren"),
         kind: ReviewKind::Simplify,
@@ -4111,8 +4111,8 @@ fn a_closed_phase_s_push_is_recorded_once() {
     assert_eq!(State::fold(&h.log).unwrap(), h.state);
 }
 
-/// A decision about I-1 with a question that names code, an id and
-/// asks two things, and an option that names a file.
+/// A decision about I-1 with a question that cites code, an id and
+/// asks two things, and an option that cites a file.
 fn raised_unclear(by: Actor, about: Option<ItemId>, class: DecisionClass) -> Command {
     Command::DecisionRaise {
         by,
@@ -4318,7 +4318,7 @@ fn a_failed_reading_goes_to_the_raiser_as_a_finding_about_the_decision_s_item() 
         failed.state.messages.len(),
         explained.state.messages.len() + 1
     );
-    // A reading that fails names what it fails.
+    // A reading that fails lists what it fails.
     let pointless = Command::ReadDecision {
         decision: DecisionId(1),
         by: agent("wren"),

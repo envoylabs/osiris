@@ -656,7 +656,7 @@ fn the_page_draws_this_repository_s_last_closed_phase() {
 fn a_closed_phase_that_holds_nothing_the_test_needs_is_passed_over() {
     // The falsifier of the walk in the test above: a phase whose map
     // does not hold what is asked for (here, anything) is not drawn and
-    // nothing is asserted of it. P-12 is named so one map is built.
+    // nothing is asserted of it. P-12 is given so one map is built.
     let none = super::history::closed_phase_where("chore: close P-12: ", &|_| false);
     assert!(none.is_none());
 }

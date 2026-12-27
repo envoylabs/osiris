@@ -83,7 +83,7 @@ fn trailers_are_read_from_message_lines() {
     assert!(require_trailer(msg, ItemId(7), "abcdef123456").is_ok());
     assert!(require_trailer(msg, ItemId(8), "abcdef123456").is_err());
     // A hand-over whose head carries no item, as before the item is
-    // committed, is refused naming the trailer to add.
+    // committed, is refused giving the trailer to add.
     let none = require_trailer("no trailer\n", ItemId(7), "abc").unwrap_err();
     assert_eq!(
         none.to_string(),
@@ -93,7 +93,7 @@ fn trailers_are_read_from_message_lines() {
     assert!(require_trailer("Item: seven\n", ItemId(7), "abc").is_err());
 }
 
-/// The item a message names is read as the merge reads it: an `Item:`
+/// The item a message cites is read as the merge reads it: an `Item:`
 /// line in a paragraph before the last counts, which git's own trailer
 /// reading (the last paragraph only) would not see.
 #[test]

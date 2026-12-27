@@ -28,9 +28,9 @@ pub fn refused(body: impl std::fmt::Display) -> String {
 #[display("{}", refused(self.body()))]
 pub enum Refusal {
     /// A free-text field failed the confidentiality scan. The match is
-    /// never echoed: only the field and the category are named.
+    /// never echoed: only the field and the category are given.
     Confidential {
-        /// The field that was refused, as the caller named it.
+        /// The field that was refused, as the caller gave it.
         field: String,
         /// What kind of thing the scan found.
         category: Category,
@@ -54,7 +54,7 @@ pub enum Refusal {
     /// transition table is the specification.
     IllegalItemTransition {
         item: ItemId,
-        /// The item's state, as the table names it.
+        /// The item's state, as the table calls it.
         state: &'static str,
         command: CommandKind,
     },
@@ -120,8 +120,8 @@ pub enum Refusal {
     ReadOwnDecision(DecisionId),
     /// A decision is read with its case; this one has none yet.
     NoCaseToRead(DecisionId),
-    /// A reading that fails a decision names the points it fails; this
-    /// named none.
+    /// A reading that fails a decision lists the points it fails; this
+    /// listed none.
     FailedReadingNamesNoPoint(DecisionId),
     /// Replacing an item is the person's to do.
     SupersedeIsForThePerson(ItemId),
@@ -193,7 +193,7 @@ pub enum Refusal {
     RetireIsForThePerson,
     /// A retirement records why; the reason given was empty.
     RetireNeedsReason,
-    /// A retirement names at least one item.
+    /// A retirement cites at least one item.
     NothingToRetire,
     /// Items left in the work wait on this one, so it would hold them
     /// for ever; it is retired only with them, in the same command.
@@ -225,11 +225,11 @@ pub enum Refusal {
         item: ItemId,
         on: ItemId,
     },
-    /// A new item names as the work it corrects an item that has not
+    /// A new item cites as the work it corrects an item that has not
     /// merged: a fault in work not yet merged is a finding for its
     /// author.
     ReworksUnmerged(ItemId),
-    /// A new item's goal names `message`, a finding about `item`, which
+    /// A new item's goal cites `message`, a finding about `item`, which
     /// has merged, and the item says neither that it corrects that work
     /// nor that it does not.
     FindingNotReworked {
@@ -250,7 +250,7 @@ pub enum Refusal {
     /// What follows from the decision is already recorded, or it was
     /// taken before follow-ups were recorded and is not queued.
     AlreadyFollowedUp(DecisionId),
-    /// A follow-up names the items that carry the decision out, or
+    /// A follow-up lists the items that carry the decision out, or
     /// says why none is needed; this did neither.
     FollowUpNeedsReason(DecisionId),
     /// No phase has this id.
@@ -398,7 +398,7 @@ impl Refusal {
                 format!("stop here: the person resumes the seat with `ris seat resume {seat}`")
             }
             Self::MergeWaitsForUp { item, .. } => format!(
-                "end the session: after `ris up`, your inbox names `ris merge {item}` as next"
+                "end the session: after `ris up`, your inbox gives `ris merge {item}` as next"
             ),
             Self::SeatControlIsForThePerson => "ask the person; seats are theirs to pause".into(),
             Self::UnknownAction(_) => "list actions with `ris inbox`".into(),
@@ -476,7 +476,7 @@ impl Refusal {
             ),
             Self::FindingNotReworked { message, item } => format!(
                 "give `--reworks {item}` where the item corrects {item}'s work, or \
-                 `--no-rework` where it names {message} and does not"
+                 `--no-rework` where it cites {message} and does not"
             ),
             Self::DependsOnRetired(item) => {
                 format!(
@@ -499,7 +499,7 @@ impl Refusal {
             }
             Self::AlreadyFollowedUp(d) => format!(
                 "nothing to do; `ris show {d}` shows what follows from it, and a further item \
-                 names it with `ris item add --carries {d}`"
+                 cites it with `ris item add --carries {d}`"
             ),
             Self::FollowUpNeedsReason(_) => {
                 "give the items with --item, or say why none is needed with --none --reason \"<why>\"".into()
@@ -672,7 +672,7 @@ impl Refusal {
             Self::ReviewIsForThePerson => String::from("only the person reviews the phase"),
             Self::RetireIsForThePerson => String::from("only the person retires items"),
             Self::RetireNeedsReason => String::from("a retirement needs a reason"),
-            Self::NothingToRetire => String::from("no item named to retire"),
+            Self::NothingToRetire => String::from("no item given to retire"),
             Self::RetireWaitedOn { item, waiting } => {
                 format!("{} waits on {item}", join(waiting))
             }
@@ -705,7 +705,7 @@ impl Refusal {
                 format!("{item} has not merged, so there is no merged work of it to correct")
             }
             Self::FindingNotReworked { message, item } => format!(
-                "the goal names {message}, a finding about {item}, which has merged, \
+                "the goal cites {message}, a finding about {item}, which has merged, \
                  and does not say whether the item corrects {item}'s work"
             ),
             Self::NoFollowUp(d) => {

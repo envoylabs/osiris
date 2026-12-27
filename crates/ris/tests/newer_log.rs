@@ -77,7 +77,7 @@ struct Rig {
 }
 
 impl Rig {
-    /// A copy of [`PROJECT`]. With `installed`, `[install]` names the
+    /// A copy of [`PROJECT`]. With `installed`, `[install]` gives the
     /// stand-in for the installed program; without, there is none.
     fn new(name: &str, installed: bool) -> Self {
         let base = common::scratch(&format!("newer-{name}"));
@@ -362,7 +362,7 @@ fn done_that_has_recorded_a_check_is_not_handed_over_and_says_what_it_recorded()
     assert_eq!(rig.stored("check_ran"), 1, "{text}");
     assert_eq!(rig.stored(KIND), 1, "{text}");
     assert_eq!(rig.stored("item_done"), 0, "{text}");
-    // What the work had recorded, as `newer::recorded` names each, and
+    // What the work had recorded, as `newer::recorded` calls each, and
     // the words around them, `newer::after_unknown_kind`'s.
     assert!(
         text.contains("this command had recorded check_started of first (event ")
@@ -483,7 +483,7 @@ fn a_merge_stopped_after_the_phase_branch_moved_is_recorded_when_run_again() {
     });
     let text = said(&out);
     assert!(rig.bin.join("moved").exists(), "{text}");
-    // The merge stopped where it was, naming what it had recorded and
+    // The merge stopped where it was, saying what it had recorded and
     // the command that finishes it, without the worker's own flags.
     assert!(!out.status.success(), "{text}");
     assert_eq!(rig.handed(), None, "{text}");

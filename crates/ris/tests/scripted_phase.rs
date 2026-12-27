@@ -120,7 +120,7 @@ impl Sandbox {
         );
         assert!(
             r.stderr.contains("refused:"),
-            "stderr names the refusal: {}",
+            "stderr gives the refusal: {}",
             r.stderr
         );
         assert!(
@@ -321,7 +321,7 @@ fn scripted_phase_matches_the_golden_transcript() {
         None,
         &["decide", "D-2", "--choose", "0", "--reason", "again"],
     );
-    // An old spelling of the reason is refused in one line, which names
+    // An old spelling of the reason is refused in one line, which gives
     // the new one and so is its own next step.
     let old = sb.ris(
         None,
@@ -365,16 +365,16 @@ fn scripted_phase_matches_the_golden_transcript() {
         .unwrap();
     assert_eq!(i4["state"], "claimed");
 
-    // A merge is of a done item; a hand-over needs a commit naming the
+    // A merge is of a done item; a hand-over needs a commit citing the
     // item at the head of the worktree.
     sb.refused(None, &["merge", "I-2"]); // not done
     let r = sb.ris(heron, &["done", "I-1"]);
     assert_eq!(r.status, 1, "no commit for I-1 yet: {}", r.stderr);
-    assert!(r.stderr.contains("names I-4, not I-1"), "{}", r.stderr);
+    assert!(r.stderr.contains("cites I-4, not I-1"), "{}", r.stderr);
     sb.commit("feat: the envelope", "Item: I-3\nAgent: heron");
     let r = sb.ris(heron, &["done", "I-1"]);
     assert_eq!(r.status, 1);
-    assert!(r.stderr.contains("names I-3, not I-1"), "{}", r.stderr);
+    assert!(r.stderr.contains("cites I-3, not I-1"), "{}", r.stderr);
     // Co-authorship is the agent's alias, and it must be the item's
     // author: the merge the hand-over's work makes vets it.
     sb.commit("feat: the envelope", "Item: I-1");
@@ -411,7 +411,7 @@ fn scripted_phase_matches_the_golden_transcript() {
     // claimed afresh; with no checks it needs attached evidence.
     sb.ok(heron, &["claim", "I-3"]);
     // The exit scan: a commit that adds an identifying path is refused
-    // at merge, naming the file and line and not the text; `ris scan`
+    // at merge, citing the file and line and not the text; `ris scan`
     // finds the same thing in the tree.
     fs::write(
         sb.dir.join("notes.txt"),

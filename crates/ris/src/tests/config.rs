@@ -75,8 +75,8 @@ fn a_check_runs_after_merges_only_where_its_when_line_says_so() {
     assert!(ChecksConfig::parse("[checks.x]\ncommand = \"true\"\nwhen = \"later\"\n").is_err());
 }
 
-/// An item that names no checks is held to every declared check; one
-/// that names some is held to those; one that names none at all is held
+/// An item that lists no checks is held to every declared check; one
+/// that lists some is held to those; one that lists none at all is held
 /// to no check.
 #[test]
 fn an_item_naming_no_checks_is_held_to_every_declared_check() {
@@ -241,7 +241,7 @@ fn a_seat_is_appended_with_comments_kept_and_bad_names_refused() {
 }
 
 /// `person` is RIS_AGENT's name for the person and is no seat's: `ris
-/// seat add` refuses it, and so does reading a configuration that names
+/// seat add` refuses it, and so does reading a configuration that gives
 /// it by hand, which every command does first.
 #[test]
 fn no_seat_is_called_person_by_command_or_by_hand() {
@@ -263,7 +263,7 @@ fn a_seat_added_with_a_role_is_read_back_with_it() {
     }
 }
 
-/// Every seat added names its runner, the first one included, and its
+/// Every seat added gives its runner, the first one included, and its
 /// model where one is given; a runner no adapter has is refused with the
 /// names there are.
 #[test]
@@ -431,7 +431,7 @@ fn whether_a_seat_loads_the_person_s_setup_is_written_and_set_with_the_binding()
 }
 
 /// A seat's reasoning level is written into its binding and set like its
-/// model; a seat whose binding names none runs at medium.
+/// model; a seat whose binding gives none runs at medium.
 #[test]
 fn a_reasoning_level_is_written_and_set_with_the_binding() {
     let high = Binding {
@@ -461,9 +461,9 @@ fn a_reasoning_level_is_written_and_set_with_the_binding() {
 }
 
 /// A level Claude Code's `--effort` does not take is refused for a seat
-/// on it when the configuration is read, naming the levels it takes; a
+/// on it when the configuration is read, listing the levels it takes; a
 /// seat on the other tool, whose levels depend on the model, has its
-/// level taken as written. A binding that names none is read as medium,
+/// level taken as written. A binding that gives none is read as medium,
 /// which Claude Code takes.
 #[test]
 fn a_level_claude_code_does_not_take_is_refused_when_the_config_is_read() {
@@ -528,11 +528,11 @@ fn every_binding_naming_no_runner_is_given_the_first() {
     );
     let (again, none) = Config::with_runners_named(&out).unwrap();
     assert!(none.is_empty());
-    assert_eq!(again, out, "nothing left to name");
+    assert_eq!(again, out, "nothing left to give a runner");
 }
 
 /// A configuration with no runner lines still loads, and its seats run
-/// on the first adapter; the template names a runner on every seat.
+/// on the first adapter; the template gives a runner on every seat.
 #[test]
 fn a_binding_with_no_runner_is_read_as_the_first() {
     let c = Config::parse("denylist = []\n[agents.rook]\nrole = \"builder\"\n").unwrap();
@@ -553,7 +553,7 @@ fn a_binding_with_no_runner_is_read_as_the_first() {
 
 /// The starter file's commented `[runner.allow]` lines, with their comment
 /// marks taken off as the file says to, list for every seat the commands
-/// `READ_COMMANDS` names, in its order: the template writes them as a
+/// `READ_COMMANDS` lists, in its order: the template writes them as a
 /// literal, so this holds the two in agreement.
 #[test]
 fn the_templates_read_line_lists_the_read_commands() {
@@ -624,7 +624,7 @@ fn each_seat_is_allowed_its_own_lists_and_the_project_wide_ones() {
 }
 
 /// A write entry on a seat whose role never writes is refused when the
-/// configuration is read, naming the seat.
+/// configuration is read, citing the seat.
 #[test]
 fn a_write_entry_on_a_seat_that_never_writes_is_refused() {
     let refused = Config::parse(&LISTS.replace(

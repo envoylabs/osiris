@@ -342,7 +342,7 @@ fn with_the_auditors_reviews_done_the_line_asks_for_the_review_then_the_close() 
 }
 
 /// A phase opened on a branch of its own name has the summary and the
-/// report name it, in text and as data, and keeps it once closed; a
+/// report give it, in text and as data, and keeps it once closed; a
 /// phase on the default branch has neither spell it out.
 #[test]
 fn a_phase_on_a_branch_of_its_own_name_is_named_by_the_summary_and_the_report() {
@@ -479,7 +479,7 @@ fn summary_shows_the_open_phase_and_counts_the_rest() {
         ),
         "{text}"
     );
-    // The footer counts what is left out and names where it is.
+    // The footer counts what is left out and says where it is.
     assert!(text.contains("1 open decision(s) in all"), "{text}");
     assert!(text.contains("`ris decide`"), "{text}");
     assert!(
@@ -611,7 +611,7 @@ fn a_decision_sent_back_keeps_its_link_and_is_counted_where_it_is_not_shown() {
 
 /// The picture keeps a merged item of the phase, with its state, and
 /// the link to what depended on it: `met`, since nothing waits on it
-/// any more. A claimed item names its holder.
+/// any more. A claimed item gives its holder.
 #[test]
 fn a_merged_item_stays_on_the_picture_with_its_link() {
     let l = written(

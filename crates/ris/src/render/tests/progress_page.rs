@@ -383,7 +383,7 @@ fn the_page_draws_the_phase_the_tree_the_seats_the_decisions_the_checks_and_the_
     );
     assert_eq!(s["decisions"], json!(["D-1 about I-2  which store?"]));
 
-    // A seat that stopped with work ready for it says so, naming it.
+    // A seat that stopped with work ready for it says so, citing it.
     let ready = run(&work_ready()).state();
     assert_eq!(
         ready["seats"][2],
@@ -450,7 +450,7 @@ fn the_page_draws_the_phase_the_tree_the_seats_the_decisions_the_checks_and_the_
     assert_eq!(marked(&s, "events", "fresh"), [false; 3]);
 }
 
-/// A seat whose handed-over work runs a check names it on its row in the
+/// A seat whose handed-over work runs a check gives it on its row in the
 /// words of `ris status`, and is marked possibly stuck from the check and
 /// not from its quiet: not while the check is within its usual time,
 /// and as `ris status` says it once it is past it.
@@ -478,7 +478,7 @@ fn a_seat_row_names_the_check_its_work_runs_and_marks_it_from_the_check() {
 }
 
 /// A seat whose session has ended after `ris done`, the usual seat whose
-/// checks run, names the check on its row and is marked from it, as
+/// checks run, gives the check on its row and is marked from it, as
 /// `ris status` does whatever the seat's running flag says.
 #[test]
 fn a_stopped_seat_row_names_the_check_its_work_runs_and_marks_it_from_the_check() {
@@ -941,7 +941,7 @@ fn seat_details(page: &Page) -> Vec<String> {
     serde_json::from_str(&page.eval("__seatDetails()").unwrap()).unwrap()
 }
 
-/// With nothing opened, a seat's line names what its item in hand waits
+/// With nothing opened, a seat's line says what its item in hand waits
 /// on and that thing's state, in the words `ris status` gives.
 #[test]
 fn a_seat_s_line_names_what_its_item_waits_on() {

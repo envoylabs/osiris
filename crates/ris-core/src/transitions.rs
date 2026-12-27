@@ -460,7 +460,7 @@ pub const FOLLOW_UP: &[(FollowUpStateKind, CommandKind, Move<FollowUpStateKind>)
         // followed up, and is never queued; what followed from it may
         // still be recorded.
         (S::Unrecorded, C::FollowUpRecord, Move::To(S::Done)),
-        // Done: nothing. A further item names the decision when added.
+        // Done: nothing. A further item cites the decision when added.
     ]
 };
 

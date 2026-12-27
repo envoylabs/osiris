@@ -54,8 +54,8 @@ pub fn scan_lines(file: &str, text: &str, policy: &Policy) -> Vec<Hit> {
 
 /// Scan the lines a unified diff of any number of files adds. Removed
 /// and context lines are not scanned: they are already in history or
-/// unchanged. A hit names the file its part of the diff names as the
-/// new one, or `?` where it names none.
+/// unchanged. A hit cites the file its part of the diff gives as the
+/// new one, or `?` where it gives none.
 pub fn scan_diff(diff: &str, policy: &Policy) -> Vec<Hit> {
     crate::diff::files(diff)
         .into_iter()
@@ -118,8 +118,8 @@ pub fn scan_commit(
 
 /// The files `ris scan` reads: what git tracks plus what it would pick
 /// up next (untracked and not ignored), narrowed to `paths` when any are
-/// given. A path named explicitly is scanned even if git ignores it or
-/// does not know it: naming a file is asking for it to be read. A named
+/// given. A path given explicitly is scanned even if git ignores it or
+/// does not know it: giving a file is asking for it to be read. A given
 /// path that does not exist is an error, so a typo is not reported
 /// clean.
 pub fn files_to_scan(root: &Path, paths: &[String]) -> Result<Vec<String>, CliError> {

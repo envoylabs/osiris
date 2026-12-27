@@ -266,7 +266,7 @@ impl State {
                 ..self
             },
             // A record of what a run used, read from the log by the run it
-            // names; nothing in the state depends on it.
+            // cites; nothing in the state depends on it.
             Structure::RunUsed { .. }
             | Structure::MergeChecked { .. }
             | Structure::MergeRebasing { .. } => self,
@@ -287,20 +287,20 @@ impl State {
             // A worker's process is read from the log by what stops it;
             // nothing in the state depends on it.
             Structure::WorkBegun { .. } => self,
-            // A checkpoint is read from the log by what names it; nothing
+            // A checkpoint is read from the log by what shows it; nothing
             // in the state depends on it.
             Structure::CheckpointMade { .. }
             | Structure::CheckpointRefused { .. }
             | Structure::CheckpointTaken { .. } => self,
             // The item's return to ready is the `ItemReady` that follows;
             // what it was passed on with is read from the log by what
-            // names it.
+            // shows it.
             Structure::ItemPassedOn { .. } => self,
             // A check's start is read from the log by what says which
             // check is running; the state keeps the run once it ends.
             Structure::CheckStarted { .. } => self,
             // A record for counting the person's steps; the configuration
-            // it names is not in the state.
+            // it records is not in the state.
             Structure::ConfigChanged { .. } => self,
             Structure::SeatPaused { seat, at } => self.seat_paused(seat, *at),
             Structure::ItemHandedOver { item, .. } => Self {
@@ -793,7 +793,7 @@ impl State {
         Self { items, ..self }
     }
 
-    /// The phase `phase`, which an event at `seq` names, is in the log.
+    /// The phase `phase`, which an event at `seq` cites, is in the log.
     fn phase_known(&self, seq: u64, phase: PhaseId) -> Result<(), FoldError> {
         if self.phases.contains_key(&phase) {
             Ok(())

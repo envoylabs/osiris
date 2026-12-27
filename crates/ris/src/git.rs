@@ -122,9 +122,9 @@ pub fn git_with_index(dir: &Path, index: &Path, args: &[&str]) -> Result<String,
     git_given(dir, args, &[("GIT_INDEX_FILE", index)])
 }
 
-/// The full hash of the commit `name` names in the repository at `dir`
+/// The full hash of the commit `name` refers to in the repository at `dir`
 /// (a branch, a tag, a hash, or any of them with `^1` and the like
-/// after it); an error where it names none.
+/// after it); an error where it refers to none.
 pub fn commit(dir: &Path, name: &str) -> Result<String, String> {
     git(
         dir,
@@ -245,7 +245,7 @@ pub fn numstat(out: &str) -> Option<ris_core::primitives::MergedLines> {
     })
 }
 
-/// A commit as ris names it to a reader: its first twelve characters.
+/// A commit as ris shows it to a reader: its first twelve characters.
 pub fn short(commit: &str) -> &str {
     &commit[..commit.len().min(12)]
 }

@@ -3,7 +3,7 @@
 //! run log, as the runner keeps it, is checked by `ris::drill`. A fake
 //! agent tool plays a transcript, so the test shows the log the runner
 //! keeps is the one the drill reads, and that it passes a seat that
-//! picks up by the rules; each way one can fail is named by the drill's
+//! picks up by the rules; each way one can fail is held by the drill's
 //! own tests (`crates/ris/src/tests/drill.rs`). The real thing, on a
 //! real model, is the person's to judge.
 

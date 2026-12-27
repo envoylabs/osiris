@@ -13,7 +13,7 @@
 //! (D-268): the program it is handed to runs it from the start, and
 //! would append again what this one appended. Once it has appended, it
 //! stops, saying what it recorded and how to finish. The one process
-//! handed over after an append is a seat's (D-236), which names
+//! handed over after an append is a seat's (D-236), which gives
 //! arguments of its own to carry on with, and so is not run from the
 //! start.
 
@@ -52,7 +52,7 @@ pub struct Met<'a> {
     /// not its own.
     pub own: Option<&'a [String]>,
     /// What the process had appended before it met the event, each as
-    /// [`recorded`] names it, for a command that is run from the start
+    /// [`recorded`] gives it, for a command that is run from the start
     /// when handed over; empty otherwise.
     pub recorded: &'a [String],
 }
@@ -138,7 +138,7 @@ fn stopped_after_append(kind: &str, seq: u64, recorded: &[String], args: &[OsStr
     )
 }
 
-/// How a command names an event it appended: its kind and number, and
+/// How a command cites an event it appended: its kind and number, and
 /// for a check's run the check.
 pub fn recorded(event: &Event) -> String {
     let kind = serde_json::to_value(&event.structure)

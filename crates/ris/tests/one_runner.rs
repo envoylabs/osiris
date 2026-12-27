@@ -5,7 +5,7 @@
 
 use crate::common;
 
-/// Whether `node` names the program under test outside the helper: an
+/// Whether `node` refers to the program under test outside the helper: an
 /// `env!` of `CARGO_BIN_EXE_ris`, or a `Command::new` whose argument
 /// holds the helper's constant (`RIS`, `common::RIS`), bare or wrapped,
 /// as in `Path::new(common::RIS)`. The constant passed as a value
@@ -43,7 +43,7 @@ fn holds_the_constant(node: tree_sitter::Node, source: &str) -> bool {
         .any(|child| child.kind() == "identifier" && &source[child.byte_range()] == "RIS")
 }
 
-/// The lines of `source` that name the program under test outside the
+/// The lines of `source` that refer to the program under test outside the
 /// helper ([`names_it`]). Text inside a string or a comment is not code
 /// and is not read.
 fn names_the_program(source: &str) -> Vec<usize> {
@@ -55,7 +55,7 @@ fn names_the_program(source: &str) -> Vec<usize> {
         .collect()
 }
 
-/// The reading finds each place the program is named, and passes over
+/// The reading finds each place the program is referred to, and passes over
 /// what only looks like one.
 #[test]
 fn the_reading_finds_the_program_named() {

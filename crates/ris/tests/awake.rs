@@ -2,7 +2,7 @@
 //! holds the guard against idle sleep (a seat's process that `ris up`
 //! has started, the worker of an item handed over, the run of the checks
 //! after merges) starts it with its own process id, and the guard ends
-//! once that process is gone. A stand-in named by `[runner]
+//! once that process is gone. A stand-in given by `[runner]
 //! keep_awake_with` is the guard here, so no test runs the system's own
 //! tool or changes how the machine sleeps. It writes the arguments it
 //! was given to a file named for the process it was given, waits as the
@@ -87,7 +87,7 @@ impl Rig {
     /// [`Rig::guarded_by`] the stand-in guard, which leaves its files in
     /// a directory of the rig's ([`Rig::given`], [`Rig::ended`]): what
     /// it was given, then, as the system's tool does with `-w`, a wait
-    /// until the process named third is gone.
+    /// until the process given third is gone.
     fn new(name: &str, seats: &str) -> Self {
         Self::guarded_by(name, seats, |base| {
             let held = base.join("held");
@@ -147,7 +147,7 @@ impl Rig {
     }
 
     /// A file of the test's own, outside the repository, as a check's
-    /// command names it.
+    /// command gives it.
     fn file(&self, name: &str) -> PathBuf {
         self.base.join(name)
     }

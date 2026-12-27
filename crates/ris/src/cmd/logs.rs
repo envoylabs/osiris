@@ -35,7 +35,7 @@ pub(crate) fn logs(p: &Project, seat: &str, follow: bool, json: bool) -> Result<
         .map(|u| ris::runner::usage_lines(&u))
         .unwrap_or_default();
     // One read of the run's file from byte `at` on, `named` being
-    // whether the model it names has been shown: the lines to show,
+    // whether the model it gives has been shown: the lines to show,
     // whether it has been now, where the next read starts, and whether
     // the run still goes.
     let read = |named: bool, at: usize| -> Result<(Vec<String>, bool, usize, bool), CliError> {
@@ -172,7 +172,7 @@ pub(crate) fn logs_all(
 }
 
 /// Where the reading of a seat's run has got to: the run file being
-/// read, how far, and whether the model its output names has been shown
+/// read, how far, and whether the model its output gives has been shown
 /// at its top.
 type ReadTo = (std::path::PathBuf, usize, bool);
 

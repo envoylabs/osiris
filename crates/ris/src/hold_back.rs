@@ -86,10 +86,10 @@ impl schemars::JsonSchema for Percent {
 pub fn threshold_arg(text: &str) -> Result<(String, Percent), String> {
     let (window, share) = text
         .split_once('=')
-        .ok_or_else(|| format!("`{text}` names no share: write <window>=<N%>, as five_hour=90%"))?;
+        .ok_or_else(|| format!("`{text}` gives no share: write <window>=<N%>, as five_hour=90%"))?;
     if window.is_empty() {
         return Err(format!(
-            "`{text}` names no window: write <window>=<N%>, as five_hour=90%"
+            "`{text}` gives no window: write <window>=<N%>, as five_hour=90%"
         ));
     }
     Ok((window.to_owned(), Percent::parse(share)?))
@@ -118,7 +118,7 @@ pub struct Held {
 
 /// Whether a seat with `thresholds` holds back at the time `now`, in
 /// milliseconds since the Unix epoch, by its latest `report`: each
-/// window the report gives that a threshold names, whose share used,
+/// window the report gives that a threshold is for, whose share used,
 /// rounded to a whole percentage, is at the threshold or past it, and
 /// whose reset is later than `now`. A window's share stands until its
 /// reset and no longer. A window with no reset in the report holds
@@ -149,7 +149,7 @@ pub fn held(
     Some(Held { windows, until })
 }
 
-/// The windows `thresholds` names that `report` does not give, in name
+/// The windows `thresholds` gives that `report` does not give, in name
 /// order: a threshold with nothing to be compared with. Every one of
 /// them where there is no report.
 pub fn unmatched<'a>(

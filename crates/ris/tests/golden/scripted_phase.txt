@@ -1186,12 +1186,12 @@ $ ris merge I-2
 [exit 2]
 
 $ RIS_AGENT=heron ris done I-1
-[stderr] commit <hash> names I-4, not I-1
+[stderr] commit <hash> cites I-4, not I-1
   next: merge I-4, or recommit with `Item: I-1`
 [exit 1]
 
 $ RIS_AGENT=heron ris done I-1
-[stderr] commit <hash> names I-3, not I-1
+[stderr] commit <hash> cites I-3, not I-1
   next: merge I-3, or recommit with `Item: I-1`
 [exit 1]
 
@@ -1205,7 +1205,7 @@ I-1 handed over at <hash>: ris runs its checks on it, then its merge when its tu
 $ RIS_AGENT=heron ris done I-1
 I-1 handed over at <hash>: ris runs its checks on it, then its merge when its turn comes
   next: end your session; ris starts you again if a check fails or the merge is refused
-[stderr] commit <hash> names agent wren, but the item was done by heron
+[stderr] commit <hash> cites agent wren, but the item was done by heron
   next: amend with `Agent: heron`
 [exit 1]
 

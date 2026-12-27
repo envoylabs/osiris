@@ -6,7 +6,7 @@
 //! beside it what it merges and for which seat, in `merge.holder`, and
 //! holds that file's own lock exclusively for as long as it holds the
 //! merge lock. The operating system frees both when the holder dies, so
-//! a record whose lock is free names no one: a reader trusts the record
+//! a record whose lock is free gives no one: a reader trusts the record
 //! only while its lock is owned, as `ris status` reads a worker's
 //! (`crate::lock::owned`).
 //!
@@ -42,7 +42,7 @@ pub fn record_text(holder: &Holder) -> String {
     format!("{} {}\n", holder.of, holder.seat)
 }
 
-/// The holder a record's text names, or `None` for text that names none.
+/// The holder a record's text gives, or `None` for text that gives none.
 pub fn parse(text: &str) -> Option<Holder> {
     match text.split_whitespace().collect::<Vec<_>>().as_slice() {
         [of, seat] => Some(Holder {
@@ -54,7 +54,7 @@ pub fn parse(text: &str) -> Option<Holder> {
 }
 
 /// The merge that holds the lock in the project at `root`, as its record
-/// names it while the record's lock is owned; `None` when no live merge
+/// gives it while the record's lock is owned; `None` when no live merge
 /// has recorded holding it.
 pub fn holder(root: &Path) -> Option<Holder> {
     let file = holder_file(root);
@@ -78,9 +78,9 @@ pub fn waiting_line(holder: Option<&Holder>) -> String {
     }
 }
 
-/// The merge lock, held with the record that names its holder. Dropped,
+/// The merge lock, held with the record that gives its holder. Dropped,
 /// the record goes first and then the lock, so no record outlives the
-/// lock it names a holder of.
+/// lock it gives a holder of.
 pub struct Held {
     record: PathBuf,
     _record_lock: File,
@@ -90,14 +90,14 @@ pub struct Held {
 impl Drop for Held {
     // Mutable by interface: `std::ops::Drop::drop` takes `&mut self`.
     fn drop(&mut self) {
-        // A record left behind names no one once its lock is free, so a
+        // A record left behind gives no one once its lock is free, so a
         // failure to remove it misleads no reader.
         let _ = fs::remove_file(&self.record);
     }
 }
 
 /// Take the merge lock in the project at `root` for `me`. Where another
-/// merge holds it, `say` is given the line naming that merge, once, and
+/// merge holds it, `say` is given the line citing that merge, once, and
 /// the lock is waited for, for as long as it is held.
 pub fn take(root: &Path, me: &Holder, say: impl FnOnce(&str)) -> Result<Held, CliError> {
     let path = root.join(DIR).join(LOCK);
@@ -117,7 +117,7 @@ pub fn take(root: &Path, me: &Holder, say: impl FnOnce(&str)) -> Result<Held, Cl
     })
 }
 
-/// Put the record naming `me` in place at `record`, whole and already
+/// Put the record giving `me` in place at `record`, whole and already
 /// locked: it is written and locked under a name of its own and renamed
 /// over `record`, so a reader that finds the record owned reads it
 /// whole. Returns the file whose lock is to be held.

@@ -36,9 +36,9 @@ use ris_core::ids::{Actor, PhaseId};
 use ris_core::primitives::{PhaseState, RiskLevel};
 use serde::Serialize;
 
-/// File extensions that are source code, and the language each names.
+/// File extensions that are source code, and the language each means.
 /// A file with none of these is not a node unless a contract pattern
-/// names it.
+/// matches it.
 const SOURCE: &[(&str, &str)] = &[
     ("rs", "rust"),
     ("py", "python"),
@@ -69,7 +69,7 @@ const SOURCE: &[(&str, &str)] = &[
     ("cljc", "clojure"),
 ];
 
-/// The language a path's extension names, if it is source code. A
+/// The language a path's extension means, if it is source code. A
 /// minified build is a vendored artefact, not source.
 pub fn language_of(path: &str) -> Option<&'static str> {
     let name = file_name(path);
@@ -122,7 +122,7 @@ pub const LANGUAGES: &[&dyn Language] = &[
 pub struct Node {
     /// Relative to the repository root.
     pub path: String,
-    /// The language its extension names; null for a contract file that
+    /// The language its extension means; null for a contract file that
     /// is not source code.
     pub language: Option<&'static str>,
     /// `added`, `modified`, `deleted` or `unchanged`, in the phase.
@@ -132,7 +132,7 @@ pub struct Node {
     pub removed: u64,
     /// How it touches the outside; empty when it does not.
     pub external: Vec<&'static str>,
-    /// Whether a `[map] contracts` pattern names it.
+    /// Whether a `[map] contracts` pattern matches it.
     pub contract: bool,
     /// How much it should draw the eye: grows with the diff's size and
     /// with being external or a contract.
@@ -194,7 +194,7 @@ pub struct ChangedFunction {
     /// The functions of the repository it calls, where the text says
     /// which: by a path, by the caller's own file, or for a method by
     /// the type written for the value it is called on. A call the text
-    /// leaves open to more than one function names each.
+    /// leaves open to more than one function lists each.
     pub calls: Vec<Callee>,
     /// One step from an effect: each direct function it calls (it
     /// triggers the effect) and each that calls it (it feeds the
@@ -507,7 +507,7 @@ impl Locals {
         let of_language =
             |language: &'static str| files.iter().filter(move |(_, (l, _))| *l == language);
         Locals {
-            // A package's name as code names it, with `_` for `-`.
+            // A package's name as code spells it, with `_` for `-`.
             rust_packages: Rust::packages(tree)
                 .into_keys()
                 .map(|n| n.replace('-', "_"))
@@ -576,7 +576,7 @@ impl CallGraph {
 /// One function of the call graph.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq, schemars::JsonSchema)]
 pub struct CallNode {
-    /// `path:start`, which `calls` and `callers` name it by.
+    /// `path:start`, which `calls` and `callers` cite it by.
     pub id: String,
     pub path: String,
     pub name: String,
@@ -636,7 +636,7 @@ const WIDE_AT_LEAST: usize = 8;
 /// A call that names a module means the functions of that module's
 /// files: the file or directory named as the module's last segment is.
 /// A module that ends at the package itself (`crate`, the package's
-/// name) names no file, so every candidate stands; `self` is the
+/// name) refers to no file, so every candidate stands; `self` is the
 /// caller's file and `super` the caller's directory or the one above.
 /// A call that names no module and has a type in front means that
 /// type's method wherever it is written. One with neither is the
@@ -698,7 +698,7 @@ fn meant(
     // `./store.js` is the file `store`.
     let last = last.split('.').next().unwrap_or(last).replace('-', "_");
     if last.is_empty() {
-        // `.` or `..`: a directory's index, which names no file here.
+        // `.` or `..`: a directory's index, which refers to no file here.
         return keep(&|_| true);
     }
     keep(&|path| stem(path) == last || dir_name(path) == last)
@@ -1129,7 +1129,7 @@ pub fn level_word(level: RiskLevel) -> &'static str {
     }
 }
 
-/// One connection, from the file that names the other.
+/// One connection, from the file that cites the other.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq, PartialOrd, Ord, schemars::JsonSchema)]
 pub struct Edge {
     pub from: String,
@@ -1148,7 +1148,7 @@ pub struct Range {
     pub base: Option<String>,
     /// The commit whose files are the nodes.
     pub tip: String,
-    /// What `tip` was named by: a branch, or how the commit was found.
+    /// What `tip` was given as: a branch, or how the commit was found.
     pub tip_ref: String,
 }
 
@@ -1188,7 +1188,7 @@ pub fn glob(pattern: &str, path: &str) -> bool {
 /// `diff` each changed path's status and line counts, `config` the
 /// configured patterns. Pure, so a test builds it without git.
 ///
-/// A test file (a `tests` pattern names it, and no `contracts` one) is
+/// A test file (a `tests` pattern matches it, and no `contracts` one) is
 /// left out: no node and no edge, only a count in the totals.
 ///
 /// `judged` is what auditors recorded for the phase, by path; one for
@@ -1245,7 +1245,7 @@ pub fn document(
         .filter(|edge| known.contains(edge.to.as_str()))
         .collect();
     // A file's dependents are the files with an edge to it, each once
-    // however many kinds of line name it.
+    // however many kinds of line cite it.
     let dependents: BTreeMap<&str, usize> = edges
         .iter()
         .map(|e| (e.to.as_str(), e.from.as_str()))
@@ -1372,16 +1372,16 @@ fn in_repository(dir: &Path, what: &str) -> Result<(), CliError> {
 /// The name of the checkout's own commit.
 const CHECKOUT: &str = "HEAD";
 
-/// The commit at the tip of `branch`, with the branch as what names
-/// it, while the branch exists.
+/// The commit at the tip of `branch`, with the branch as what refers
+/// to it, while the branch exists.
 fn branch_tip(dir: &Path, branch: &str) -> Option<(String, String)> {
     let tip = crate::git::branch_tip(dir, branch).ok()?;
     Some((tip, branch.to_owned()))
 }
 
-/// The commit an open phase's work is at, and what names it: the tip
-/// of the phase's `branch` while the branch exists, and otherwise the
-/// checkout's (phase branches off). `None` where git names no commit.
+/// The commit an open phase's work is at, and what refers to it: the
+/// tip of the phase's `branch` while the branch exists, and otherwise the
+/// checkout's (phase branches off). `None` where git gives no commit.
 pub(crate) fn open_tip(dir: &Path, branch: &str) -> Option<(String, String)> {
     branch_tip(dir, branch).or_else(|| {
         let tip = crate::git::commit(dir, CHECKOUT).ok()?;
@@ -1499,7 +1499,7 @@ pub fn range(p: &Project, l: &Loaded, phase: Option<PhaseId>) -> Result<Range, C
 /// What `ris map A..B` compares: the files at `B` against `A`, as `git
 /// diff A..B` does; `A...B` compares against where the two met, as
 /// `git diff A...B` does. Either end left out is `HEAD`. No phase is
-/// named, so no auditor's judgement is carried.
+/// given, so no auditor's judgement is carried.
 pub fn git_range(dir: &Path, spec: &str) -> Result<Range, CliError> {
     in_repository(dir, "this")?;
     let (from, to, met) = match spec.split_once("...") {
@@ -1519,7 +1519,7 @@ pub fn git_range(dir: &Path, spec: &str) -> Result<Range, CliError> {
         crate::git::commit(dir, name).map_err(|_| {
             CliError::Other(format!(
                 "`{name}` is not a commit in this repository
-  next: name a branch, a tag or a commit"
+  next: give a branch, a tag or a commit"
             ))
         })
     };
@@ -1847,7 +1847,7 @@ pub enum Show<'a> {
     /// and its marked lines (`--list`). Its functions one step from an
     /// effect are a count, or with `steps` each on a line (`--steps`).
     List { steps: bool },
-    /// Write it to the file named (`--html`).
+    /// Write it to the file given (`--html`).
     Write(&'a Path),
     /// Write it to `file`, which is said as `shown`, and open it with
     /// `opener`: in a window of its own, or in the browser.
@@ -1873,7 +1873,7 @@ pub fn opens_page(actor: &Actor, json: bool, html: bool, terminal: bool) -> bool
 /// Which output a `ris map` gives, without its page or file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Form {
-    /// The page, written to the file `--html` names.
+    /// The page, written to the file `--html` gives.
     Write,
     /// The page, written to its fixed file and opened, in a window of
     /// its own or in the browser.
@@ -2021,7 +2021,7 @@ impl Opener {
 /// the changed files, each with its risk level, the highest risk first
 /// and within a level the heaviest. `listing` is `--list`, which puts
 /// each file's reasons and marked lines under it, and holds whether
-/// `--steps` names each function one step from an effect. Returns the
+/// `--steps` lists each function one step from an effect. Returns the
 /// text, and whether any file's such functions were folded under a
 /// count.
 fn listed(
@@ -2155,7 +2155,7 @@ pub fn output(map: crate::schema::Map, show: Show) -> Result<Output, CliError> {
     let after = match show {
         Show::List { .. } => {
             let steps = if folded {
-                "  next: `ris map --list --steps` names each one step from an effect\n"
+                "  next: `ris map --list --steps` lists each one step from an effect\n"
             } else {
                 ""
             };

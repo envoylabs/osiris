@@ -83,7 +83,7 @@ fn a_range_is_read_in_a_project_and_out_of_one() {
         (&json!("added"), &json!(6))
     );
     // `A...B` is the same here, where HEAD~1 is where the two met, and
-    // `A..` reads to HEAD; the text names the range.
+    // `A..` reads to HEAD; the text gives the range.
     assert_eq!(map(&dir, "HEAD~1...HEAD")["nodes"], outside["nodes"]);
     let text = ok(&dir, &["map", "HEAD~1.."]);
     assert!(

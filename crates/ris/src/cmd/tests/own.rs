@@ -104,7 +104,7 @@ pub(crate) fn newer_writes_after(p: &Project, event: &str) {
 }
 
 /// Hold that a command stopped at the event a newer ris wrote
-/// ([`newer_writes_after`]) naming `events`, by kind and in order, as
+/// ([`newer_writes_after`]) listing `events`, by kind and in order, as
 /// what it had appended: how a command stops whose read or write was
 /// given what its process had appended. One given an older record fails
 /// as a command that has appended nothing does, which is handed to a
@@ -119,7 +119,7 @@ pub(crate) fn stopped_having_appended<T>(result: Result<T, CliError>, events: &[
                 .collect();
             assert_eq!(kinds, events, "{recorded:?}");
         }
-        Err(e) => panic!("expected the command to stop naming what it appended, got {e:?}"),
+        Err(e) => panic!("expected the command to stop listing what it appended, got {e:?}"),
         Ok(_) => panic!("expected the command to stop at the event a newer ris wrote"),
     }
 }
@@ -138,7 +138,7 @@ pub(crate) fn git_repo(p: &Project) {
 /// What [`git_repo`] keeps out, where a test can plant it without the
 /// machine's configuration: a new repository takes no file from a
 /// template, and a commit runs no hook of the repository's own hooks
-/// directory, which is where git looks unless `core.hooksPath` names
+/// directory, which is where git looks unless `core.hooksPath` gives
 /// another, so the path is named and the machine's is not read.
 #[test]
 fn a_repository_of_a_test_takes_no_template_and_its_commits_run_no_hook() {
@@ -158,7 +158,7 @@ fn a_repository_of_a_test_takes_no_template_and_its_commits_run_no_hook() {
 }
 
 /// The machine's excludes file is not read in a repository
-/// [`git_repo`] made: the repository's own configuration names one, and
+/// [`git_repo`] made: the repository's own configuration gives one, and
 /// git takes the repository's before the machine's. Only the machine's
 /// configuration could plant such a file, so what is held is the name.
 #[test]
@@ -196,7 +196,7 @@ pub(crate) fn identified(p: &Project) {
 
 /// Commit `files` in `p`'s worktree, which is its main checkout unless
 /// the test opened it in another, with `message`, by the tests' fixed
-/// identity, which the command names, and unsigned: the commit's full
+/// identity, which the command gives, and unsigned: the commit's full
 /// hash. The repository is one [`git_repo`] made, so the machine's hooks
 /// and excludes file do not reach the commit either.
 pub(crate) fn commit(p: &Project, files: &[&str], message: &str) -> String {

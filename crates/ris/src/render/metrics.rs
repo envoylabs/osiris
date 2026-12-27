@@ -790,7 +790,7 @@ pub fn decisions_written(l: &Loaded, phase: PhaseId) -> DecisionsWritten {
 }
 
 /// Each run's usage report, by the run's seq: the seq of the report's
-/// event, where its text names the models, and the report. Where a run
+/// event, where its text gives the models, and the report. Where a run
 /// has more than one, the last.
 fn usage_reports(l: &Loaded) -> BTreeMap<u64, (u64, &RunUsage)> {
     l.log
@@ -802,7 +802,7 @@ fn usage_reports(l: &Loaded) -> BTreeMap<u64, (u64, &RunUsage)> {
         .collect()
 }
 
-/// A run's report where it names any model: one that names none says
+/// A run's report where it gives any model: one that gives none says
 /// nothing of the run's use.
 fn reported<'a>(
     reports: &'a BTreeMap<u64, (u64, &'a RunUsage)>,
@@ -841,7 +841,7 @@ fn by_seat(
         .collect()
 }
 
-/// The tokens `runs` used, by model as each report's text names it.
+/// The tokens `runs` used, by model as each report's text gives it.
 fn by_model(
     l: &Loaded,
     runs: &BTreeMap<u64, AgentName>,

@@ -266,7 +266,7 @@ fn the_map_is_built_again_only_when_what_it_shows_has_changed() {
     assert_eq!(opened["judged_at"], Value::Null);
     assert_eq!(opened["totals"]["changed"], 0);
 
-    // A merge moves the document to the new tip and names its item.
+    // A merge moves the document to the new tip and cites its item.
     merge_an_item(&dir, 1, "work.rs");
     let follower = built(follower);
     let merged = latest(&follower);

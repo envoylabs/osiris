@@ -67,7 +67,7 @@ fn for_each(count: usize, of: usize, none: &str) -> Measure<f64> {
 }
 
 /// The items in the longest chain of reworks from `item` on, `item`
-/// among them. A rework names an item that has merged, which was added
+/// among them. A rework cites an item that has merged, which was added
 /// before it, so no chain comes back to where it began.
 fn chain(l: &Loaded, item: ItemId) -> usize {
     1 + l

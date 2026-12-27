@@ -309,7 +309,7 @@ fn the_report_counts_retired_items_and_lists_none_of_them() {
 }
 
 /// An item that a person action informs, merged before the action was
-/// done, is named as merged ahead of the person, and stays named once
+/// done, is listed as merged ahead of the person, and stays listed once
 /// the action is done.
 #[test]
 fn an_item_merged_before_the_action_it_waited_to_hear_from_stays_flagged() {

@@ -30,7 +30,7 @@ pub fn skill(kind: ReviewKind) -> &'static str {
     }
 }
 
-/// The kind in words, as a line of output names it.
+/// The kind in words, as a line of output calls it.
 pub fn said(kind: ReviewKind) -> &'static str {
     match kind {
         ReviewKind::Code => "code review",
@@ -99,7 +99,7 @@ pub fn gone_without(l: &Loaded, phase: PhaseId, skip: &[ReviewKind]) -> Vec<Revi
 /// without, recorded with it, or its refusal while a kind with no
 /// review recorded is not skipped. `skip` is the kinds its flags skip,
 /// `skip_spot` whether `--skip-spot-check` was given, and `auditors` the
-/// project's auditor seats, which the refusal names. The spot check is
+/// project's auditor seats, which the refusal lists. The spot check is
 /// asked for while it is due ([`Loaded::spot_check_due`]); a kind that
 /// was done is never recorded as skipped.
 pub fn for_close(

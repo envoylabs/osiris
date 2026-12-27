@@ -35,7 +35,7 @@ const SEATS: &[(&str, Role)] = &[
     ("wren", Role::Auditor),
 ];
 
-/// One command's data, as the schema names the command.
+/// One command's data, as the schema calls the command.
 type Data = (&'static str, Value);
 
 /// `ris show <id>` as the person reads it.

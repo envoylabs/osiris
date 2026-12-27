@@ -7,7 +7,7 @@
 //! network`. A build tool that writes a cache in the home directory, or
 //! fetches dependencies from a registry, fails there unless the
 //! configuration allows it. The preflight finds the build tools each
-//! check names, from a table of known ones, and names each path and
+//! check runs, from a table of known ones, and lists each path and
 //! host the configuration does not allow, with the line that allows
 //! it. It also looks for each check's program where its name says: a
 //! bare name on PATH, which a seat inherits, and a path where it is.
@@ -23,7 +23,7 @@ use itertools::Itertools;
 
 use crate::config::{ChecksConfig, RunnerConfig};
 
-/// A build tool a check may run: the programs that name it, the caches
+/// A build tool a check may run: the programs it is run as, the caches
 /// it writes and the hosts it fetches dependencies from, at their
 /// default locations.
 struct Tool {
@@ -96,7 +96,7 @@ pub enum Missing {
 }
 
 /// What the writing seats would lack, in check order, each once. A
-/// check runs in a copy of the repository, so a relative path it names
+/// check runs in a copy of the repository, so a relative path it gives
 /// is looked for from `root`, the repository's, and a shell runs it, so
 /// a path it begins with `~/` is looked for in the home directory.
 pub fn check(
@@ -199,7 +199,7 @@ fn own_program<'a>(words: &'a [String], home: Option<&Path>) -> Option<&'a Strin
     (!unplaced).then_some(own)
 }
 
-/// Whether `program` names a path, which is looked for where it says,
+/// Whether `program` gives a path, which is looked for where it says,
 /// and not a bare name, which is looked for on PATH.
 fn is_path(program: &str) -> bool {
     program.contains('/')
@@ -246,7 +246,7 @@ fn covers(allowed: &str, need: &str, home: Option<&Path>) -> bool {
             .trim_end_matches("/**")
             .trim_end_matches("/*")
             .trim_end_matches('/');
-        // An entry names a directory, so a bare `~` is the home
+        // An entry gives a directory, so a bare `~` is the home
         // directory, here alone.
         crate::home::at_or_under(s, home)
     };

@@ -252,7 +252,7 @@ fn a_supersede_is_a_correction_and_a_binding_changed_is_unsticking() {
     let steps = &count(&l.log)[&PhaseId(1)].steps;
     assert_eq!(steps[&StepKind::Correction], 1);
     assert_eq!(steps[&StepKind::Unsticking], 1);
-    // The event names the command and nothing from the configuration.
+    // The event gives the command and nothing from the configuration.
     let changed = l.log.last().unwrap();
     assert_eq!(
         serde_json::to_value(&changed.structure).unwrap(),
@@ -320,7 +320,7 @@ fn a_dependency_the_person_records_is_a_correction_and_a_seats_is_not() {
 
 #[test]
 fn an_event_written_before_it_named_its_cause_is_not_counted() {
-    // A release or tag from an older log names no cause: not counted.
+    // A release or tag from an older log gives no cause: not counted.
     let released =
         serde_json::from_str::<Structure>(r#"{"event":"item_ready","item":"I-1"}"#).unwrap();
     assert_eq!(step(&released, false), None);
@@ -343,7 +343,7 @@ fn a_run_started_counts_only_where_it_names_the_person() {
     assert_eq!(
         step(&older, false),
         None,
-        "written before it named its cause"
+        "written before it gave its cause"
     );
     let by = |actor: Actor| Structure::RunStarted {
         seat: seat("rook"),

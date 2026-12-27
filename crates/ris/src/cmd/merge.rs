@@ -22,7 +22,7 @@ use super::setup::shown_beside;
 /// `ris merge`: from the main checkout (width one) the commit is
 /// already on the phase's branch; from a seat's worktree it is rebased
 /// onto it first. Either way it is vetted and every check run before
-/// the merge is recorded, but those `passed` names as passed on the tree
+/// the merge is recorded, but those `passed` lists as passed on the tree
 /// that lands. A refusal is recorded, but one by the core of a merge
 /// that may not start: the supervisor reads a recorded one, and starts
 /// the seat for it. `appended` is what the process has appended before
@@ -58,7 +58,7 @@ pub(crate) fn merge(
 const NEXT: &str = "\n  next: ";
 
 /// `error`, the refusal of `item`'s merge, ending with a line that says
-/// what to do next. A refusal that names its own next step keeps it;
+/// what to do next. A refusal that gives its own next step keeps it;
 /// one of any kind that only says what went wrong (what git said, a
 /// file that could not be read, a failure of the store) is given the
 /// step that is left: deal with it and ask again. A log with an event
@@ -291,7 +291,7 @@ fn commit_in_main_checkout(
 fn full_hash(p: &Project, name: &str) -> Result<String, CliError> {
     ris::git::commit(&p.work, name).map_err(|_| {
         CliError::refused(format!(
-            "{name} names no commit here\n  \
+            "{name} refers to no commit here\n  \
              next: give --commit a commit's hash (`git log --oneline` lists them), or leave it out to merge HEAD"
         ))
     })
@@ -371,7 +371,7 @@ enum CountedFrom {
 }
 
 /// An item merges as one commit beyond where `from` counts: exactly one
-/// goes ahead, none is nothing to merge, more are refused, each naming
+/// goes ahead, none is nothing to merge, more are refused, each saying
 /// where they were counted from.
 fn one_commit_from(item: ItemId, from: &CountedFrom) -> Result<(), CliError> {
     let (count, base) = match from {
@@ -450,7 +450,7 @@ fn can_write(path: &Path) -> bool {
 }
 
 /// The commit at the tip of `branch`, the branch `item` lands on, in the
-/// repository at `dir`; refused in words naming the branch where it is
+/// repository at `dir`; refused in words citing the branch where it is
 /// not there (deleted since it was found, or a branch with no commit
 /// yet). Git says nothing itself, since the tip is asked for quietly.
 fn landing_tip(dir: &Path, item: ItemId, branch: &str) -> Result<String, CliError> {
@@ -501,7 +501,7 @@ fn rebase_may_start(
 /// that commit onto that one. A merge that finished its rebase records
 /// the commit it checked, or is refused or recorded as made; a rebase
 /// the seat started after a refusal follows the refusal, and one it
-/// started of a commit no merge was rebasing names another commit.
+/// started of a commit no merge was rebasing cites another commit.
 pub(super) fn cut_by_a_merge(log: &[&Structure], item: ItemId, rebasing: &RebaseState) -> bool {
     let last = log.iter().rev().find(|s| match s {
         Structure::MergeRebasing { item: i, .. }
@@ -660,12 +660,12 @@ pub(super) enum Seen {
     AfterChecks,
 }
 
-/// The most files a refusal names; the rest are counted.
+/// The most files a refusal lists; the rest are counted.
 const NAMED: usize = 10;
 
 /// A merge's checks run in the seat's worktree, so they check the
 /// item's commit only while the worktree holds nothing else. `status`
-/// is `worktree_status` there: any line of it refuses the merge, naming
+/// is `worktree_status` there: any line of it refuses the merge, listing
 /// the files, since a check that passes with an uncommitted edit in the
 /// tree says nothing of the commit that merges.
 pub(super) fn holds_only_the_commit(
@@ -729,7 +729,7 @@ fn still_at(item: ItemId, commit: &str, head: &str) -> Result<(), CliError> {
 
 /// The lock every merge onto a branch the seats share is made under,
 /// an item's or a phase's closing one, so one moves it at a time, taken
-/// for what `of` names (an item or a phase) and `seat`. Held until
+/// for what `of` cites (an item or a phase) and `seat`. Held until
 /// dropped; waited for as long as another merge holds it, since a queue
 /// of merges, each running every check, takes as long as it takes. A
 /// merge that waits says first which merge it waits for.

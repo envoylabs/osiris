@@ -75,7 +75,7 @@ pub struct Item {
     /// The decisions it carries out, in id order; absent when none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub carries: Vec<DecisionId>,
-    /// The merged item whose work it corrects; absent when it names
+    /// The merged item whose work it corrects; absent when it cites
     /// none. Unlike `depends_on`, it holds nothing back.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reworks: Option<ItemId>,
@@ -182,7 +182,7 @@ pub struct CheckpointRefused {
 pub struct ItemTokens {
     pub seat: AgentName,
     /// The model, in the agent tool's own naming; null where the runs'
-    /// output names none.
+    /// output gives none.
     pub model: Option<String>,
     /// Exactly the item's. A count is null where a run that gave it
     /// some could not say it (a run with no closing report gives no
@@ -246,7 +246,7 @@ pub struct Decision {
     /// `ris show D-n` only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub raised_at_event: Option<u64>,
-    /// The items that carry it out, named when they were added or in
+    /// The items that carry it out, cited when they were added or in
     /// its follow-up, in id order; absent when there are none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub carried_by: Vec<ItemId>,
@@ -269,7 +269,7 @@ pub struct SentBack {
 pub struct FollowUp {
     /// `queued` (nothing follows from it yet), `held` (someone is
     /// following it up) or `done`; `unrecorded` only where a command's
-    /// answer names a decision with nothing recorded.
+    /// answer cites a decision with nothing recorded.
     pub state: &'static str,
     /// Who holds it, when held; who recorded it, when done.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -663,7 +663,7 @@ pub struct PhaseState {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct KindReview {
     pub kind: ris_core::primitives::ReviewKind,
-    /// The skill a review of this kind follows, as `ris skill` names it.
+    /// The skill a review of this kind follows, as `ris skill` lists it.
     /// The spot check follows no skill: its row holds the words
     /// `spot check`, which `ris skill` does not take.
     pub skill: String,
@@ -689,7 +689,7 @@ pub struct KindReview {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct RaisedByReview {
     pub item: ItemId,
-    /// The kinds of review that named it.
+    /// The kinds of review that cited it.
     pub kinds: Vec<ris_core::primitives::ReviewKind>,
     /// Where the item stands, as `ris report` words it.
     pub state: String,
@@ -733,7 +733,7 @@ pub struct CarriedOver {
     pub sent_back: usize,
 }
 
-/// `ris show <id>`: the record the id names.
+/// `ris show <id>`: the record of that id.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 #[serde(untagged)]
 pub enum Show {
@@ -802,7 +802,7 @@ pub struct AuditQueue {
 pub struct AwaitingCommit {
     pub item: ItemId,
     /// Its author, the seat that is to hand it over; absent where the
-    /// log names none.
+    /// log gives none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seat: Option<AgentName>,
 }
@@ -866,7 +866,7 @@ pub enum Leap {
 pub struct LeapDrawn {
     pub phase: PhaseId,
     /// The leap's number, the event that recorded it, as an answer
-    /// names it with `--draw`.
+    /// gives it with `--draw`.
     pub draw: u64,
     pub commit: String,
     pub places: Vec<LeapPlace>,
@@ -875,7 +875,7 @@ pub struct LeapDrawn {
 /// One place of a leap, with what ris holds about it.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct LeapPlace {
-    /// Its number in the leap, from 1, as an answer names it with
+    /// Its number in the leap, from 1, as an answer gives it with
     /// `--place`.
     pub place: usize,
     #[serde(flatten)]
@@ -884,7 +884,7 @@ pub struct LeapPlace {
     /// each ending in a newline.
     pub code: String,
     /// The commit that last changed one of its lines; null where git
-    /// names none.
+    /// gives none.
     pub last_changed: Option<LastChange>,
     /// How closely the file's change should be read, as `ris map` gives
     /// it; null for a file the phase did not change.
@@ -1088,7 +1088,7 @@ pub struct BriefDecision {
     pub state: &'static str,
 }
 
-/// A command that names one item.
+/// A command that cites one item.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct ItemRef {
     pub item: ItemId,
@@ -1128,14 +1128,14 @@ pub struct ItemAdded {
 /// `ris item changed`: what last changed one line of a file.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct LineChanged {
-    /// The file, as the command named it.
+    /// The file, as the command gave it.
     pub path: String,
     pub line: u32,
     /// The commit that last changed the line; null where the change is
     /// not committed yet.
     pub commit: Option<String>,
     /// The item whose work that commit is: the item the log records as
-    /// merged at it, or else the item its `Item:` trailer names; null
+    /// merged at it, or else the item its `Item:` trailer cites; null
     /// where it is no item's.
     pub item: Option<ItemId>,
 }
@@ -1177,7 +1177,7 @@ pub struct Superseded {
 /// `ris item retire`.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct Retired {
-    /// The items retired, each once, in the order named.
+    /// The items retired, each once, in the order given.
     pub items: Vec<ItemId>,
 }
 
@@ -1385,7 +1385,7 @@ pub struct FollowUpRef {
     pub follow_up: FollowUp,
 }
 
-/// `ris decide`: a named decision taken, the walk's outcome, or with
+/// `ris decide`: a cited decision taken, the walk's outcome, or with
 /// `--json` and no decision the queue.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 #[serde(untagged)]
@@ -1457,7 +1457,7 @@ pub enum Rules {
         rules: String,
     },
     Rendered {
-        /// The project's own part, as the command named it.
+        /// The project's own part, as the command gave it.
         source: String,
         /// The rules file rendered.
         rendered: String,
@@ -1467,7 +1467,7 @@ pub enum Rules {
     /// With `--check`: nothing was written. A file that is not current
     /// is the error `check_failed`, so `current` is true here.
     Checked {
-        /// The project's own part, as the command named it.
+        /// The project's own part, as the command gave it.
         source: String,
         /// The rules file checked.
         checked: String,
@@ -1501,7 +1501,7 @@ pub enum Skills {
 /// `ris up` find it.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct SkillTool {
-    /// The adapter's name, as a seat's `runner` names it.
+    /// The adapter's name, as a seat's `runner` gives it.
     pub tool: String,
     /// The program looked for on PATH.
     pub program: String,
@@ -1583,7 +1583,7 @@ pub struct Worktree {
     pub path: String,
 }
 
-/// A command that names one seat.
+/// A command that cites one seat.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct SeatRef {
     pub seat: String,
@@ -1611,13 +1611,13 @@ pub struct SeatAdded {
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct SeatBound {
     pub seat: String,
-    /// The runner adapter it names, by name.
+    /// The runner adapter it gives, by name.
     pub runner: String,
-    /// The model it names; null where it names none and runs on the
+    /// The model it gives; null where it gives none and runs on the
     /// tool's default.
     pub model: Option<String>,
-    /// The reasoning level its runs are given: the one it names, or
-    /// `medium` where it names none.
+    /// The reasoning level its runs are given: the one it gives, or
+    /// `medium` where it gives none.
     pub reasoning: String,
     /// Whether its runs load the person's own setup for its agent tool.
     pub person_setup: bool,
@@ -1645,10 +1645,10 @@ pub struct Allowed {
 /// `ris seat name-runners`.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct RunnersNamed {
-    /// The seats whose bindings named no runner and now name `runner`,
-    /// in name order; empty when every binding named one.
+    /// The seats whose bindings gave no runner and now give `runner`,
+    /// in name order; empty when every binding gave one.
     pub seats: Vec<String>,
-    /// The runner written for them, which is how a binding naming none
+    /// The runner written for them, which is how a binding giving none
     /// is read.
     pub runner: String,
 }
@@ -1679,7 +1679,7 @@ pub struct SeatHook {
 }
 
 /// `ris seat pause` and `ris seat resume`: one of `paused` and
-/// `resumed`, the seats named.
+/// `resumed`, the seats given.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct SeatsSet {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2025,7 +2025,7 @@ pub struct MapTotals {
     pub tests: MapTests,
 }
 
-/// The test files `[map] tests` names, which are not nodes: how many
+/// The test files `[map] tests` gives, which are not nodes: how many
 /// there are, how many the phase changed, and the lines it added and
 /// removed in them.
 #[derive(Clone, Debug, Default, Serialize, JsonSchema)]
@@ -2258,7 +2258,7 @@ pub struct TreeLine {
     /// `└╌╌ ` where its parent informs it). Empty for a root.
     pub branch: String,
     /// The node is drawn in full on a line above, under another parent:
-    /// this line names it only.
+    /// this line gives its name only.
     pub above: bool,
 }
 
@@ -2277,7 +2277,7 @@ pub struct BacklogItem {
     pub state: &'static str,
     /// What it waits on, by id, as the progress page's items carry it.
     pub waits_on: Vec<String>,
-    /// The items it depends on, merged or not, a replaced one named by
+    /// The items it depends on, merged or not, a replaced one given by
     /// what replaced it, in the order it was added with.
     pub depends_on: Vec<ItemId>,
     /// The command that brings it into the open phase; null with no
@@ -2353,13 +2353,13 @@ pub struct Records {
     pub look_error: Option<String>,
 }
 
-/// The window's answer when the page asks for the record a word names.
+/// The window's answer when the page asks for the record a word cites.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct RecordAnswer {
     /// The word asked for, as the page asked for it.
     pub asked: String,
-    /// The record it names, as `ris show` names one by it; null where it
-    /// names none the window holds.
+    /// The record it cites, as `ris show` gives one by it; null where it
+    /// cites none the window holds.
     pub record: Option<Record>,
 }
 

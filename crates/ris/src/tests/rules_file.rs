@@ -44,7 +44,7 @@ fn a_rendered_file_names_its_source_and_itself() {
         sources(&out),
         Some(("docs/own.md".to_owned(), "AGENTS.md".to_owned()))
     );
-    // A file written by hand names nothing, wherever the words stand.
+    // A file written by hand cites nothing, wherever the words stand.
     assert_eq!(sources("# Rules\n"), None);
     assert_eq!(sources(&format!("# Rules\n{out}")), None);
     assert_eq!(sources(""), None);
@@ -58,7 +58,7 @@ fn only_rendered_rules_files_are_rendered_again() {
     let get = |file: &str| std::fs::read_to_string(dir.join(file)).unwrap();
     put("docs/own.md", "The first rule.\n");
     put("AGENTS.md", &render("docs/own.md", "AGENTS.md", "x"));
-    // Written by hand; and one that names a file other than itself,
+    // Written by hand; and one that cites a file other than itself,
     // as a copy of a rendered file would.
     put("CLAUDE.md", "@AGENTS.md\n");
     let copy = render("docs/own.md", "elsewhere.md", "x");

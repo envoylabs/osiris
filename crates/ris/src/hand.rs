@@ -159,7 +159,7 @@ pub enum Wake {
 }
 
 impl Wake {
-    /// What came, as the supervisor's output names it.
+    /// What came, as the supervisor's output gives it.
     pub fn said(self) -> &'static str {
         match self {
             Self::Refused => "the merge of an item it finished was refused",

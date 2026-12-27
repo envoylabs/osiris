@@ -142,7 +142,7 @@ fn a_refusal_for_form_says_to_send_plain_commands_and_not_to_stop() {
     }
 }
 
-/// A command outside the role's list names the list, says to go on
+/// A command outside the role's list gives the list, says to go on
 /// with a listed command, and where the work needs what was refused, to
 /// record a setup fault and release the item before stopping.
 #[test]
@@ -278,7 +278,7 @@ fn the_project_s_additions_apply_as_far_as_they_are_read() {
     assert!(allowed(&builder, &bash("make check")));
     assert!(!allowed(&builder, &bash("make install")));
 
-    // A refusal names the entry the hook cannot read, and how to write
+    // A refusal gives the entry the hook cannot read, and how to write
     // one it can; an entry for a tool this one does not have is not
     // about a command, and is left out.
     let said = why(&builder, &bash("make install"));
@@ -343,7 +343,7 @@ fn a_writing_seat_edits_files_and_never_one_that_sets_its_limits() {
     // A file whose name only begins as a protected one does is not it.
     assert!(allowed(&builder, &patch("*** Add File: AGENTS.md.bak\n+x")));
 
-    // An edit the hook cannot read is refused: no file named, or a
+    // An edit the hook cannot read is refused: no file given, or a
     // relative one with nowhere to put it.
     let said = why(&builder, &patch("nothing here"));
     assert!(said.contains("could not read which files"), "{said}");

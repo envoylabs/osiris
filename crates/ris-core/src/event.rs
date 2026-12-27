@@ -126,7 +126,7 @@ pub enum Structure {
     /// `phase` is the phase open when the item was added, or null when
     /// none was: the item then has no phase, which is the backlog.
     /// `reworks` is the merged item whose work this one corrects, where
-    /// it names one; it holds nothing back, as `depends_on` does. `by`
+    /// it cites one; it holds nothing back, as `depends_on` does. `by`
     /// is who added it: the person or a seat, and for an item the
     /// harness adds in the course of a command (the docs item of a phase
     /// opening, an item an import or a finding adds), whoever ran that
@@ -261,7 +261,7 @@ pub enum Structure {
     },
     /// A worker began: the process that does the work of `by`'s `ris
     /// done` or `ris merge` of `item` apart from the command, as it
-    /// named itself, a record that nothing signals by; the latest for an
+    /// stated itself, a record that nothing signals by; the latest for an
     /// item and a kind is the one that stands.
     WorkBegun {
         item: ItemId,
@@ -276,7 +276,7 @@ pub enum Structure {
     },
     /// The person took items that will not be built out of the work,
     /// for good, with nothing to replace them. The text part carries
-    /// `reason`, one for every item named.
+    /// `reason`, one for every item given.
     ItemsRetired {
         items: Vec<ItemId>,
     },
@@ -328,7 +328,7 @@ pub enum Structure {
     /// from its first message; left out where it held none, and read as
     /// none on events written before it existed, which keep their hash.
     /// `process` is the process that runs the agent and waits for it,
-    /// as it named itself, a record that nothing signals by; absent on
+    /// as it stated itself, a record that nothing signals by; absent on
     /// events written before it existed, which keep their hash.
     /// `at_reset` is true for a run the supervisor started because the
     /// time the seat's previous stop recorded for its usage limit to
@@ -349,7 +349,7 @@ pub enum Structure {
     /// The seat's agent stopped, with its exit status when it had one.
     /// `resets_at` is when the agent tool's usage limit resets, in
     /// milliseconds since the Unix epoch, for a run that stopped on that
-    /// limit where the tool gave a time that names one instant; absent
+    /// limit where the tool gave a time that means one instant; absent
     /// otherwise, and on events written before it existed, which keep
     /// their hash. `ended_at` is when the run ended, in milliseconds
     /// since the Unix epoch, for a stop recorded after the run's process
@@ -405,9 +405,9 @@ pub enum Structure {
     /// with the `RunStopped` of a run whose output reports any use.
     /// `run` is the `RunStarted` event of the run, whose sequence number
     /// its run file carries. The text part carries `model.{n}` for each
-    /// of `usage.models` whose model the output names. `left_out` lists,
+    /// of `usage.models` whose model the output gives. `left_out` lists,
     /// in order, the positions in `usage.models` of each model the
-    /// output named whose name the text checks refused (the
+    /// output gave whose name the text checks refused (the
     /// confidentiality scan, a length limit), so it is not in the text
     /// part; it is left out when empty, as an event written before it
     /// existed has none.
@@ -478,7 +478,7 @@ pub enum Structure {
         resets_at: Option<u64>,
     },
     /// The person changed the harness's configuration with one of its
-    /// commands: a seat's binding or an allow list. It names the
+    /// commands: a seat's binding or an allow list. It gives the
     /// command and nothing it wrote: no value from the configuration.
     ConfigChanged {
         command: ConfigCommand,
@@ -567,7 +567,7 @@ pub enum Structure {
     /// review was done. An item merged after it does not undo it, and a
     /// kind recorded again stands beside the earlier record. `raised`
     /// is the items the review added for what it found, as the seat
-    /// named them.
+    /// listed them.
     KindReviewed {
         phase: PhaseId,
         kind: ReviewKind,
@@ -613,7 +613,7 @@ pub enum Structure {
         options: usize,
         recommended: usize,
     },
-    /// An item carries out decisions, named when it was added. Written
+    /// An item carries out decisions, cited when it was added. Written
     /// with its `ItemAdded`.
     ItemCarries {
         item: ItemId,
@@ -642,7 +642,7 @@ pub enum Structure {
     /// or, with none, that nothing is to be queued, the text part then
     /// carrying `why`. Written with the `DecisionTaken` of a decision
     /// about an item still in the work, answered by an offered option,
-    /// naming that item.
+    /// citing that item.
     FollowedUp {
         decision: DecisionId,
         by: Actor,

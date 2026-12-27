@@ -56,7 +56,7 @@ fn a_change_in_the_store_reaches_what_the_window_hands_the_page() {
     let t = Moment::now();
 
     // The first look builds the document: no phase is open yet, and the
-    // phase that opens next is named.
+    // phase that opens next is shown.
     let (follower, built) = follower.looked(t);
     assert!(built.unwrap().is_some());
     assert_eq!(phase(&latest.get()), Value::Null);

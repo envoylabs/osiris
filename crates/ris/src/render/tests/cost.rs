@@ -44,7 +44,7 @@ fn stopped(name: &str, usage_limit: Option<bool>, resets_at: Option<u64>) -> (St
 type Used = (&'static str, Option<u64>, [u64; 2], Option<u64>, u64);
 
 /// The usage report of `name`'s run started at event `run`, for the
-/// models `used`, each named in the event's text.
+/// models `used`, each given in the event's text.
 fn used(name: &str, run: u64, used: &[Used]) -> (Structure, TextPart) {
     let models = used
         .iter()

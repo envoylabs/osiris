@@ -71,11 +71,11 @@ fn a_threshold_argument_names_a_window_and_a_share() {
     );
     assert_eq!(
         threshold_arg("five_hour"),
-        Err("`five_hour` names no share: write <window>=<N%>, as five_hour=90%".to_owned())
+        Err("`five_hour` gives no share: write <window>=<N%>, as five_hour=90%".to_owned())
     );
     assert_eq!(
         threshold_arg("=90%"),
-        Err("`=90%` names no window: write <window>=<N%>, as five_hour=90%".to_owned())
+        Err("`=90%` gives no window: write <window>=<N%>, as five_hour=90%".to_owned())
     );
     assert!(threshold_arg("five_hour=90").is_err());
 }

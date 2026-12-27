@@ -90,7 +90,7 @@ enum Reading {
 }
 
 /// The words of `command` as a shell would pass them to the program it
-/// names, when the command is one plain command.
+/// runs, when the command is one plain command.
 pub fn words(command: &str) -> Result<Vec<String>, Unreadable> {
     let out: Vec<String> = commands_read(command, Reading::Plain)?
         .into_iter()
@@ -110,7 +110,7 @@ pub fn words(command: &str) -> Result<Vec<String>, Unreadable> {
 /// quotes, with the variables set in front of a command left off, and a
 /// command that wraps another in a shell (`bash -lc '...'`) read as the
 /// commands inside it. A quoted word is one word, whatever it holds, so
-/// a commit message that names a command runs nothing. A line with a
+/// a commit message that holds a command runs nothing. A line with a
 /// quote left open runs nothing, and gives none. It runs and expands
 /// nothing: a `$` is kept as it is written.
 pub fn commands(line: &str) -> Vec<Vec<String>> {
@@ -308,8 +308,8 @@ fn step(mode: Mode, c: char, reading: Reading) -> Result<(Mode, [Option<Mark>; 2
 
 /// The name a word sets, when the word has the form of a shell
 /// assignment (`NAME=value`). The reader has taken the quotes off by
-/// now, so a quoted word of this form is refused too: it would name a
-/// program no role is allowed.
+/// now, so a quoted word of this form is refused too: it would be the
+/// name of a program no role is allowed.
 fn assigned(word: &str) -> Option<&str> {
     let (name, _) = word.split_once('=')?;
     let first = name.chars().next()?;

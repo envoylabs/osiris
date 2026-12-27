@@ -169,7 +169,7 @@ pub fn view(
 
 fn last_changed(change: Option<&LastChange>) -> String {
     match change {
-        None => "last changed: git names no commit".into(),
+        None => "last changed: git gives no commit".into(),
         Some(LastChange {
             commit,
             item: Some(item),

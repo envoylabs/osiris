@@ -334,7 +334,7 @@ struct Closing {
 /// The phase's work put on the main line, or found there. Left to the
 /// git server (`merge_on_close = false`), the closing merge is looked
 /// for on the main line; otherwise it is made here, and `merged_at`,
-/// which names a merge made elsewhere, is refused.
+/// which refers to a merge made elsewhere, is refused.
 fn closing_of(
     p: &Project,
     l: &Loaded,
@@ -374,7 +374,7 @@ fn closing_of(
 /// `named`, the phase's branch, into `main` is made here.
 fn merged_at_made_here(named: &str, main: &str) -> String {
     format!(
-        "refused: --merged-at names a merge made elsewhere, and this project's \
+        "refused: --merged-at refers to a merge made elsewhere, and this project's \
          closing merge is made here (merge_on_close = true)\n  \
          next: `ris phase close` merges {named} into {main}"
     )
@@ -390,7 +390,7 @@ fn made_elsewhere(phase: PhaseId, main: &str, on: &ris::onmain::OnMain) -> Strin
 }
 
 /// The refusal of a close whose `branch`'s work is not found on `main`,
-/// with how to put it there and how to name a merge not recognised.
+/// with how to put it there and how to give a merge not recognised.
 fn not_on_main(phase: PhaseId, branch: &str, main: &str) -> String {
     format!(
         "refused: {branch}'s work is not on {main} in this repository, so {phase} stays open \
@@ -398,7 +398,7 @@ fn not_on_main(phase: PhaseId, branch: &str, main: &str) -> String {
          next: push {branch}, have it merged into {main} on the server, pull {main}, \
          then `ris phase close` again\n  \
          next: for a merge this does not recognise (one resolved by hand on the server), \
-         `ris phase close --merged-at <commit>` names the commit on {main} that carries the work"
+         `ris phase close --merged-at <commit>` gives the commit on {main} that carries the work"
     )
 }
 
@@ -422,7 +422,7 @@ fn drop_merged_branch(p: &Project, closing: Closing) -> String {
 /// `named`, on the local main line as it stands, and refuse when it is
 /// not there, so the phase stays open to take whatever the server's
 /// build or review still asks for. `merged_at` is the commit the person
-/// names as carrying the work, for a merge this cannot recognise;
+/// gives as carrying the work, for a merge this cannot recognise;
 /// `merged` is the commits of the phase's merged items, oldest first.
 /// Nothing is fetched, pushed or merged here.
 fn merged_elsewhere(
@@ -441,7 +441,7 @@ fn merged_elsewhere(
         let on = ris::onmain::named(&p.root, &main, name).map_err(|why| {
             CliError::Other(format!(
                 "refused: {why}, so {phase} stays open\n  \
-                 next: name the commit on {main} that carries {phase}'s work; \
+                 next: give the commit on {main} that carries {phase}'s work; \
                  `git log --first-parent {main}` lists them"
             ))
         })?;
@@ -459,7 +459,7 @@ fn merged_elsewhere(
         return Err(CliError::Other(format!(
             "refused: {phase}'s branch {named} is not in this repository, so its work cannot be \
              looked for on {main}, and {phase} stays open\n  \
-             next: `ris phase close --merged-at <commit>` names the commit on {main} that carries it"
+             next: `ris phase close --merged-at <commit>` gives the commit on {main} that carries it"
         )));
     } else if here == main {
         return Ok(Closing {

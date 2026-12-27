@@ -51,7 +51,7 @@ pub fn place_at<'a>(places: &'a [Place], place: usize, drawn: &str) -> Result<&'
 
 /// The numbered `place` of the places of `drawn` ([`place_at`]), for a
 /// finding there. Refused too where the phase changed the place's file
-/// and `about` names no phase item: such a finding bears on the phase's
+/// and `about` cites no phase item: such a finding bears on the phase's
 /// work.
 pub fn finding_at<'a>(
     places: &'a [Place],

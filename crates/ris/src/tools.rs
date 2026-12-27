@@ -83,7 +83,7 @@ impl ToolsConfig {
         }
     }
 
-    /// The tool called `name`, or why there is none: the error names
+    /// The tool called `name`, or why there is none: the error lists
     /// every tool there is, so the caller can pick one.
     pub fn named(&self, name: &str) -> Result<&ToolConfig, CliError> {
         self.tools.get(name).ok_or_else(|| CliError::Next {
@@ -139,7 +139,7 @@ pub enum Held {
 }
 
 impl Held {
-    /// The branch, as git names it.
+    /// The branch, as git calls it.
     pub fn branch(&self) -> &str {
         match self {
             Self::Landing(branch) | Self::CheckedOut(branch) | Self::Elsewhere(branch) => branch,

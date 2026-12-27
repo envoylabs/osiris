@@ -63,7 +63,7 @@ fn only_an_auditor_records_the_reading_of_a_decision() {
         assert!(forbidden_by_role(&p, &wren, command).is_ok());
     }
     // A point failed comes with the finding, and the finding with a
-    // point; a word that names no point is refused with the names.
+    // point; a word that is no point is refused with the names.
     for typed in [
         &["ris", "decision", "read", "D-1", "--fails", "one-thing"][..],
         &["ris", "decision", "read", "D-1", "--finding", "unclear"][..],

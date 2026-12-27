@@ -221,7 +221,7 @@ pub fn phase_state(
 /// `ris summary`: the review view, one picture of the open phase. Its
 /// goal, its items counted by state, and the graph: the phase's items with their
 /// states, what they wait on, and the open decisions attached to any of
-/// those. What is left out is counted in a footer that names the
+/// those. What is left out is counted in a footer that gives the
 /// command showing it. With no phase open it says so and how to open
 /// one.
 ///

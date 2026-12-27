@@ -125,7 +125,7 @@ fn resume(seats: Vec<AgentName>, actor: Actor) -> Command {
 /// process alive, no checks or merge of a seat's running, no latest run
 /// stopped, the process of every merge in the line alive, no check
 /// that runs after merges, the look at the start of the epoch, and no
-/// seat holding back near its usage limit. A test names only the
+/// seat holding back near its usage limit. A test gives only the
 /// answers it is about, and takes the rest from here (`..QUIET`).
 const QUIET: Looks<'static> = Looks {
     alive: &|_| true,

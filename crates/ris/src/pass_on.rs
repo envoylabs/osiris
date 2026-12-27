@@ -4,7 +4,7 @@
 //! limit resets further off than `[runner] pass_on_after` says to wait,
 //! or at a time its tool did not give. A limit belongs to an account
 //! with a tool and not to a seat, so the seat that takes the item is in
-//! practice one on another tool; no list names who may, and any seat of
+//! practice one on another tool; no list says who may, and any seat of
 //! the item's role claims it as it claims any item.
 //!
 //! The process that ran the agent (`ris seat start`) passes the item on

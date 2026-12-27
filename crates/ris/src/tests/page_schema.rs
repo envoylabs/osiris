@@ -2,7 +2,7 @@
 //! closed, and a page's document held to it. The schema leaves objects
 //! open, so that a client holding an older copy accepts a newer `ris`
 //! of the same format; here the copy is this build's own, so a key the
-//! schema does not name is a key some output has and no type declares,
+//! schema does not list is a key some output has and no type declares,
 //! and validation fails on it.
 //!
 //! The library's tests and the process tests (`tests/common`) both
@@ -18,7 +18,7 @@ pub(crate) fn closed_schema() -> Value {
     closed(serde_json::from_str(&text).expect("the schema is JSON"))
 }
 
-/// `v` with every object schema that names properties and says nothing
+/// `v` with every object schema that lists properties and says nothing
 /// of others given `additionalProperties: false`.
 fn closed(v: Value) -> Value {
     match v {
@@ -57,7 +57,7 @@ pub(crate) fn misfits(schema: &Value, def: &str, instance: &Value) -> Vec<String
 }
 
 /// Hold `document` to `$defs.<def>` of `schema`, a closed schema.
-/// Panics, naming what does not fit, when it does not.
+/// Panics, saying what does not fit, when it does not.
 fn validate_in(schema: &Value, def: &str, document: &Value) {
     let said = misfits(schema, def, document);
     assert!(
@@ -77,7 +77,7 @@ pub(crate) fn validate_page(page: &str, document: &Value) {
     validate_page_in(&closed_schema(), page, document)
 }
 
-/// Hold the data of the command `command` (as the schema names it,
+/// Hold the data of the command `command` (as the schema calls it,
 /// such as `summary` or `phase open`) to the committed schema, closed.
 pub(crate) fn validate_data(command: &str, data: &Value) {
     validate_in(

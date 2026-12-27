@@ -279,7 +279,7 @@ fn a_call_names_its_callee_and_the_module_imports_say_it_is_from() {
         [
             (4, "load", Some("./store")),
             (5, "readFileSync", Some("fs")),
-            // `this` outside any class names no type: not a call.
+            // `this` outside any class gives no type: not a call.
             (7, "helper", None),
         ]
     );
@@ -353,7 +353,7 @@ fn a_method_on_a_value_is_a_call_only_where_the_text_says_its_type() {
             // `self` and `Self` are the impl's type.
             (5, "App::step", None),
             (6, "App::step", None),
-            // A parameter's type, with the module its `use` line names:
+            // A parameter's type, with the module its `use` line gives:
             // another crate's, so not the repository's own `output`.
             (7, "Command::output", Some("std::process")),
             // A generic type is its own name: `Vec`, never `String`.

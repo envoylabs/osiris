@@ -101,7 +101,7 @@ fn the_seat_that_last_claimed_an_item_is_read_at_a_point_of_the_log() {
     assert_eq!(at(l.log.len(), 3), None);
 }
 
-/// Each role's refusal names its own next step: only an auditor is
+/// Each role's refusal gives its own next step: only an auditor is
 /// pointed at the review queue, only an advisor at what it may do.
 #[test]
 fn a_role_refusal_names_that_role_s_next_step() {
@@ -173,7 +173,7 @@ fn a_runs_mark_names_the_seat_whatever_ris_agent_says() {
     }
 }
 
-/// A mark naming no seat is refused, and is not passed over for
+/// A mark giving no seat is refused, and is not passed over for
 /// RIS_AGENT: the person's name is no seat's.
 #[test]
 fn a_mark_naming_no_seat_is_refused() {
@@ -208,7 +208,7 @@ fn with_no_mark_ris_agent_says_who_is_acting() {
     }
 }
 
-/// Unset, the refusal names RIS_AGENT, the person's way to act and the
+/// Unset, the refusal gives RIS_AGENT, the person's way to act and the
 /// configuration's seats, so whoever lost the variable can set it.
 #[test]
 fn an_unset_ris_agent_is_refused_naming_the_person_and_the_seats() {
@@ -225,7 +225,7 @@ fn an_unset_ris_agent_is_refused_naming_the_person_and_the_seats() {
 }
 
 /// A run is of one project: in another, which a seat's run reaches by
-/// leaving RIS_ROOT out or naming that project in it (as every test
+/// leaving RIS_ROOT out or giving that project in it (as every test
 /// that starts ris in its own scratch project does), RIS_AGENT says
 /// who is acting.
 #[test]
@@ -276,7 +276,7 @@ fn the_rules_send_a_seat_to_the_skill_on_writing_a_decision() {
     for part in [
         "One sentence that says what the person is asked to choose",
         "in the words the person would use for it",
-        "It cites no key, function, file, event, id, or part of an item",
+        "It holds no key, function, file, event, id, or part of an item",
         "One sentence that says what happens if it is chosen, from the person's side",
         "It says so where it is what happens today",
         "gives the command or the flag as the person would type it",
@@ -303,13 +303,13 @@ fn the_rules_send_a_seat_to_the_skill_on_writing_a_decision() {
             "an auditor's rules do not say: {part}"
         );
     }
-    // The rules name each point an auditor may fail a decision on, as
+    // The rules list each point an auditor may fail a decision on, as
     // the command takes it.
     for point in ris_core::standard::ReaderPoint::ALL {
         let named = format!("`{}`", point.name());
         assert!(
             auditor.contains(&named),
-            "an auditor's rules do not name {named}"
+            "an auditor's rules do not list {named}"
         );
     }
 }

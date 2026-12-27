@@ -280,13 +280,13 @@
     }
   };
 
-  // The page's address names the view shown as `#view=NAME`, a fragment
+  // The page's address gives the view shown as `#view=NAME`, a fragment
   // that is no element's id. Set to one that is, the browser scrolls to
   // that element and moves the focus to it, or to the body when it
   // cannot take the focus. A view may keep more of its own after it,
   // each part as `&KEY=VALUE` (the Decisions view keeps the decision it
   // shows), and changing the view keeps those parts. An address that
-  // names no view is the view the page was written to open on.
+  // gives no view is the view the page was written to open on.
   var ADDRESS = "#view=";
   var written = document.body.getAttribute("data-view");
   var named = function (hash) {
@@ -357,7 +357,7 @@
     if (named(where.hash) !== shown) { show(named(where.hash), false); }
   });
 
-  // The page opens on the view its address names, and with none named
+  // The page opens on the view its address gives, and with none given
   // on the one it was written to open on.
   show(named(where.hash), false);
 
