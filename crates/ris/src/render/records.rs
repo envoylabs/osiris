@@ -6,7 +6,7 @@
 use ris_core::ids::{Actor, EvidenceId};
 
 use super::{Output, show, show_evidence};
-use crate::evidence::named_start;
+use crate::evidence::{Starting, named_start, starting};
 use crate::project::Loaded;
 use crate::schema;
 use crate::style::Styling;
@@ -39,17 +39,16 @@ pub fn record(
 }
 
 /// The one of `evidence` whose hash begins with `hex`, by its whole id,
-/// as `ris show` gives it; none where none or more than one does.
+/// as `ris show` gives it; none where none or more than one does
+/// ([`starting`], which says how this differs from `ris show`).
 fn stored(evidence: &[(EvidenceId, Vec<u8>)], hex: &str) -> Option<(String, Output)> {
-    match evidence
+    let Starting::One(named) = starting(evidence.iter().map(|(id, _)| *id), hex) else {
+        return None;
+    };
+    evidence
         .iter()
-        .filter(|(id, _)| id.0.to_hex().starts_with(hex))
-        .collect::<Vec<_>>()
-        .as_slice()
-    {
-        [(id, bytes)] => Some((id.to_string(), show_evidence(*id, bytes))),
-        _ => None,
-    }
+        .find(|(id, _)| *id == named)
+        .map(|(id, bytes)| (id.to_string(), show_evidence(*id, bytes)))
 }
 
 #[cfg(test)]

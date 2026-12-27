@@ -23,6 +23,20 @@ fn an_id_names_evidence_by_the_start_of_its_hash() {
     }
 }
 
+/// A start names the one id whose hash begins with it; with none or
+/// several, it names none and says how many.
+#[test]
+fn a_start_names_one_of_some_ids_only_where_one_has_it() {
+    let id = |hex: &str| EvidenceId(Hash::from_hex(&hex.repeat(32)).unwrap());
+    let ids = [id("ab"), id("ac"), id("b1")];
+    assert_eq!(starting(ids, "ab"), Starting::One(id("ab")));
+    assert_eq!(starting(ids, "b1b1b1b1"), Starting::One(id("b1")));
+    assert_eq!(starting(ids, "a"), Starting::Many(2));
+    assert_eq!(starting(ids, ""), Starting::Many(3));
+    assert_eq!(starting(ids, "c"), Starting::None);
+    assert_eq!(starting([], "ab"), Starting::None);
+}
+
 #[test]
 fn a_blob_round_trips_and_is_named_by_its_hash() {
     let store = temp_store("round-trip");
