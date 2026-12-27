@@ -95,32 +95,23 @@ pub fn lookup(latest: &Latest<Held>, asked: &str) -> String {
     serde_json::to_string(&answered).expect("the answer serialises")
 }
 
-/// The evidence the window's views name: that of each failed run of a
-/// check in the open phase, on one of its items or after one of its
-/// merges, as the Progress view lists them. Each once, in the order of
-/// its first run. None with no phase open.
+/// The evidence the window can open, each once: that of each failed run
+/// the Progress view lists (`crate::render::failed_runs`), in the order
+/// it lists them, and then that of each failed run of a check after the
+/// open phase's merges, oldest first. None with no phase open.
 pub fn evidence_shown(l: &Loaded) -> Vec<EvidenceId> {
-    let Some(open) = l.state.open_phase().map(|p| p.id) else {
-        return Vec::new();
-    };
-    let on_items = l
-        .state
-        .items
-        .values()
-        .filter(|i| i.phase == Some(open))
-        .flat_map(|i| i.check_runs.iter().map(|r| (r.at, r.passed, r.evidence)));
     let after_merges = l
         .state
-        .phase_checks
-        .get(&open)
+        .open_phase()
+        .and_then(|p| l.state.phase_checks.get(&p.id))
         .into_iter()
         .flatten()
-        .map(|r| (r.at, r.passed, r.evidence));
-    on_items
+        .filter(|r| !r.passed)
+        .map(|r| r.evidence);
+    crate::render::failed_runs(l)
+        .into_iter()
+        .map(|run| run.evidence)
         .chain(after_merges)
-        .filter(|(_, passed, _)| !passed)
-        .sorted_by_key(|(at, ..)| *at)
-        .map(|(.., evidence)| evidence)
         .unique()
         .collect()
 }

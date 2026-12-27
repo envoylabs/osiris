@@ -47,12 +47,7 @@ pub fn progress(
 ) -> schema::Progress {
     let open = l.state.open_phase();
     let scope = Scope::Open(open.map(|p| p.id));
-    let items: Vec<&Item> = l
-        .state
-        .items
-        .values()
-        .filter(|i| scope.item(i) && !i.state.is_withdrawn())
-        .collect();
+    let items = listed(l, scope);
     schema::Progress {
         phase: open.map(|p| phase_head(l, p)),
         phase_state: phase_state(
@@ -162,6 +157,24 @@ pub(crate) fn goal_start(goal: &str) -> String {
         .find(|&(n, c)| c == '.' && goal[n + 1..].starts_with(char::is_whitespace))
         .map_or(goal.len(), |(n, _)| n + 1);
     crate::graph::cut(goal[..end].trim(), GOAL_START)
+}
+
+/// The items of `scope` the document lists: those neither superseded
+/// nor retired.
+fn listed(l: &Loaded, scope: Scope) -> Vec<&Item> {
+    l.state
+        .items
+        .values()
+        .filter(|i| scope.item(i) && !i.state.is_withdrawn())
+        .collect()
+}
+
+/// The failed runs the document of `l` lists ([`progress`]'s
+/// `failed_checks`), for what has to hold what the page writes of them:
+/// the window keeps the evidence of each (`crate::records`).
+pub fn failed_runs(l: &Loaded) -> Vec<schema::FailedRun> {
+    let scope = Scope::Open(l.state.open_phase().map(|p| p.id));
+    failed_checks(l, &listed(l, scope))
 }
 
 /// Every failed run of a check on `items`, newest first, each saying

@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use itertools::Itertools;
 use ris_core::command::{Command, Tag};
 use ris_core::ids::{Actor, CheckId, EvidenceId, Hash, ItemId};
 use serde_json::{Value, json};
@@ -12,9 +13,9 @@ use serde_json::{Value, json};
 use super::{evidence_shown, held, lookup, unread};
 use crate::page_schema::validate_page;
 use crate::progress::{Followed, Latest};
-use crate::render::show;
+use crate::render::{progress, show};
 use crate::style::Styling;
-use crate::written::{add, after, claim, loaded, open};
+use crate::written::{add, after, claim, done, loaded, never_run, open, retire};
 
 /// What the page follows of records read at the time 7 from a log with
 /// the item I-1 is when they were read, and not the records; a look that
@@ -83,6 +84,38 @@ fn the_evidence_of_each_failed_run_in_the_open_phase_once() {
         ran(1, "test", false, 3),
     ]);
     assert_eq!(evidence_shown(&l), [evidence(3), evidence(5)]);
+}
+
+/// The evidence the window holds is that of the failed runs the Progress
+/// view's document lists, and no other: on a log with a failed run on an
+/// item since retired, which the view leaves out, and none after a merge.
+#[test]
+fn the_evidence_held_is_that_of_the_failed_runs_the_progress_view_lists() {
+    let l = loaded([
+        open("the work"),
+        add("Build the thing.", Tag::Open),
+        add("And the other.", Tag::Open),
+        add("Given up.", Tag::Open),
+        claim(1, "finch"),
+        claim(2, "wren"),
+        claim(3, "finch"),
+        ran(1, "build", false, 3),
+        ran(1, "build", true, 4),
+        ran(2, "test", false, 5),
+        ran(3, "build", false, 7),
+        done(3, "finch"),
+        retire(3, "not wanted"),
+    ]);
+    let reads = never_run(&l, &[]);
+    let doc = progress(&l, &reads.running, reads.seats, reads.reviewed, &[], 0);
+    let listed: Vec<EvidenceId> = doc
+        .failed_checks
+        .iter()
+        .map(|f| f.evidence)
+        .unique()
+        .collect();
+    assert_eq!(listed, [evidence(5), evidence(3)]);
+    assert_eq!(evidence_shown(&l), listed);
 }
 
 #[test]

@@ -36,7 +36,7 @@ mod work;
 
 pub use backlog::backlog;
 pub use decisions::decisions;
-pub use progress::{GOAL_START, PROGRESS_EVENTS, progress, progress_page};
+pub use progress::{GOAL_START, PROGRESS_EVENTS, failed_runs, progress, progress_page};
 pub use records::record;
 pub use report::{Tally, report, report_data, tally};
 pub use show::{show, show_evidence};
