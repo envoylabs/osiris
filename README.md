@@ -53,7 +53,7 @@ merge can still leave checks to run and phase reviews for the auditor.
 If a seat stops mid-item, use `ris status` to see what it holds and
 `ris logs <seat>` to read its last run. A seat stopped on a usage
 limit is started again by itself once the limit resets, where its tool
-says when as a time that names one instant; `ris status` says when.
+says when as a time that gives one instant; `ris status` says when.
 Otherwise run `ris up <seat>` after the limit resets. The seat resumes
 its item in the same worktree. A seat whose agent tool could not reach
 its service is started again by itself too, a minute later and then at

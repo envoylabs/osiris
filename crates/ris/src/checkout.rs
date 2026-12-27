@@ -56,7 +56,7 @@ fn own_link(root: &Path, dir: &Path) -> Result<(), String> {
     let named = std::fs::read_to_string(&dot_git)
         .ok()
         .and_then(|text| gitdir_of(&text).map(|to| dir.join(to)))
-        .ok_or_else(|| refused("names no git directory".to_owned()))?;
+        .ok_or_else(|| refused("gives no git directory".to_owned()))?;
     let common = crate::git::git(
         root,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],

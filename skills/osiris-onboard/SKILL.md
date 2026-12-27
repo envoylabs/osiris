@@ -21,7 +21,7 @@ rules hold throughout:
 2. In the repository root, if there is no `.osiris/`, run
    `ris init --local`. Then `git status --porcelain` must print
    nothing; if it prints anything, stop and tell the person. Show them
-   the editable project source named in the first line of
+   the editable project source given in the first line of
    `.osiris/OSIRIS.md` when present. A new local setup starts with
    rules in `.osiris/project-rules.md`. They can add, edit or cut rules
    and render the file again with the command in that first line.
@@ -45,7 +45,7 @@ rules hold throughout:
      denylist would refuse, under a heading of its own (`## Constraints
      on this project`), and show it to them. Once they approve, it goes
      into the project's own part of the rules, so every seat has it with
-     its rules on every run: append it to the source named on the first
+     its rules on every run: append it to the source given on the first
      line of the rules file the seats read (`.osiris/project-rules.md`
      for a project set up with `--local`, the file `ris rules --render`
      reads, such as `docs/project-rules.md`, for one that commits its
@@ -55,13 +55,13 @@ rules hold throughout:
      whatever was written there.
    - The answer does not change what `ris` does by itself. Where a
      constraint needs a setting (a host the seats must not reach, a path
-     they must not write), name the setting in `.osiris/config.toml` for
+     they must not write), state the setting in `.osiris/config.toml` for
      the person to make, and make none yourself.
 5. Draft the harness in `.osiris/config.toml` for the person to
    approve: an `[agents.<name>]` table per seat (pseudonyms, never a
    real name; one lead and one auditor at least, builders as wanted;
    `role`, `runner` (`claude` or `codex`, the agent tool that runs the
-   seat), and `model` if they name one), and the `[runner]` lines the
+   seat), and `model` if they give one), and the `[runner]` lines the
    project needs (`write` for the build tool's cache, `[runner.allow]`
    for its build and test commands, by role or as `write` for every
    writing seat). A seat on `codex` reads files with shell commands and
@@ -112,7 +112,7 @@ twice:
 
 Leave out any item or decision already there, however it is worded. If
 a recorded decision looks stale, do not record it again: draft an open
-question that names it (`Revisit D-2: ...`) and let the person decide.
+question that cites it (`Revisit D-2: ...`) and let the person decide.
 `ris import` refuses an item goal or decision question that matches
 one in the log exactly, but a reworded duplicate gets past it; reading
 the log is the real check.
@@ -131,7 +131,7 @@ checks = ["test"]             # optional: absent means every check in
 depends = ["I-3"]             # earlier keys in this file, or existing ids
 reworks = "I-2"               # optional: the merged item whose work it
                               # corrects; or: no_rework = true, where its
-                              # goal names a finding (M-n) about merged
+                              # goal cites a finding (M-n) about merged
                               # work and it corrects none
 
 [[decision]]
@@ -152,7 +152,7 @@ rationale = "Why it is open and why you recommend that option, citing the docume
 - Decisions: only ones the project has actually made and written down,
   or the person tells you. Never invent a standing decision; a guess
   recorded as decided is worse than none.
-- Open questions: a question the documents name as open, or that you
+- Open questions: a question the documents give as open, or that you
   find undecided and that blocks or shapes outstanding work, goes in
   without an answer. It is raised as a substantive decision and waits
   for the person. When unsure whether something was decided, import it
@@ -164,8 +164,8 @@ rationale = "Why it is open and why you recommend that option, citing the docume
 ## 6. Check, show, import
 
 1. `ris import --dry-run .osiris/import.toml`. Fix every problem it
-   names; it never echoes the text that tripped the scan, so look at
-   the field it names.
+   lists; it never echoes the text that tripped the scan, so look at
+   the field it gives.
 2. Show the person a summary: the items with their checks and
    dependencies, and each decision with its source. Wait for approval;
    change what they ask.

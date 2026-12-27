@@ -340,7 +340,7 @@ fn file_line(at: &str) -> Result<(&str, u32), CliError> {
         .filter(|(path, _)| !path.is_empty())
         .ok_or_else(|| {
             CliError::Other(format!(
-                "`{at}` is not a file and a line\n  next: name them as <path>:<line>, \
+                "`{at}` is not a file and a line\n  next: give them as <path>:<line>, \
                  such as src/main.rs:12"
             ))
         })

@@ -1425,7 +1425,7 @@ pub fn range(p: &Project, l: &Loaded, phase: Option<PhaseId>) -> Result<Range, C
     let phase = match phase {
         Some(id) => Some(l.state.phases.get(&id).ok_or_else(|| {
             CliError::Other(format!(
-                "no phase {id}\n  next: `ris report` names the phases"
+                "no phase {id}\n  next: `ris report` lists the phases"
             ))
         })?),
         None => l

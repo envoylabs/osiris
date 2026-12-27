@@ -157,7 +157,7 @@ pub fn stage(root: &Path, cfg: &InstallConfig, commit: &str) -> Result<Staged, C
         let name = paths
             .to
             .file_name()
-            .ok_or_else(|| "`to` names no file".to_owned())?
+            .ok_or_else(|| "`to` gives no file".to_owned())?
             .to_string_lossy();
         let staged = parent.join(format!(".{name}.ris-install"));
         fs::copy(&artifact, &staged).map_err(|e| format!("copying the built program: {e}"))?;

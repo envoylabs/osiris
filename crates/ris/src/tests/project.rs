@@ -276,10 +276,10 @@ fn the_rules_send_a_seat_to_the_skill_on_writing_a_decision() {
     for part in [
         "One sentence that says what the person is asked to choose",
         "in the words the person would use for it",
-        "It names no key, function, file, event, id, or part of an item",
+        "It cites no key, function, file, event, id, or part of an item",
         "One sentence that says what happens if it is chosen, from the person's side",
         "It says so where it is what happens today",
-        "names the command or the flag as the person would type it",
+        "gives the command or the flag as the person would type it",
         "No general word stands in for the thing itself",
         "Where you find two questions, they are two decisions",
         "A change that is already merged and needed the person's say is put as that, by itself",

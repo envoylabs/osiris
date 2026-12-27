@@ -62,7 +62,7 @@ pub fn finding_at<'a>(
     let entry = place_at(places, place, drawn)?;
     if entry.changed && about.is_none() {
         return Err(CliError::Other(
-            "a finding in the change set needs --about I-n naming the phase item it bears on"
+            "a finding in the change set needs --about I-n citing the phase item it bears on"
                 .into(),
         ));
     }

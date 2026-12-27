@@ -228,7 +228,7 @@ enum Cmd {
     },
     /// List the skills osiris ships, or with a name print that skill.
     /// Reads no state, so it runs anywhere and for every role. Not
-    /// listed in help: the rules name it.
+    /// listed in help: the rules give it.
     #[command(hide = true)]
     Skill {
         /// The skill to print; every skill is listed when none is named.
@@ -391,7 +391,7 @@ enum Cmd {
     /// List the project's tools, declared in .osiris/tools.toml, or run
     /// one by name in your worktree and print what it printed. An
     /// auditor and an advisor run only a tool declared `reads_only`. Not
-    /// listed in help: the rules name it.
+    /// listed in help: the rules give it.
     #[command(hide = true)]
     Tool {
         /// The tool to run; every tool is listed when none is named.
@@ -517,14 +517,14 @@ enum Cmd {
     Status,
     /// Scan the files git tracks or would pick up (or the given paths,
     /// tracked or not) as `ris merge` scans a commit: exit 2 on a hit,
-    /// naming the place and never the text. Scanning no files is an
+    /// giving the place and never the text. Scanning no files is an
     /// error, not a clean result.
     Scan { paths: Vec<String> },
     /// Verify the chain and print the head.
     Verify,
     /// Print the JSON Schema of the `--json` contract: the envelope,
     /// the error, and every command's data. Not listed in help, which
-    /// must fit one screen: `docs/json.md` names it for the clients
+    /// must fit one screen: `docs/json.md` cites it for the clients
     /// that validate against it.
     #[command(hide = true)]
     Schema,
@@ -538,7 +538,7 @@ enum Cmd {
     /// file into the open phase. The whole file is validated first; see `ris import
     /// --help` and the onboarding skill for the format. Not listed in
     /// help, which must fit one screen: it is run once, when a project
-    /// is onboarded, and the onboarding skill and the rules name it.
+    /// is onboarded, and the onboarding skill and the rules give it.
     #[command(hide = true)]
     Import {
         file: PathBuf,
@@ -812,7 +812,7 @@ enum ActionCmd {
 #[derive(Subcommand)]
 enum SeatCmd {
     /// Add a seat: a durable pseudonym, never a real person's name. Its
-    /// binding names its runner, `claude` where none is given. The
+    /// binding gives its runner, `claude` where none is given. The
     /// person's only.
     Add {
         name: String,
@@ -878,7 +878,7 @@ enum SeatCmd {
         lists: ListFlags,
     },
     /// Write the default runner (the first runner ris knows) into every
-    /// seat's binding that names no runner, which is how such a binding
+    /// seat's binding that gives no runner, which is how such a binding
     /// is read; no other line changes. The person's only.
     NameRunners,
     /// Start a seat's agent unattended through the runner, in its own
@@ -1005,12 +1005,12 @@ struct ItemAdd {
     carries: Vec<DecisionId>,
     /// The merged item whose work this one corrects: for an item raised
     /// to fix merged work, from a finding or found in old code (`ris
-    /// item changed` names the item that last changed a line). It holds
-    /// nothing back. An item whose goal names a finding about an item
+    /// item changed` gives the item that last changed a line). It holds
+    /// nothing back. An item whose goal cites a finding about an item
     /// that has merged is refused without this or --no-rework.
     #[arg(long)]
     reworks: Option<ItemId>,
-    /// The goal names a finding about an item that has merged, and this
+    /// The goal cites a finding about an item that has merged, and this
     /// item does not correct that item's work.
     #[arg(long, conflicts_with = "reworks")]
     no_rework: bool,
@@ -1088,7 +1088,7 @@ struct DecisionFollowed {
 struct DecisionRead {
     decision: DecisionId,
     /// A point the decision fails, by its name, as in `--fails
-    /// one-thing`; a word that names no point is refused with every
+    /// one-thing`; a word that is no point's name is refused with every
     /// name and what it says. Repeatable. With none, the decision
     /// passed.
     #[arg(long = "fails", value_name = "POINT", requires = "finding")]

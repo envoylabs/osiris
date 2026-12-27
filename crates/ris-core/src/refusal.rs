@@ -293,7 +293,7 @@ impl Refusal {
                      why, and `ris ready` lists what to take"
                 ),
                 ("superseded", _) => format!(
-                    "nothing to do: {item} was replaced; `ris show {item}` names the item that \
+                    "nothing to do: {item} was replaced; `ris show {item}` gives the item that \
                      replaced it"
                 ),
                 ("merged", CommandKind::Retire) => format!(
@@ -360,7 +360,7 @@ impl Refusal {
             }
             Self::AlreadyAudited { .. } => "take the next item in `ris audit`".into(),
             Self::NotTheRaiser(d) => {
-                format!("ask its raiser to explain it: `ris show {d}` names them")
+                format!("ask its raiser to explain it: `ris show {d}` says who raised it")
             }
             Self::ThinExplanation(_) => {
                 "give --summary, --reason, and a --pro or --con for every option".into()
@@ -379,7 +379,7 @@ impl Refusal {
                 )
             }
             Self::RewriteIsForTheRaiser(d) => {
-                format!("leave it to its raiser: `ris show {d}` names them")
+                format!("leave it to its raiser: `ris show {d}` says who raised it")
             }
             Self::ReadIsOfASeatsDecision(_) => {
                 "leave it: what the person writes for themselves is held to no standard".into()
@@ -388,10 +388,10 @@ impl Refusal {
                 "another auditor reads it; take the next decision in `ris audit`".into()
             }
             Self::NoCaseToRead(d) => {
-                format!("read it once its raiser has attached the case: `ris show {d}` names them")
+                format!("read it once its raiser has attached the case: `ris show {d}` says who raised it")
             }
             Self::FailedReadingNamesNoPoint(d) => format!(
-                "name each point it fails: `ris decision read {d} --fails <point> --finding \
+                "give each point it fails: `ris decision read {d} --fails <point> --finding \
                  \"<what to change>\"`"
             ),
             Self::SeatPaused(seat) => {
@@ -424,7 +424,7 @@ impl Refusal {
                 "raise it with the person, who runs `ris item supersede`".into()
             }
             Self::NotAReplacement { .. } => {
-                "name an item that is not this one, not superseded and not waiting on this one; \
+                "give an item that is not this one, not superseded and not waiting on this one; \
                  add one with `ris item add`"
                     .into()
             }
@@ -437,7 +437,7 @@ impl Refusal {
             }
             Self::AlreadyInOpenPhase(_) => "nothing to do; `ris ready` offers it".into(),
             Self::PhaseIsClosed(_) => {
-                "name the open phase, a later one by its number, or `none`".into()
+                "give the open phase, a later one by its number, or `none`".into()
             }
             Self::AlreadyTagged { item, .. } => format!("nothing to do; `ris show {item}`"),
             Self::ScopeIsForThePerson(item) => {
@@ -461,7 +461,7 @@ impl Refusal {
                  (`ris item retire-request {item} --refuse`)"
             ),
             Self::RetireNeedsReason => "say why with --reason \"<why>\"".into(),
-            Self::NothingToRetire => "name the items: `ris item retire I-n [I-m ...]`".into(),
+            Self::NothingToRetire => "give the items: `ris item retire I-n [I-m ...]`".into(),
             Self::RetireWaitedOn { item, waiting } => format!(
                 "retire {} in the same command as {item}, or leave {item} in the work",
                 join(waiting)
@@ -502,9 +502,9 @@ impl Refusal {
                  names it with `ris item add --carries {d}`"
             ),
             Self::FollowUpNeedsReason(_) => {
-                "name the items with --item, or say why none is needed with --none --reason \"<why>\"".into()
+                "give the items with --item, or say why none is needed with --none --reason \"<why>\"".into()
             }
-            Self::UnknownPhase(_) => "`ris report` names the phases".into(),
+            Self::UnknownPhase(_) => "`ris report` lists the phases".into(),
             Self::PhaseNotClosed(phase) => {
                 format!("record {phase}'s push once it is closed and pushed")
             }
@@ -604,7 +604,7 @@ impl Refusal {
             }
             Self::NoCaseToRead(d) => format!("{d} has no case to read yet"),
             Self::FailedReadingNamesNoPoint(d) => {
-                format!("the reading fails {d} and names no point it fails")
+                format!("the reading fails {d} and gives no point it fails")
             }
             Self::SeatPaused(seat) => format!("{seat} is paused by the person"),
             Self::MergeWaitsForUp { seat, item } => format!(
@@ -719,7 +719,7 @@ impl Refusal {
                 format!("{d} is already followed up")
             }
             Self::FollowUpNeedsReason(d) => {
-                format!("{d}'s follow-up names no item and gives no reason")
+                format!("{d}'s follow-up cites no item and gives no reason")
             }
             Self::UnknownPhase(phase) => format!("no phase {phase}"),
             Self::PhaseNotClosed(phase) => {

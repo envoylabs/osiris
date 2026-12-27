@@ -79,7 +79,7 @@ code that read alike but state different facts, and would change for
 different reasons, are not copies, and joining them weaves two jobs
 into one part, which the rule on simple code refuses. Where one fact
 has to be written in two places (a contract and the code that fills
-it, a skill and the commands it names), a check holds the two in
+it, a skill and the commands it cites), a check holds the two in
 agreement, as `crates/ris/src/tests/main.rs` holds each skill to the
 commands that exist.
 
@@ -88,7 +88,7 @@ and is not changed afterwards. Mutation is the exception, and it is
 justified where it stands, every time. The justification is speed, and
 the speed is measured: the mutable form is measurably quicker than the
 immutable one, a benchmark kept in the repository shows it, and a
-comment at the place names the benchmark and what it measured. A
+comment at the place cites the benchmark and what it measured. A
 justification with no measurement is none. Scope is no justification:
 that a mutable value stays inside one function, or inside one closure,
 means nothing, since as much damage is done inside a closure as outside
@@ -121,7 +121,7 @@ Where an interface the code does not own demands a mutable reference in
 what the code must write (the standard library's formatting trait hands
 its implementer a mutable formatter; a handle on a child process must
 be mutable to be waited on or stopped), the place is in the shell, the
-code at the edge that talks to the outside. It carries a comment naming
+code at the edge that talks to the outside. It carries a comment stating
 the interface that demands it, and does no other mutation on the
 strength of it. The core has none.
 
@@ -135,7 +135,7 @@ directly above the declaration the place is part of:
 ```
 
 `crates/ris/tests/mutation.rs` reads the workspace's Rust source, tests
-included, and fails on a place with neither, and on a benchmark named
+included, and fails on a place with neither, and on a benchmark cited
 that is no file under a `benches` directory.
 
 To check the source during a change, run
@@ -173,11 +173,11 @@ never guessed from the words of a text: not from how an item's goal
 begins, nor from what a message says it is. Where the log does not hold
 the fact a check needs, the fix is to record it, as a flag on the
 command or a key on the event, and not to infer it from the text. An
-id named in a text, read out of it and then looked up in the log, is a
+id cited in a text, read out of it and then looked up in the log, is a
 recorded fact, and `ris` may decide by it: what the log holds for that
 id decides, not the words around it. What is refused is judging a
 thing by those other words, such as how a goal begins or what a message
-calls itself. For example, an add that refuses an item naming a finding
+calls itself. For example, an add that refuses an item citing a finding
 about a merged item with no reworks link goes by the kind the message
 was sent with and the state the log holds for the item it is about;
 matching goals that begin with "Fix" would be a guess, wrong both ways.
@@ -297,7 +297,7 @@ about = "times each test program's first and second start; arguments go to cargo
 runs = ["tools/test-starts.sh"]
 ```
 
-The `runs` line names the script, so a seat is refused the tool while
+The `runs` line gives the script, so a seat is refused the tool while
 its worktree holds `tools/test-starts.sh` other than the phase branch
 does: a change to the script, committed or not, runs through `ris tool`
 once it has merged, and not before. Without the line, ris checks

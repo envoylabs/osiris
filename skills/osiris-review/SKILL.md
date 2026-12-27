@@ -10,13 +10,13 @@ for some input or state. It reads and reports, and changes nothing.
 Code that works and could be said more simply is the simplify pass's
 (`ris skill osiris-simplify`), not a finding here.
 
-## 1. Name the change set
+## 1. Find the change set
 
 The change set is a range of commits, read with git. Whoever asked for
-the review names it. Where they did not:
+the review gives it. Where they did not:
 
 - A phase's whole change is its branch against the main line:
-  `git diff <main line>...phase/P-n`. `ris summary` names the open
+  `git diff <main line>...phase/P-n`. `ris summary` gives the open
   phase.
 - Your own change, before it is committed, is `git status` and
   `git diff HEAD`; once committed, `git show HEAD`.
@@ -35,7 +35,7 @@ Read the files in the order the last gives.
 
 A defect is measured against what the change was meant to do.
 
-- Each commit's message, and the item it names in its `Item:` trailer:
+- Each commit's message, and the item it cites in its `Item:` trailer:
   `ris show I-n` gives the item's goal, the decisions that touch it and
   its evidence.
 - The project's standing rules: the rules file you were given when you
@@ -65,7 +65,7 @@ of what code does. Look for:
   on the machine it runs on.
 - **The goal not met.** Something the item says the change delivers
   that the change does not.
-- **A standing rule broken.** Name the rule.
+- **A standing rule broken.** Cite the rule.
 
 ## 4. Check each before you report it
 

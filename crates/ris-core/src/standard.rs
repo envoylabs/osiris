@@ -51,7 +51,7 @@ impl Point {
         match self {
             Self::OneSentence => "the question is one sentence",
             Self::OneQuestion => "the question has one question mark at most",
-            Self::NoId => "the question and the options name no item and no decision by its id",
+            Self::NoId => "the question and the options cite no item and no decision by its id",
             Self::NoPath => "the question and the options hold no path of a file",
             Self::NoCodeName => "the question and the options hold no name from the code",
             Self::Today => "the summary of the case says what happens today, in that word",
@@ -110,7 +110,7 @@ impl ReaderPoint {
                  happens today."
             }
             Self::CommandsNamed => {
-                "Every command and flag an option adds or changes is named as typed, and no \
+                "Every command and flag an option adds or changes is given as typed, and no \
                  word like form, mechanism or shape stands for it."
             }
             Self::SummaryWalks => {

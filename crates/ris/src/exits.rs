@@ -141,7 +141,7 @@ pub fn files_to_scan(root: &Path, paths: &[String]) -> Result<Vec<String>, CliEr
             let path = root.join(p);
             if !path.exists() {
                 return Err(CliError::Other(format!(
-                    "{p}: no such file or directory\n  next: name a path relative to the repository root"
+                    "{p}: no such file or directory\n  next: give a path relative to the repository root"
                 )));
             }
             Ok(path

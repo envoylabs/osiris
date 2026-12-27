@@ -156,7 +156,7 @@ pub fn look(p: &Project) -> Result<(Look, Appended), CliError> {
         let look = Look {
             recorded: Vec::new(),
             not_read: Some(format!(
-                "{} has no upstream, and [push] names no remote and branch",
+                "{} has no upstream, and [push] gives no remote and branch",
                 p.config.main_line
             )),
         };

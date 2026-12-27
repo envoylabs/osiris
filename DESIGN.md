@@ -318,7 +318,7 @@ phase has one branch, and every item of the phase merges onto it.
   style, `type(scope): summary`, so a log scans at a glance, with the
   item's id as a trailer.
 - **Co-authorship is recorded by alias.** Each commit carries an
-  `Agent: <name>` trailer naming the seat that did the item, and merge
+  `Agent: <name>` trailer giving the seat that did the item, and merge
   refuses one that does not match the item's claimant. The alias is
   what a reader needs; the model behind a seat is in the seat's logged
   binding. Trailers that carry an email address are not used, so the
@@ -349,7 +349,7 @@ from them; it does not define them.
   osiris ships: the code review, the simplify pass and the security
   review. They are due when every item of the phase has merged, while
   there is still room in the phase to fix what they find: a finding
-  goes into the open phase as an item naming the item it corrects, and
+  goes into the open phase as an item citing the item it corrects, and
   an item that merges after a kind was recorded does not ask for that
   kind again. `ris audit --review <kind>` records one with the tip it
   read, and `ris phase close` asks for each review the configuration's
@@ -385,7 +385,7 @@ What audit adds to the harness:
   `ris done`, and takes its next item once this one has merged; merges
   never wait for the auditor's reading. A finding about work not yet merged is fixed by
   its author before the item lands; one about merged work is fixed
-  forward, by an item that names the work it reworks. A finding the
+  forward, by an item that cites the work it reworks. A finding the
   author disputes is queued for the person as a decision,
   inside the budget. Audit therefore costs agent time, and the person's
   only through disputed findings, which the budget caps.
@@ -601,7 +601,7 @@ Functional core, imperative shell; hexagonal between components.
   list of allowed commands, its seats are held by its sandbox (D-146)
   and, on top of it, by a hook osiris supplies that refuses a command
   outside the role's list.
-  A seat's binding names its runner, its model and its reasoning level,
+  A seat's binding gives its runner, its model and its reasoning level,
   and whether its tool loads the person's own setup for that tool
   (D-187), which it does by default. What osiris sets for a seat holds
   over the person's setup, and a seat whose setup would undo it is
@@ -819,7 +819,7 @@ What follows for the design:
   hosts it, so every free-text field (a rationale, a question, a
   claim's statement, a message) passes one point. There it is scanned for secret patterns and against a local
   denylist: the person's name and addresses, client names, the home
-  directory. A hit is a typed refusal that names the field and does not
+  directory. A hit is a typed refusal that gives the field and does not
   echo the match. The denylist is itself sensitive: it is local
   configuration and is never exported.
 - **Scanned again at the two exits:** the export of state, and each
@@ -914,7 +914,7 @@ Each claim above, and the test that would show it false:
   that stay paused across a phase's close, and resuming them after it,
   is how a phase closes and is not counted.
 - **Finality (principle 3):** every final claim has a falsifier, and
-  `verify all` on the current tree either passes or names the claims it
+  `verify all` on the current tree either passes or lists the claims it
   falsified. A final claim with no runnable falsifier is refused at
   review. Editing a final claim in place is impossible through the core
   (a test of the transition table), and, with the hash-chained log,
@@ -965,9 +965,9 @@ Each claim above, and the test that would show it false:
 - **The fold ignores text:** folding the log with every text part
   removed gives the same structural state as folding it whole.
 - **Removed text leaves the chain intact:** with one event's text and
-  salt deleted, the chain verifies, and verification names that event
-  as missing its text.
-- **Commits map to items:** every commit on a phase's branch names
+  salt deleted, the chain verifies, and verification says that event
+  is missing its text.
+- **Commits map to items:** every commit on a phase's branch cites
   exactly one item, and every done item has at least one commit there.
 - **Later merges cannot undo earlier ones:** a seeded item that
   reverts an earlier item's behaviour is refused at merge, by the

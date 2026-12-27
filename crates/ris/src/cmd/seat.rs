@@ -298,7 +298,7 @@ pub(crate) fn name_runners(p: &Project, actor: &Actor) -> Result<Output, CliErro
     let (out, seats) = ris::config::Config::with_runners_named(&text).map_err(config_refused)?;
     let runner = ris::adapter::default().name();
     let said = if seats.is_empty() {
-        "every seat's binding names its runner; nothing changed".to_owned()
+        "every seat's binding gives its runner; nothing changed".to_owned()
     } else {
         change_config(
             p,

@@ -690,7 +690,7 @@ impl Config {
             return Err("`worktrees` must contain {seat}, so no two seats share a path".into());
         }
         if c.push.remote.is_some() != c.push.branch.is_some() {
-            return Err("[push] names the remote-tracking branch with both \
+            return Err("[push] gives the remote-tracking branch with both \
                  remote and branch, or with neither for the main line's upstream"
                 .into());
         }
@@ -1415,7 +1415,7 @@ fn key_of(line: &str) -> Option<&str> {
 /// for the person.
 fn person_named(name: &str) -> Option<String> {
     (name == crate::project::PERSON)
-        .then(|| format!("`{name}` names the person in RIS_AGENT and cannot be a seat"))
+        .then(|| format!("`{name}` means the person in RIS_AGENT and cannot be a seat"))
 }
 
 /// The name of the repository whose main checkout is at `root`: the

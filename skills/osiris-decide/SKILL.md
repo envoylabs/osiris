@@ -41,8 +41,8 @@ One sentence that says what the person is asked to choose, as what
 `ris` or the project will then do, in the words the person would use
 for it.
 
-- It names a command or a flag as it is typed: ris down, ris status.
-- It names no key, function, file, event, id, or part of an item.
+- It gives a command or a flag as it is typed: ris down, ris status.
+- It cites no key, function, file, event, id, or part of an item.
   Those go in the case, with file and line.
 - A change that is already merged and needed the person's say is put
   as that, by itself: what was changed, who is touched by it, and
@@ -54,7 +54,7 @@ One sentence that says what happens if it is chosen, from the person's
 side.
 
 - It says so where it is what happens today.
-- An option that adds or changes a command names the command or the
+- An option that adds or changes a command gives the command or the
   flag as the person would type it, and says whether a command that
   exists behaves differently afterwards. A name the person has to read
   to judge the option is chosen now, and not left to whoever builds
@@ -80,10 +80,17 @@ and has four parts, in this order:
 4. What is not part of this decision, where the reader might think it
    is.
 
-Name each command, flag, file and setting as it would be typed. The
+Give each command, flag, file and setting as it would be typed. The
 case is where the key, the function and the id go, each with its file
 and line or its number, after the plain account and not in place of
 it.
+
+In the question, the options and the case alike, the verb "name" is
+kept for giving a thing its name. For the rest, use the word that
+fits: "state" or "say" for giving a fact, "specify" or "give" for
+supplying a value, "cite" or "reference" for pointing at an id, a file
+or a line, "list" for several, and "call" for the name a thing goes
+by.
 
 Each point for or against is one thing the person would weigh, said
 from their side: what they wait for, what they have to do, what stops
@@ -102,7 +109,7 @@ these, and says which:
 
 - the question is one sentence
 - the question has one question mark at most
-- the question and the options name no item and no decision by its id
+- the question and the options cite no item and no decision by its id
 - the question and the options hold no path of a file
 - the question and the options hold no name from the code
 - the summary of the case says what happens today, in that word
@@ -120,7 +127,7 @@ them:
 - The question can be answered by someone who has read nothing else.
 - Each option says what the person will see happen, and which one is
   what happens today.
-- Every command and flag an option adds or changes is named as typed,
+- Every command and flag an option adds or changes is given as typed,
   and no word like form, mechanism or shape stands for it.
 - The summary opens with what happened and what is asked, and walks
   through today and then each option from what is typed.
@@ -133,7 +140,7 @@ is shown as it was first raised and then as it is written by this
 procedure. The first form of each fails the checklist; the second
 passes it.
 
-### A question that names keys and items, and asks two things
+### A question that cites keys and items, and asks two things
 
 As first raised:
 
@@ -144,7 +151,7 @@ option: keep the widened meanings, and build part Five: a seat that stopped as h
 option: revert the meaning changes: holding and claim name claimed items only, add separate keys for a done item in hand, and a run that finishes holding a claimed item stops as ended again
 ```
 
-The question is five sentences, names two items by their ids and a
+The question is five sentences, cites two items by their ids and a
 numbered part of one, and speaks of keys the person has never typed.
 It asks two things: whether a change already merged may stand, and
 what to build next. Each option answers both at once, so the person
@@ -156,7 +163,7 @@ Rewritten, the change already merged is a decision by itself:
 question: Does a seat stay shown as holding an item it has finished and not yet merged, in ris inbox and ris status, as a change already merged made it?
 option: It stays: a seat is shown holding an item from ris claim until its merge
 option: It goes back to how it was: a seat is shown holding an item only until ris done
-summary: A change already merged altered what ris inbox and ris status say, and a change to what a command says is yours to allow. Before it, a seat that had run ris done was shown holding nothing, although its item was not yet merged. Today, with the change merged, a seat runs ris claim, works and runs ris done, and ris inbox and ris status go on naming the item under that seat until its merge lands. If it stays, nothing more changes. If it goes back, the seat is shown holding nothing from ris done on.
+summary: A change already merged altered what ris inbox and ris status say, and a change to what a command says is yours to allow. Before it, a seat that had run ris done was shown holding nothing, although its item was not yet merged. Today, with the change merged, a seat runs ris claim, works and runs ris done, and ris inbox and ris status go on listing the item under that seat until its merge lands. If it stays, nothing more changes. If it goes back, the seat is shown holding nothing from ris done on.
 ```
 
 What to build next is a second decision, raised by itself, with a

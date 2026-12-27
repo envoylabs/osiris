@@ -197,7 +197,7 @@ pub fn unread_call() -> Verdict {
 pub fn decide(limits: &Limits, call: &Value) -> Verdict {
     let entries: Vec<Entry> = limits.allow.iter().map(|e| entry(e)).collect();
     let Some(tool) = call["tool_name"].as_str() else {
-        return refused(limits.role, "the tool call names no tool".into());
+        return refused(limits.role, "the tool call gives no tool".into());
     };
     let command = &call["tool_input"]["command"];
     if tool == "Bash" {
