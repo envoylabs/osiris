@@ -12248,6 +12248,7 @@
           "type": "integer"
         },
         "carried_over": {
+          "description": "The items added in any phase up to this one, or with no phase\nopen before it closed, that are neither merged, superseded nor\nretired, the backlog included: for the open phase, what would\ncarry over if it closed now. A wider set than `in_the_work`.",
           "format": "uint",
           "minimum": 0,
           "type": "integer"

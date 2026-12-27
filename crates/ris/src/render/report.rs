@@ -234,6 +234,10 @@ pub struct Tally {
     /// superseded nor retired: as they stand for the open phase, and as
     /// its close found them for a closed one.
     pub in_the_work: usize,
+    /// The items added in any phase up to this one, or with no phase
+    /// open before it closed, that are neither merged, superseded nor
+    /// retired, the backlog included: for the open phase, what would
+    /// carry over if it closed now. A wider set than `in_the_work`.
     pub carried_over: usize,
 }
 
@@ -243,10 +247,12 @@ mod tests;
 
 /// The line of `phase`'s tally, as `ris report` prints it; `open` is
 /// whether the phase is open, when what it carries over is not settled
-/// yet.
+/// yet. The two last counts are over different sets, and the line says
+/// which: the phase's own items for the first, the backlog included for
+/// the second.
 pub fn tally_line(phase: PhaseId, t: &Tally, open: bool) -> String {
     format!(
-        "{phase}: opened with {}, {} planned, {} of them added to it, {} merged, {} still in the work, {} {}\n",
+        "{phase}: opened with {}, {} planned, {} of them added to it, {} merged, {} of its own still in the work, {} {}, the backlog included\n",
         t.opened_with,
         t.planned,
         t.added_to_phase,

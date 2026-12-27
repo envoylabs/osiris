@@ -944,3 +944,32 @@ fn a_phase_with_no_stop_or_hold_at_a_limit_says_none() {
          held back: {}\n  passed on: 0\n  restarts: 0"
     );
 }
+
+/// The text gives a ratio to a hundredth and the JSON every digit: in
+/// P-1 three items merged and two of them were reworked, two reworks for
+/// each three merged.
+#[test]
+fn the_text_gives_a_ratio_to_a_hundredth_and_the_json_every_digit() {
+    use crate::written::{add, claim, done, merge, open, reworking};
+    use ris_core::command::Tag;
+    let l = crate::written::loaded(
+        [open("first")]
+            .into_iter()
+            .chain((1..=3).map(|n| add(&format!("item {n}"), Tag::Open)))
+            .chain((1..=3).flat_map(|n| [claim(n, "heron"), done(n, "heron"), merge(n)]))
+            .chain([reworking("a fix of one", 1), reworking("a fix of two", 2)]),
+    );
+    let shown = phase(&l, PhaseId(1));
+    assert!(
+        shown
+            .text
+            .lines()
+            .any(|line| line == "  reworks per merged: 0.67"),
+        "{}",
+        shown.text
+    );
+    assert_eq!(
+        shown.json["growth"]["reworks_per_merged"],
+        serde_json::json!(2. / 3.)
+    );
+}

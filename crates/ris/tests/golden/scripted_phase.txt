@@ -1469,7 +1469,7 @@ $ ris show banana
 
 $ ris report
 P-1 open: first slice
-P-1: opened with 0, 4 planned, 4 of them added to it, 2 merged, 2 still in the work, 2 carry over if closed now
+P-1: opened with 0, 4 planned, 4 of them added to it, 2 merged, 2 of its own still in the work, 2 carry over if closed now, the backlog included
 items: 1 claimed, 2 merged, 1 ready
   I-1   merged   the event envelope (<hash>)
   I-2   ready    the fold
@@ -1586,7 +1586,7 @@ the report, decisions taken and failed checks: `ris report`
 
 $ ris phase close --skip-reviews
 P-1 closed: first slice
-P-1: opened with 0, 4 planned, 4 of them added to it, 2 merged, 2 still in the work, 2 carried over
+P-1: opened with 0, 4 planned, 4 of them added to it, 2 merged, 2 of its own still in the work, 2 carried over, the backlog included
 items: 1 claimed, 2 merged, 1 ready
   I-1   merged   the event envelope (<hash>)
   I-2   ready    the fold

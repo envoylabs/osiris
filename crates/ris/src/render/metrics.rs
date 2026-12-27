@@ -85,10 +85,21 @@ fn fields(value: &Value, indent: &str) -> Vec<String> {
                     .collect(),
                 Value::Null => vec![format!("{line}: not recorded")],
                 Value::String(s) => vec![format!("{line}: {s}")],
+                Value::Number(n) => vec![format!("{line}: {}", to_a_hundredth(n))],
                 _ => vec![format!("{line}: {value}")],
             }
         })
         .collect()
+}
+
+/// `n` as the text gives it: a whole number as it is, and a fraction,
+/// such as a ratio, to a hundredth, as the cost lines give theirs. The
+/// JSON keeps every digit.
+fn to_a_hundredth(n: &serde_json::Number) -> Value {
+    match n.as_f64().filter(|_| n.is_f64()) {
+        Some(f) => Value::from((f * 100.).round() / 100.),
+        None => Value::Number(n.clone()),
+    }
 }
 
 pub(super) fn item_text(metrics: &ItemMetrics) -> String {
@@ -550,7 +561,7 @@ pub fn view(l: &Loaded, built_at: u64) -> schema::MetricsView {
         .state
         .phases
         .values()
-        .filter_map(|p| Some((p, growth.get(&p.id)?.clone())))
+        .map(|p| (p, grown(l, &growth, p.id)))
         .fold(
             Vec::new(),
             |built: Vec<schema::PhaseMeasures>, (p, growth)| {
@@ -588,6 +599,16 @@ pub fn view(l: &Loaded, built_at: u64) -> schema::MetricsView {
         stale_after_seconds: crate::progress::STALE_AFTER.as_secs(),
         look_error: None,
     }
+}
+
+/// The growth of `phase` from `every` phase's; a phase `every` lacks is
+/// given the growth of an empty tally, as `report::tally` gives one, so
+/// that no phase is left out of the view.
+fn grown(l: &Loaded, every: &BTreeMap<PhaseId, Growth>, phase: PhaseId) -> Growth {
+    every
+        .get(&phase)
+        .cloned()
+        .unwrap_or_else(|| super::growth::growth(l, phase, Default::default()))
 }
 
 /// What the Metrics view says at its top, for a log of `phases` phases.

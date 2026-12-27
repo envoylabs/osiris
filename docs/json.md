@@ -235,9 +235,13 @@ is `plugins and MCP servers: not named in this tool's output`.
   for the phase that are neither merged, superseded nor retired: as
   they stand for the open phase, and as its close found them for a
   closed one) and `carried_over` (items, from
-  any phase up to it, neither merged, superseded nor retired; for an
-  open phase, what would carry over if it closed now). The text gives
-  the tally on its second line, under the phase's own. `retired` counts
+  any phase up to it, neither merged, superseded nor retired, the
+  backlog included; for an open phase, what would carry over if it
+  closed now). The two count different sets, `carried_over` the wider:
+  `in_the_work` only the phase's own items. The text gives the tally
+  on its second line, under the phase's own, and says of the first
+  that it counts the phase's own items and of the second that it
+  counts the backlog too. `retired` counts
   the items the person has retired in the whole project; the report
   lists none of them, and its text gives the count on a `retired:` line
   when there is at least one. `phase.branch` is the name the phase's

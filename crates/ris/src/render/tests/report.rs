@@ -49,7 +49,8 @@ fn the_report_counts_what_carries_over_while_open_and_what_did_once_closed() {
     assert!(
         text.contains(
             "P-1: opened with 0, 3 planned, 3 of them added to it, 1 merged, \
-             2 still in the work, 2 carry over if closed now"
+             2 of its own still in the work, 2 carry over if closed now, \
+             the backlog included\n"
         ),
         "{text}"
     );
@@ -67,7 +68,7 @@ fn the_report_counts_what_carries_over_while_open_and_what_did_once_closed() {
     assert!(
         text.contains(
             "P-1: opened with 0, 3 planned, 3 of them added to it, 1 merged, \
-             2 still in the work, 2 carried over"
+             2 of its own still in the work, 2 carried over, the backlog included\n"
         ),
         "{text}"
     );
@@ -146,6 +147,23 @@ fn the_tally_counts_apart_the_items_added_to_the_phase_itself() {
     let moved = after(added_three_ways(), [retag(2, None)]);
     let t = tally(&moved, PhaseId(1));
     assert_eq!((t.added_to_phase, t.in_the_work), (1, 0));
+}
+
+/// The line says what each of its two last counts covers, since they
+/// differ: the phase's own item I-2 is still in its work, while what
+/// would carry over also holds I-3, tagged for the next phase, and I-4,
+/// in the backlog.
+#[test]
+fn the_tally_line_says_what_each_unsettled_count_covers() {
+    let text = report(&added_three_ways(), Styling::PLAIN).text;
+    assert!(
+        text.contains(
+            "P-1: opened with 1, 3 planned, 1 of them added to it, 1 merged, \
+             1 of its own still in the work, 3 carry over if closed now, \
+             the backlog included\n"
+        ),
+        "{text}"
+    );
 }
 
 /// A closed phase keeps its counts: what was still in its work is what
