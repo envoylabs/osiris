@@ -23,13 +23,27 @@ pub fn claims_ended(before: &State, items: &[ItemId]) -> Vec<(ItemId, AgentName)
 
 /// What the handoff to the seat whose claim of `item` the retire ended
 /// says: that it no longer holds the item, that it stops work on it, and
-/// what became of the work it had not committed.
-pub fn handoff(item: ItemId) -> String {
+/// that its work on the item, a commit it made as well as what it had
+/// not committed, is dropped before its next claim, by putting its
+/// branch back on `landing`, the branch merges land on
+/// (`crate::status::landing_branch`), where that is known. A commit left
+/// on the branch would sit under the seat's next item, whose merge takes
+/// exactly one commit beyond that branch.
+pub fn handoff(item: ItemId, landing: Option<&str>) -> String {
+    let drop = match landing {
+        Some(branch) => format!(
+            "in your worktree, `git reset --hard {branch}` and `git clean -fd`, which put your \
+             branch back on {branch} holding nothing of it"
+        ),
+        None => "by putting your branch back on the branch merges land on, holding nothing of it"
+            .to_owned(),
+    };
     format!(
         "{item} was retired by the person while you held it: it is out of the work for good, \
          and you no longer hold it. Stop work on it; `ris show {item}` says why it was \
-         retired. What you had not committed of it stays in your worktree and is no part of \
-         any item: clear it before you claim another, and take your next item from `ris ready`."
+         retired. What you made of it is no part of any item, a commit of it as well as what \
+         you had not committed: drop it before you claim another, {drop}, and take your next \
+         item from `ris ready`."
     )
 }
 

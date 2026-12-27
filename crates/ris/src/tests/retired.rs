@@ -49,15 +49,36 @@ fn a_released_claim_is_not_ended_by_the_retire() {
 }
 
 /// The handoff says the seat no longer holds the item, that it stops
-/// work on it, where to read why, and what to do with what it had not
-/// committed.
+/// work on it, where to read why, and that its work on it, a commit as
+/// well as what it had not committed, is dropped before its next claim,
+/// with the commands that put its branch back on the branch merges land
+/// on.
 #[test]
-fn the_handoff_says_the_claim_ended_and_what_comes_next() {
+fn the_handoff_says_the_claim_ended_and_that_a_commit_of_it_is_dropped() {
     assert_eq!(
-        handoff(ItemId(7)),
+        handoff(ItemId(7), Some("phase/P-3")),
         "I-7 was retired by the person while you held it: it is out of the work for good, and \
          you no longer hold it. Stop work on it; `ris show I-7` says why it was retired. What \
-         you had not committed of it stays in your worktree and is no part of any item: clear \
-         it before you claim another, and take your next item from `ris ready`."
+         you made of it is no part of any item, a commit of it as well as what you had not \
+         committed: drop it before you claim another, in your worktree, `git reset --hard \
+         phase/P-3` and `git clean -fd`, which put your branch back on phase/P-3 holding nothing \
+         of it, and take your next item from `ris ready`."
     );
+}
+
+/// Where the branch merges land on is not known, the handoff still says
+/// that a commit of the item is dropped and where the branch goes back
+/// to, with no command it cannot give.
+#[test]
+fn with_no_landing_branch_known_the_handoff_still_says_to_drop_the_commit() {
+    let said = handoff(ItemId(7), None);
+    assert!(
+        said.contains(
+            "a commit of it as well as what you had not committed: drop it before you claim \
+             another, by putting your branch back on the branch merges land on, holding nothing \
+             of it,"
+        ),
+        "{said}"
+    );
+    assert!(!said.contains("git reset"), "{said}");
 }

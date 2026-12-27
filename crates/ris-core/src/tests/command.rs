@@ -1434,6 +1434,86 @@ fn an_item_whose_merge_is_in_the_line_is_retired_only_once_the_merge_ends() {
     assert!(merged.state.merging.is_empty());
 }
 
+/// Every refusal of a retire ends with a step that says what to do next,
+/// and no step is the general one that only points at the report. The
+/// refusals are those the core gives a retire, over a grid of logs and
+/// commands: an item in each state, one waited on and one whose merge is
+/// in the line; the person and a seat; a reason and a blank one; no
+/// item, the item and one that is not there. A refusal retire comes to
+/// give on that grid is held to the rule without being listed here.
+#[test]
+fn every_refusal_of_a_retire_says_what_to_do_next() {
+    let waited_on = item_in(ItemStateKind::Ready).must(Command::ItemAdd {
+        tag: crate::command::Tag::Open,
+        goal: t("built on the first"),
+        checks: vec![],
+        depends_on: vec![ItemId(1)],
+        carries: vec![],
+        reworks: Rework::Unstated,
+        by: Actor::Person,
+    });
+    let merging = item_in(ItemStateKind::Done).must(Command::MergeAsked {
+        item: ItemId(1),
+        seat: agent("heron"),
+    });
+    let logs: Vec<Harness> = ItemStateKind::ALL
+        .iter()
+        .map(|kind| item_in(*kind))
+        .chain([waited_on, merging])
+        .collect();
+    let commands: Vec<Command> = [Actor::Person, Actor::Agent(agent("heron"))]
+        .into_iter()
+        .flat_map(|actor| {
+            [t("will not be built"), t(" ")]
+                .into_iter()
+                .flat_map(move |reason| {
+                    let actor = actor.clone();
+                    [vec![], vec![ItemId(1)], vec![ItemId(99)]]
+                        .into_iter()
+                        .map(move |items| Command::Retire {
+                            items,
+                            reason: reason.clone(),
+                            actor: actor.clone(),
+                        })
+                })
+        })
+        .collect();
+    let refusals: Vec<Refusal> = logs
+        .iter()
+        .flat_map(|h| commands.iter().filter_map(|c| h.answer(c).err()))
+        .collect();
+    let general = Refusal::IllegalItemTransition {
+        item: ItemId(1),
+        state: "ready",
+        command: CommandKind::MergeAsked,
+    }
+    .next_step();
+    for r in &refusals {
+        let next = r.next_step();
+        assert!(!next.is_empty(), "{r}");
+        assert_ne!(next, general, "{r}");
+    }
+    // The grid reaches each refusal the retire gives today, so the rule
+    // above is held on every one of them.
+    let reached = |found: &dyn Fn(&Refusal) -> bool| refusals.iter().any(found);
+    assert!(reached(&|r| matches!(r, Refusal::RetireIsForThePerson)));
+    assert!(reached(&|r| matches!(r, Refusal::RetireNeedsReason)));
+    assert!(reached(&|r| matches!(r, Refusal::NothingToRetire)));
+    assert!(reached(&|r| matches!(r, Refusal::UnknownItem(_))));
+    assert!(reached(&|r| matches!(r, Refusal::RetireWaitedOn { .. })));
+    assert!(reached(&|r| matches!(r, Refusal::RetireWhileMerging(_))));
+    for state in ["retired", "superseded", "merged"] {
+        assert!(
+            reached(&|r| matches!(
+                r,
+                Refusal::IllegalItemTransition { state: s, command: CommandKind::Retire, .. }
+                    if *s == state
+            )),
+            "{state}"
+        );
+    }
+}
+
 /// A retired item, left in the backlog by the phase that closed, is
 /// neither brought into the next phase nor tagged for any phase.
 #[test]

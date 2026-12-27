@@ -188,9 +188,10 @@ pub(crate) fn retire(
     named
         .iter()
         .for_each(|item| ris::checkpoint::remove(&p.root, *item));
+    let landing = ris::status::landing_branch(p, &l).ok();
     let told: Vec<String> = ris::retired::claims_ended(&state_before(&l, &events)?, &named)
         .iter()
-        .map(|(item, seat)| tell_retired(p, *item, seat))
+        .map(|(item, seat)| tell_retired(p, *item, seat, landing.as_deref()))
         .collect();
     Ok(Output::of(
         std::iter::once(format!("retired {}", ris::render::comma_list(&named)))
@@ -211,10 +212,11 @@ fn state_before(l: &ris::project::Loaded, events: &[Event]) -> Result<State, Cli
 }
 
 /// Send `seat`, whose claim of `item` a retire ended, the handoff that
-/// says so; what `ris item retire` prints of it, or of its failure.
-fn tell_retired(p: &Project, item: ItemId, seat: &AgentName) -> String {
+/// says so, with `landing`, the branch merges land on where it is known;
+/// what `ris item retire` prints of it, or of its failure.
+fn tell_retired(p: &Project, item: ItemId, seat: &AgentName, landing: Option<&str>) -> String {
     let sent = p
-        .text("body", &ris::retired::handoff(item))
+        .text("body", &ris::retired::handoff(item, landing))
         .and_then(|body| {
             p.run(&Command::MessageSend {
                 from: Actor::Person,

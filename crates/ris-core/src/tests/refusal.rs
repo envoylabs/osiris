@@ -189,43 +189,18 @@ fn a_retire_while_the_merge_runs_says_to_run_it_again_once_the_merge_ends() {
     );
 }
 
-/// Every refusal of `ris item retire` ends with a step that says what to
-/// do next, and no step is the general one that only points at the
-/// report: an item already retired, one superseded and one merged are
-/// each told what follows from their state.
+/// A retire refused for the item's state says what follows from that
+/// state: an item already retired and one superseded point at the item,
+/// and a merged one at the rework that fixes it forward. That every
+/// refusal of a retire has a next step is held in `command.rs`, on the
+/// refusals the core gives.
 #[test]
-fn every_refusal_of_a_retire_says_what_to_do_next() {
-    let item = ItemId(3);
+fn a_retire_refused_for_the_items_state_says_what_follows_from_it() {
     let by_state = |state| Refusal::IllegalItemTransition {
-        item,
+        item: ItemId(3),
         state,
         command: CommandKind::Retire,
     };
-    let refusals = [
-        Refusal::RetireIsForThePerson,
-        Refusal::RetireNeedsReason,
-        Refusal::NothingToRetire,
-        Refusal::RetireWaitedOn {
-            item,
-            waiting: vec![ItemId(5)],
-        },
-        Refusal::RetireWhileMerging(item),
-        Refusal::UnknownItem(item),
-        by_state("retired"),
-        by_state("superseded"),
-        by_state("merged"),
-    ];
-    let general = Refusal::IllegalItemTransition {
-        item,
-        state: "ready",
-        command: CommandKind::MergeAsked,
-    }
-    .next_step();
-    for r in refusals {
-        let next = r.next_step();
-        assert!(!next.is_empty(), "{r}");
-        assert_ne!(next, general, "{r}");
-    }
     assert!(by_state("retired").next_step().contains("`ris show I-3`"));
     assert!(
         by_state("superseded")
