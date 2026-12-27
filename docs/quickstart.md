@@ -400,7 +400,10 @@ set to a cargo home of their own, `.osiris/after-merge-cargo`, which no
 seat may write: the run is outside any sandbox, and cargo builds the
 dependency sources it has unpacked in its home, which in the home the
 seats share as a build cache a seat could have changed. The first run
-downloads what the build needs into it. One run goes at a time, on the
+downloads what the build needs into it. The closing checks of `ris
+phase close`, which you run outside any sandbox as well, build with the
+same home; `ris check` keeps the environment of whoever runs it. One
+run of the checks after merges goes at a time, on the
 newest commit, so the merges that land while one runs share the next.
 Each run is recorded with the commit it ran on, and `ris status`, `ris
 summary` and `ris phase review` say where each such check stands. Put
@@ -865,9 +868,13 @@ Once the merge lands, check the after-merge results and the auditor's
 phase reviews there. `ris status` says whether the supervisor is
 running, and `ris summary` says so where it
 is not while a seat is due to run, since nothing is started then; `ris
-up` brings it back. When a newer ris is installed while it runs, it
-hands itself over to that one on meeting an event only the newer one
-knows.
+up` brings it back. What the supervisor prints is kept from one start
+to the next in `.osiris/runs/supervisor.out`, cut to its newest 256 KiB
+when it is started, so that one which ended without recording its end
+can still be read: `ris status` then says that it ended with no record
+and shows the last ten lines it printed. When a newer ris is installed
+while it runs, it hands itself over to that one on meeting an event
+that holds what only the newer one knows.
 
 Beneath each seat, `ris status` shows the agent tool that runs it,
 whether with your own setup for that tool, the reasoning level its next
@@ -1119,7 +1126,13 @@ commands; for an auditor, reading history. Anything else is refused
 rather than asked, and the agent tool's sandbox keeps it to its own
 directory and the shared store, with no network beyond `[runner]`.
 It can never write the files that set its limits: the configuration,
-the checks and the rules. Each run's output is kept under
+the checks and the rules. Nor can it write what cargo reads as
+configuration or runs, whatever `[runner] write` grants: in cargo's
+home (`CARGO_HOME`, or `~/.cargo`) the files `config.toml`, `config`,
+`credentials.toml` and `credentials` and the `bin` directory, and
+`.osiris/.cargo`, since the checks you run outside any sandbox would
+read them. The rest of cargo's home stays a build cache a seat may be
+given to write. Each run's output is kept under
 `.osiris/runs/`, and its start and stop are in the log.
 
 A seat on the OpenAI agent CLI is held differently, because that tool
@@ -1182,17 +1195,18 @@ same reason a close run by any other `ris` than the one at `to` (an
 older one earlier on your `PATH`, one built by hand) is refused, and
 gives the installed one.
 
-A `ris` that is still running when a newer one writes an event of a
-kind it does not know (a merge waiting its turn, a seat's process, the
-work of `ris done` or `ris merge`) hands what it was doing over to the
+A `ris` that is still running when a newer one writes an event holding
+what it does not know (a kind of event, or a field or a value on a kind
+it knows), be it a merge waiting its turn, a seat's process or the
+work of `ris done` or `ris merge`, hands what it was doing over to the
 installed program, which runs it in its place: the one at `to`, or
 without `[install]` the program at its own path, which installing a
 newer build replaces. A seat's process whose run had ended carries on
 from that run: the newer program records the run's stop and waits as
 the seat would have. Where the program it is handed to does not know
-the kind either, the command says so in plain words and gives the
+the event either, the command says so in plain words and gives the
 command to run again once a newer `ris` is installed. A command that
-has already appended events of its own when it meets the newer kind is
+has already appended events of its own when it meets the newer event is
 not handed over, since the installed program would run it from the
 start and record them twice. Where it had nothing left to record, it
 reports what it did, says the state after could not be read by this

@@ -480,6 +480,9 @@ is.
 Each of the three is also done once in a phase over the phase's whole
 change set, from its start to the tip of its work, when every item of
 the phase has merged: `ris audit` then lists the kinds still to do.
+The project's configuration says which of the three it wants, in its
+`reviews` line, and all three where it has none; a kind left out is
+not due, and `ris audit` does not list it.
 For each, the auditor follows the kind's skill and records the review:
 
 ```
@@ -493,7 +496,8 @@ fix it before the phase closes; a fault in code the phase did not
 change goes to the backlog (`--phase none`). `--raised` lists the
 items the review added. An item that merges after a kind was recorded
 does not ask for that kind again. `ris phase close` is refused while a
-kind has no review recorded, unless the person's close skips it.
+kind the project wants has no review recorded, unless the person's
+close skips it.
 
 Once in each phase the auditor runs `ris audit --spot-check` and reads
 each numbered function at the printed commit against the rules the

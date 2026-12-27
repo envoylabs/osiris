@@ -41,6 +41,14 @@ the contract and `docs/json.schema.json` is its schema.
   JSON lines, for a client.
 - While seats run, ris keeps the machine from sleeping for want of
   input.
+- One supervisor process for a project starts the seats and the work
+  that runs with no agent. What it prints is kept from one start to
+  the next, and `ris status` shows the last of it where a supervisor
+  ended without recording its end.
+- A `ris` still running when a newer one writes to the log an event,
+  a field or a value it does not know hands its command over to the
+  installed program, or, where it has already written to the log,
+  stops and gives the command to run again.
 
 ### Plan: `phase`, `item`, `decision`, `decide`, `eli5`, `action`
 
@@ -49,9 +57,11 @@ the contract and `docs/json.schema.json` is its schema.
   `ris phase close` are the person's steps; the close merges the phase
   into the main line, or waits for a git server to make that merge.
 - Items are the work: added one at a time or imported from a file,
-  tagged for a phase or left in the backlog, with dependencies, with a
-  link to the merged work an item corrects, and superseded or retired
-  by the person.
+  tagged for a phase or left in the backlog, with dependencies given
+  when an item is added or after, with a link to the merged work an item
+  corrects and a record of who added it, and superseded or retired by
+  the person. A seat that finds nothing left to build in an item asks
+  the person to retire it.
 - A seat takes a decision that is cheap to reverse itself and logs it.
   One that is expensive to reverse is queued for the person with its
   case, sets its item aside and never stops the phase. The person
@@ -71,7 +81,9 @@ the contract and `docs/json.schema.json` is its schema.
   failure first in its inbox.
 - A commit is held to one item and one seat by its trailers. Checks
   marked to run after merges run on the phase branch once a merge
-  lands, and the phase does not close until each passes.
+  lands, and the phase does not close until each passes. Those
+  checks and the closing checks, which run outside any sandbox, build
+  with a cargo home no seat may write.
 - A check's output is kept as evidence, addressed by its hash.
 
 ### Talk: `inbox`, `send`
@@ -97,8 +109,10 @@ the contract and `docs/json.schema.json` is its schema.
   findings to its author, reads each queued decision before the person
   does, reviews the phase's whole change for defects, for code that
   could be simpler and for what it exposes, and reads a random sample
-  of functions against the project's rules. Merges never wait for it:
-  findings are fixed forward.
+  of functions against the project's rules. The project's
+  configuration says which of the three reviews of a phase's whole
+  change it wants. Merges never wait for it: findings are fixed
+  forward.
 - `ris map` shows what a phase, or any git range, did to the code, its
   files ranked by how closely to read them, for Rust, TypeScript, Go
   and Clojure. `ris leap` draws places in the code at random for the
@@ -145,9 +159,6 @@ the contract and `docs/json.schema.json` is its schema.
   process.
 - `ris import` can write part of its file, or link its entries
   wrongly, when another process writes to the log while it runs.
-- A `ris` older than the one that wrote the log fails with the store's
-  raw error when it reads an event to which the newer one added a
-  field.
 - Where a git server makes the closing merge, the rules file a project
   commits is not rendered again at the close; the person renders and
   commits it.

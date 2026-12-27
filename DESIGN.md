@@ -461,10 +461,10 @@ The harness's concepts are types, and illegal transitions are
 unrepresentable in them.
 
 - **Phase:** a set of items with an exit review.
-- **Item:** goal, checks, dependencies, a claim (agent, and later a
-  lease), at width above one a working ref, and, for an item that
-  corrects merged work, the item whose work it corrects (which holds
-  nothing back, so rework can be counted).
+- **Item:** goal, checks, dependencies, who added it, a claim (agent,
+  and later a lease), at width above one a working ref, and, for an
+  item that corrects merged work, the item whose work it corrects
+  (which holds nothing back, so rework can be counted).
 - **Decision:** question, options, a recommendation, class (mechanical
   or substantive), state, rationale, who decided.
 - **Evidence:** an artefact attached to an item or decision, stored by
