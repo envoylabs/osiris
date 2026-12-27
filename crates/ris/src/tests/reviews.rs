@@ -121,6 +121,13 @@ fn with_the_three_recorded_and_the_spot_check_off_a_close_goes_without_none() {
 }
 
 #[test]
+fn the_spot_check_row_is_off_only_where_the_configuration_turns_it_off() {
+    assert!(spot_check(&phase_with(SpotScope::Off, 1), P1).off);
+    assert!(!spot_check(&phase_with(SpotScope::Codebase, 1), P1).off);
+    assert!(!spot_check(&phase_with(SpotScope::Changeset, 1), P1).off);
+}
+
+#[test]
 fn a_review_stays_when_items_merge_after_it_and_says_how_many_did() {
     let l = after(
         phase_with(SpotScope::Off, 2),

@@ -599,8 +599,8 @@ enum PhaseCmd {
     /// Close the open phase. Its items that have not merged lose their
     /// tag: they are in the backlog until tagged again. Refused unless
     /// the phase was reviewed at the tip of its work, and unless an
-    /// auditor did each of the three reviews (code, simplify, security)
-    /// over the phase or the close skips it. Where the closing
+    /// auditor did each review the configuration's reviews line asks
+    /// for over the phase or the close skips it. Where the closing
     /// merge is left to the git server (merge_on_close = false), also
     /// refused until the phase's work is on the local main line: push
     /// the branch, have it merged, pull, then close.

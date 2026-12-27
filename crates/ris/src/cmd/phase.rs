@@ -232,8 +232,8 @@ pub(crate) fn close(
     {
         return Err(CliError::Other(why));
     }
-    // An auditor did each of the three reviews over the phase, or the
-    // close goes without it.
+    // An auditor did each review over the phase that the configuration's
+    // reviews line asks for, or the close goes without it.
     let skipped_reviews = ris::reviews::for_close(
         &l,
         phase_id,

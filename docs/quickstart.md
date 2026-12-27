@@ -480,8 +480,9 @@ Once the harness is declared, the work runs in four steps, each yours:
 4. **Close the phase**: `ris phase close`. It refuses a phase whose
    work has moved since it was reviewed (an item merged, or a commit
    landed on its branch), and names the review; `ris phase close
-   --unreviewed` closes without one. It also refuses while one of the
-   auditor's three reviews of the phase has not been done (below),
+   --unreviewed` closes without one. It also refuses while a review of
+   the phase that the configuration's reviews line asks for has not
+   been done by an auditor (below),
    unless the close skips it, and while a check that runs after merges
    has not passed on the phase's last commit. Once closed, the phase's change set
    stays readable with `ris map P-n`.
