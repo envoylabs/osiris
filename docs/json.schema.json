@@ -12182,6 +12182,13 @@
           ],
           "description": "The matching exit, or null if none was recorded."
         },
+        "said": {
+          "description": "Where no exit was recorded, the last lines this supervisor printed,\noldest first, as its output file holds them\n(`crate::supervisor_out::said`); empty where an exit was recorded\nor the file holds none.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "started": {
           "description": "Sequence of the owner's start event.",
           "format": "uint64",
@@ -12191,7 +12198,8 @@
       },
       "required": [
         "started",
-        "end"
+        "end",
+        "said"
       ],
       "type": "object"
     },

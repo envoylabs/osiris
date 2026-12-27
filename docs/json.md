@@ -123,7 +123,13 @@ is `plugins and MCP servers: not named in this tool's output`.
   it ended without a record. An exit by a competing supervisor still updates
   `last_end`. Logs without a recorded start omit `latest_run`.
   If an error prevents the log write itself, the supervisor reports the
-  failed write on its error output. `next_phase` is `null`
+  failed write on its error output, which goes to
+  `.osiris/runs/supervisor.out`. Each supervisor `ris up` starts appends to
+  that file, which is cut from its oldest end to 256 KiB as it is opened,
+  and prints a line there with the event number of each start it records.
+  Where `end` is `null`, `latest_run.said` gives the last ten lines printed
+  there after that start's line, oldest first, and is otherwise empty.
+  `next_phase` is `null`
   with a phase open; with none open it is the `phase` that opens next
   and the `items` tagged for it. `phase_state` is where the open
   phase stands, `null` with no phase open: `line` (the one line the

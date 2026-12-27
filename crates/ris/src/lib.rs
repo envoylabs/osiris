@@ -68,6 +68,7 @@ pub mod status;
 pub mod steps;
 pub mod style;
 pub mod supervise;
+pub mod supervisor_out;
 pub mod syntax;
 pub mod tools;
 pub mod ui;

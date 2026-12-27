@@ -259,7 +259,8 @@ fn a_round_that_takes_the_lock_again_records_a_start_that_its_end_names() {
         status().latest_run,
         Some(SupervisorRun {
             started: again,
-            end: None
+            end: None,
+            said: Vec::new(),
         })
     );
     assert!(ris::status::supervisor_line(&status()).ends_with("ended with no record"));
@@ -297,8 +298,48 @@ fn an_end_naming_an_earlier_start_is_not_the_latest_runs_end() {
         ris::status::supervisor(&p, &p.load().unwrap()).latest_run,
         Some(SupervisorRun {
             started: other,
-            end: Some(SupervisorEnd::NothingLeft)
+            end: Some(SupervisorEnd::NothingLeft),
+            said: Vec::new(),
         })
+    );
+}
+
+/// A supervisor that ended with no record of its end printed why on its
+/// output, and the status shows the last lines it printed there, found
+/// by the start the log records for it: not those of an earlier
+/// supervisor, whose lines come before its start line.
+#[test]
+fn the_status_of_a_supervisor_ended_with_no_record_shows_what_it_printed_last() {
+    let root = project("printed-last");
+    let p = Project::open(&root).unwrap();
+    p.run(&Command::SupervisorStarted).unwrap();
+    let [earlier] = starts(&p)[..] else {
+        panic!("one start was recorded");
+    };
+    p.run(&Command::SupervisorStarted).unwrap();
+    let [_, started] = starts(&p)[..] else {
+        panic!("two starts were recorded");
+    };
+    std::fs::write(
+        ris::supervisor_out::file(&p),
+        [
+            ris::supervisor_out::start_line(earlier, 0),
+            "supervisor: started".to_owned(),
+            "the earlier supervisor's line".to_owned(),
+            ris::supervisor_out::start_line(started, 0),
+            "supervisor: started".to_owned(),
+            "supervisor: could not record exit Error(Store): the disk is full".to_owned(),
+        ]
+        .join("\n"),
+    )
+    .unwrap();
+    let status = ris::status::supervisor(&p, &p.load().unwrap());
+    assert_eq!(
+        ris::status::supervisor_line(&status),
+        "supervisor: not running; `ris up` starts it\n  \
+         supervisor ended with no record; it printed last:\n    \
+         supervisor: started\n    \
+         supervisor: could not record exit Error(Store): the disk is full"
     );
 }
 

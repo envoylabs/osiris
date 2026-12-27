@@ -79,13 +79,21 @@ pub(crate) fn supervise(
 /// here, so each time the lock is taken the log holds a start for it,
 /// later than the start of any supervisor that held the lock before, and
 /// `ris::status` can tell the newest owner's end from an earlier one's.
+/// The start is said on the supervisor's output too
+/// (`ris::supervisor_out::start_line`), so that what it prints after can
+/// be found by the start the log records.
 fn round_lock(p: &Project, lock: &Path) -> Result<Option<(std::fs::File, u64)>, CliError> {
     std::fs::create_dir_all(p.runs_dir())?;
     let Some(held) = ris::lock::own(lock)? else {
         return Ok(None);
     };
     let (_, events) = p.run(&Command::SupervisorStarted)?;
-    Ok(Some((held, events[0].seq)))
+    let started = events[0].seq;
+    say(&ris::supervisor_out::start_line(
+        started,
+        ris::project::now_millis(),
+    ));
+    Ok(Some((held, started)))
 }
 
 /// A handover is recorded by the installed ris after exec succeeds: this build
@@ -345,7 +353,7 @@ fn start_after_merge(p: &Project) -> Result<(), CliError> {
     let mut child = spawn(
         p,
         &["after-merge", "--unrun-only"],
-        &p.runs_dir().join("after-merge.out"),
+        afresh(&p.runs_dir().join("after-merge.out"))?,
     )?;
     std::thread::spawn(move || child.wait());
     Ok(())
@@ -370,7 +378,7 @@ fn start(p: &Project, seat: &AgentName, rule: Rule, from: u64) -> Result<String,
     let out_file = start_file(p, &seat.0);
     // Mutable by interface: `std::process::Child` is waited on, by
     // `try_wait` and `wait`, through `&mut self`.
-    let mut child = spawn(p, &start_args(seat, rule), &out_file)?;
+    let mut child = spawn(p, &start_args(seat, rule), afresh(&out_file)?)?;
     let begun = begun(p, seat, from, &mut child);
     // Waited on in a thread of its own for as long as the run goes, so
     // that its process is reaped when it ends.
@@ -456,21 +464,22 @@ pub(crate) fn start_file(p: &Project, seat: &str) -> PathBuf {
     p.runs_dir().join(format!("{seat}.start"))
 }
 
-/// The file what the supervisor prints goes to.
-pub(crate) fn supervisor_file(p: &Project) -> PathBuf {
-    p.runs_dir().join("supervisor.out")
+/// The file at `out` made afresh, empty, its directory made where there
+/// is none: for the output of a process whose whole output is read.
+pub(crate) fn afresh(out: &Path) -> std::io::Result<std::fs::File> {
+    if let Some(dir) = out.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::File::create(out)
 }
 
 /// Start `ris <args>` in the background as the person, in the project's
 /// root and in a process group of its own, so that it outlives the
 /// command that started it and the terminal's interrupt does not reach
-/// it; what it prints goes to the file `out`, made afresh.
-pub(crate) fn spawn(p: &Project, args: &[&str], out: &Path) -> Result<Child, CliError> {
+/// it; what it prints goes to `file`, opened as the caller needs
+/// ([`afresh`], or appended to by `ris::supervisor_out::open`).
+pub(crate) fn spawn(p: &Project, args: &[&str], file: std::fs::File) -> Result<Child, CliError> {
     use std::os::unix::process::CommandExt;
-    if let Some(dir) = out.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let file = std::fs::File::create(out)?;
     Ok(std::process::Command::new(std::env::current_exe()?)
         .args(args)
         .current_dir(&p.root)

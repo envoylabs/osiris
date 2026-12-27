@@ -604,11 +604,13 @@ fn start_supervisor(p: &Project) -> Result<Option<String>, CliError> {
     if ris::status::supervisor_alive(p) {
         return Ok(None);
     }
-    // Not waited on: it outlives this command, which ends first.
+    // Not waited on: it outlives this command, which ends first. Its
+    // output is appended to what earlier supervisors printed, so that the
+    // reason one ended stays to be read (`ris::supervisor_out`).
     super::supervise::spawn(
         p,
         &super::supervise::ARGS,
-        &super::supervise::supervisor_file(p),
+        ris::supervisor_out::open(&ris::supervisor_out::file(p))?,
     )?;
     Ok(Some(
         "supervisor: started; it starts the seats and starts them again when there is work"

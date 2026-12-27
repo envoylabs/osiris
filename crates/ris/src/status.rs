@@ -1243,6 +1243,11 @@ pub struct SupervisorRun {
     pub started: u64,
     /// The matching exit, or null if none was recorded.
     pub end: Option<SupervisorEnd>,
+    /// Where no exit was recorded, the last lines this supervisor printed,
+    /// oldest first, as its output file holds them
+    /// (`crate::supervisor_out::said`); empty where an exit was recorded
+    /// or the file holds none.
+    pub said: Vec<String>,
 }
 
 /// A seat with something in its queue and no run.
@@ -1266,7 +1271,17 @@ pub fn supervisor(p: &Project, l: &Loaded) -> Supervisor {
         due: crate::supervise::due(l, &seats, &waiting, &busy),
         queued: queued(l, &seats),
         alive,
-        latest_run: if alive { None } else { latest_run(l) },
+        latest_run: if alive {
+            None
+        } else {
+            latest_run(l).map(|run| SupervisorRun {
+                said: match run.end {
+                    None => crate::supervisor_out::said_in(p, run.started),
+                    Some(_) => Vec::new(),
+                },
+                ..run
+            })
+        },
         last_end: if alive {
             None
         } else {
@@ -1297,7 +1312,11 @@ fn latest_run(l: &Loaded) -> Option<SupervisorRun> {
             } if seq == started => Some(reason),
             _ => None,
         });
-    Some(SupervisorRun { started, end })
+    Some(SupervisorRun {
+        started,
+        end,
+        said: Vec::new(),
+    })
 }
 
 /// Each of `seats` that neither runs nor is paused, with what its queue
@@ -1335,8 +1354,16 @@ pub fn supervisor_line(s: &Supervisor) -> String {
         (false, false, []) => "supervisor: not running; `ris up` starts it".to_owned(),
     };
     let reason = match &s.latest_run {
-        Some(SupervisorRun { end: None, .. }) => {
-            return format!("{line}\n  supervisor ended with no record");
+        Some(SupervisorRun {
+            end: None, said, ..
+        }) => {
+            let printed: String = said.iter().map(|l| format!("\n    {l}")).collect();
+            let heading = if said.is_empty() {
+                ""
+            } else {
+                "; it printed last:"
+            };
+            return format!("{line}\n  supervisor ended with no record{heading}{printed}");
         }
         Some(run) => run.end,
         None => s.last_end,
