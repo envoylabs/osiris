@@ -38,7 +38,11 @@ fn a_second_window_is_refused_while_the_first_one_s_process_lives() {
     let p = ris::project::Project::open(&repo).unwrap();
     let lock = ris::ui::lock_file(&p);
     let first = ris::ui::take(&lock).unwrap().expect("no window is open");
-    for asked in [&["ui"][..], &["ui", "--view", "map"]] {
+    for asked in [
+        &["ui"][..],
+        &["ui", "--view", "map"],
+        &["ui", "--view", "leap"],
+    ] {
         let out = ris(&repo, asked);
         let said = String::from_utf8_lossy(&out.stderr).into_owned();
         assert_eq!(out.status.code(), Some(1), "{said}");

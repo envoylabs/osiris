@@ -320,8 +320,10 @@ fn stands_on(dir: &Path) -> Result<(String, bool), String> {
 /// this call's own.
 fn fresh_dir() -> Result<PathBuf, String> {
     use std::os::unix::fs::DirBuilderExt;
-    let half = || getrandom::u64().map_err(|e| e.to_string());
-    let name = format!("ris-checkpoint-{:016x}{:016x}", half()?, half()?);
+    let name = format!(
+        "ris-checkpoint-{}",
+        crate::random::hex128().map_err(|e| e.to_string())?
+    );
     let dir = std::env::temp_dir().join(name);
     std::fs::DirBuilder::new()
         .mode(0o700)

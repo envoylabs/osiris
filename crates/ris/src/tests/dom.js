@@ -14,9 +14,10 @@
 // "Run the focusing steps for target, with the Document's viewport as
 // the fallback target").
 //
-// An event goes from its element to each of its parents, then to the
-// document and the window, as a click or a key press bubbles in a
-// browser. A key is pressed where the focus is.
+// An event goes first down to its element, to what listens in the
+// capture phase, then from its element to each of its parents, the
+// document and the window, as a click or a key press goes in a browser.
+// A key is pressed where the focus is.
 //
 // No style sheet is read: `getComputedStyle` gives what an element's
 // own `style` says, so a test that needs a rule of the page's sheet
@@ -39,6 +40,7 @@ function El(tag) {
   this.className = "";
   this.attrs = {};
   this.listeners = {};
+  this.captures = {};
   this.style = {};
   this.hidden = false;
   this.tabIndex = -1;
@@ -94,8 +96,8 @@ El.prototype.getAttribute = function (name) {
   if (name === "class") { return this.className; }
   return name in this.attrs ? this.attrs[name] : null;
 };
-El.prototype.addEventListener = function (type, fn) {
-  (this.listeners[type] = this.listeners[type] || []).push(fn);
+El.prototype.addEventListener = function (type, fn, options) {
+  __listen(this, type, fn, options);
 };
 // Takes the focus when it can have it; a browser's options (such as
 // `preventScroll`) change nothing here.
@@ -116,10 +118,20 @@ El.prototype.having = function (c) {
   return this.all().filter(function (e) { return e.classList.contains(c); });
 };
 
+// Adds `fn` to what listens for `type` on `at`: in the capture phase
+// where `options` is true or holds `capture: true`, as a browser reads
+// the third argument of `addEventListener`, and otherwise as the event
+// bubbles.
+function __listen(at, type, fn, options) {
+  var capture = options === true || Boolean(options && options.capture);
+  var into = capture ? at.captures : at.listeners;
+  (into[type] = into[type] || []).push(fn);
+}
+
 var __ids = {};
 var __tags = {};
-var __window = { listeners: {} };
-var __document = { listeners: {} };
+var __window = { listeners: {}, captures: {} };
+var __document = { listeners: {}, captures: {} };
 
 var document = {
   body: null,
@@ -131,8 +143,8 @@ var document = {
     if (sel.charAt(0) === "#") { return document.getElementById(sel.slice(1)); }
     return __tags.hasOwnProperty(sel) ? __tags[sel] : null;
   },
-  addEventListener: function (type, fn) {
-    (__document.listeners[type] = __document.listeners[type] || []).push(fn);
+  addEventListener: function (type, fn, options) {
+    __listen(__document, type, fn, options);
   }
 };
 // The element of the page whose id is `id`, whether in its markup or
@@ -167,8 +179,8 @@ var window = {
   getComputedStyle: function (el) {
     return { overflowX: el.style.overflowX || el.style.overflow || "visible" };
   },
-  addEventListener: function (type, fn) {
-    (__window.listeners[type] = __window.listeners[type] || []).push(fn);
+  addEventListener: function (type, fn, options) {
+    __listen(__window, type, fn, options);
   }
 };
 var getComputedStyle = window.getComputedStyle;
@@ -186,9 +198,11 @@ function __build(elements, dataId, data) {
   });
 }
 
-// Fires `type` at `el`, then at each of its parents, the document and
-// the window until a listener stops it, as a click or a key press
-// bubbles in a browser.
+// Fires `type` at `el` as a click or a key press goes in a browser,
+// until a listener stops it: first to what listens in the capture phase
+// on the window, the document, and each of `el`'s parents from the
+// outermost down to `el`; then as it bubbles, to `el`, each of its
+// parents, the document and the window.
 function __fire(el, type, props) {
   var event = {
     type: type,
@@ -199,13 +213,32 @@ function __fire(el, type, props) {
     preventDefault: function () { this.defaultPrevented = true; }
   };
   Object.keys(props || {}).forEach(function (k) { event[k] = props[k]; });
-  for (var at = el; at !== null && !event.stopped; at = at.parentNode) {
-    (at.listeners[type] || []).slice().forEach(function (fn) { fn.call(at, event); });
-  }
-  [__document, __window].forEach(function (past) {
+  var up = [];
+  for (var at = el; at !== null; at = at.parentNode) { up.push(at); }
+  var heard = function (on, listening) {
     if (event.stopped) { return; }
-    (past.listeners[type] || []).slice().forEach(function (fn) { fn(event); });
+    (listening[type] || []).slice().forEach(function (fn) { fn.call(on, event); });
+  };
+  [__window, __document].concat(up.slice().reverse()).forEach(function (on) {
+    heard(on, on.captures);
   });
+  up.concat([__document, __window]).forEach(function (on) { heard(on, on.listeners); });
+}
+
+// Where the pointer is in the page's text, as a browser gives it for a
+// point (`caretRangeFromPoint`): the text under it and the place in
+// that text. Null, as over no text, but while `__pointAt` puts the
+// pointer on an element's text.
+var __caret = null;
+document.caretRangeFromPoint = function () { return __caret; };
+
+// The pointer at the character `offset` of the text of `el`, an element
+// that holds only text, with `type` fired at it there: a `click` is the
+// reader clicking that character, a `mousemove` passing over it.
+function __pointAt(el, offset, type) {
+  __caret = { startContainer: { nodeType: 3, data: el.textContent }, startOffset: offset };
+  __fire(el, type, { clientX: 0, clientY: 0 });
+  __caret = null;
 }
 
 // A key pressed where the focus is, the body when nothing has it.

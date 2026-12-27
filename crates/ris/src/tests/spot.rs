@@ -1,5 +1,6 @@
 use super::*;
 use crate::config::{Config, SpotCheckConfig};
+use std::collections::BTreeMap;
 
 /// Where the spot check stands, as `ris summary`, `ris status` and `ris
 /// phase review` all give it: off in the configuration, missing, or done

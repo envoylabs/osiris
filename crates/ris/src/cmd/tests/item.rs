@@ -5,11 +5,9 @@
 use ris_core::command::Command;
 use ris_core::ids::{Actor, AgentName, ItemId, PhaseId};
 
-use super::{
-    blamed_commit, bring_in, changed_in, claim, file_line, item_of_commit, release, retire,
-    supersede,
-};
+use super::{bring_in, changed_in, claim, file_line, release, retire, supersede};
 use crate::cmd::own::{self, add, merged, open, run};
+use ris::checks::item_of_commit;
 
 #[test]
 fn superseding_says_which_item_replaced_which() {
@@ -609,12 +607,9 @@ fn a_commit_s_item_is_the_one_merged_at_it_or_the_merged_one_its_trailer_names()
     assert_eq!(item_of_commit(&l, "def", None), None);
 }
 
-/// Blame's commit is the first word of its output, and none where the
-/// line is not committed; a place is a path and a line counted from 1.
+/// A place is a path and a line counted from 1.
 #[test]
-fn blame_names_a_commit_and_a_place_is_a_path_and_a_line() {
-    assert_eq!(blamed_commit("abc123 2 2 1\nauthor ris\n"), Some("abc123"));
-    assert_eq!(blamed_commit(&format!("{} 1 1 1\n", "0".repeat(40))), None);
+fn a_place_is_a_path_and_a_line() {
     assert_eq!(file_line("src/main.rs:12").unwrap(), ("src/main.rs", 12));
     for bad in ["notes.txt", "notes.txt:0", ":3", "notes.txt:x"] {
         assert!(file_line(bad).is_err(), "{bad}");

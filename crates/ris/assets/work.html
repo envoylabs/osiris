@@ -6,19 +6,26 @@
 <title>ris</title>
 <style>/*PROGRESS_STYLE*/</style>
 <style>/*MAP_STYLE*/</style>
+<style>/*LEAP_STYLE*/</style>
 <style>/*BACKLOG_STYLE*/</style>
 <style>/*DECISIONS_STYLE*/</style>
 <style>/*METRICS_STYLE*/</style>
 <style>/*STATES_STYLE*/</style>
 <style>
-  /* One page, five views: the progress of the work, the map of the
-     open phase, the items outside it, the decisions taken and what the
-     work cost and how it went. Each view is the page of its own
-     (`progress.html`, `map.html`, `backlog.html`, `decisions.html`,
-     `metrics.html`) with its style, markup and script written in here,
+  /* One page, six views: the progress of the work, the map of the
+     open phase, the person's latest leap in it, the items outside it,
+     the decisions and what the work cost and how it went. Each view is
+     the page of its own (`progress.html`, `map.html`, `leap.html`,
+     `backlog.html`, `decisions.html`, `metrics.html`) with its style,
+     markup and script written in here,
      so what draws one draws the other. This is only
      what holds them: a bar across the top to move between them, and the
-     room below it. */
+     room below it.
+
+     The window serves this page under a content security policy that
+     runs only the script elements carrying the nonce written on each
+     below, and it does what a view asks of it (`act`) as the actor the
+     element `work-acts-as` holds, which a view shows and never sends. */
   :root { --top: 40px; }
   #bar {
     position: fixed;
@@ -49,9 +56,9 @@
   }
   #bar button:focus-visible { outline: 1px solid var(--text); outline-offset: 2px; }
   #bar span { margin-left: 8px; color: var(--faint); }
-  /* The progress, backlog, decisions and metrics views are laid out as
-     their own pages' bodies are. */
-  #progress-view, #backlog-view, #decisions-view, #metrics-view {
+  /* The progress, leap, backlog, decisions and metrics views are laid
+     out as their own pages' bodies are. */
+  #progress-view, #leap-view, #backlog-view, #decisions-view, #metrics-view {
     position: fixed;
     top: var(--top); left: 0; right: 0; bottom: 0;
     display: flex;
@@ -59,7 +66,7 @@
   }
   /* The map places its own parts against the window, below `--top`. */
   #map-view { position: fixed; top: 0; left: 0; right: 0; bottom: 0; }
-  #progress-view[hidden], #map-view[hidden], #backlog-view[hidden],
+  #progress-view[hidden], #map-view[hidden], #leap-view[hidden], #backlog-view[hidden],
   #decisions-view[hidden], #metrics-view[hidden], #map-drawn[hidden], #map-none[hidden],
   #bar span[hidden] { display: none; }
   #map-none {
@@ -73,17 +80,70 @@
     color: var(--text);
   }
   #map-none.stale, #map-none.failed { color: var(--deleted); }
+  /* The record an id on any view names, beside the view and above it
+     (`records.js`). */
+  #record {
+    position: fixed;
+    top: var(--top); right: 0; bottom: 0;
+    width: min(46vw, 760px);
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    background: #080a14;
+    border-left: 1px solid var(--line);
+    box-shadow: -14px 0 36px rgba(0, 0, 0, 0.55), -1px 0 14px rgba(0, 229, 255, 0.12);
+  }
+  #record[hidden] { display: none; }
+  #record-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  #record-named { flex: 1; min-width: 0; }
+  #record-id { color: var(--text); font-weight: 600; }
+  #record-built { color: var(--faint); }
+  #record-built.stale, #record-built.failed { color: var(--deleted); }
+  #record-close {
+    flex: none;
+    font: inherit;
+    color: var(--faint);
+    background: transparent;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 2px 8px;
+    cursor: pointer;
+  }
+  #record-close:hover, #record-close:focus-visible {
+    color: var(--modified);
+    border-color: var(--modified);
+    outline: none;
+  }
+  #record-body {
+    flex: 1;
+    overflow: auto;
+    margin: 0;
+    padding: 12px 14px;
+    color: var(--text);
+    font-size: 12px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
 </style>
 </head>
 <body class="listing" data-view="/*VIEW*/">
 <nav id="bar" role="tablist" aria-label="Views of the work">
   <button id="tab-progress" type="button" role="tab" aria-selected="true" aria-controls="progress-view">Progress</button>
   <button id="tab-map" type="button" role="tab" aria-selected="false" aria-controls="map-view" tabindex="-1">Map</button>
+  <button id="tab-leap" type="button" role="tab" aria-selected="false" aria-controls="leap-view" tabindex="-1">Leap</button>
   <button id="tab-backlog" type="button" role="tab" aria-selected="false" aria-controls="backlog-view" tabindex="-1">Backlog</button>
   <button id="tab-decisions" type="button" role="tab" aria-selected="false" aria-controls="decisions-view" tabindex="-1">Decisions</button>
   <button id="tab-metrics" type="button" role="tab" aria-selected="false" aria-controls="metrics-view" tabindex="-1">Metrics</button>
-  <span>&#x2190; &#x2192; move between them</span>
-  <span id="hint-decisions" hidden>n p: the next and the previous decision; f: the filters</span>
+  <span>&#x2190; &#x2192; move between them; click an id to read it</span>
+  <span id="hint-leap" hidden>n p: the next and the previous place; k: nothing is wrong here; w: say what is wrong here</span>
+  <span id="hint-decisions" hidden>n p: the next and the previous decision; l: the other list; f: the filters</span>
   <span id="hint-metrics" hidden>n p: the next and the previous phase</span>
 </nav>
 <div id="progress-view" role="tabpanel" aria-labelledby="tab-progress">
@@ -95,6 +155,9 @@
 <!--MAP_BODY-->
 </div>
 </div>
+<div id="leap-view" role="tabpanel" aria-labelledby="tab-leap" hidden>
+<!--LEAP_BODY-->
+</div>
 <div id="backlog-view" role="tabpanel" aria-labelledby="tab-backlog" hidden>
 <!--BACKLOG_BODY-->
 </div>
@@ -104,27 +167,45 @@
 <div id="metrics-view" role="tabpanel" aria-labelledby="tab-metrics" hidden>
 <!--METRICS_BODY-->
 </div>
+<aside id="record" aria-label="The record an id names" hidden>
+  <div id="record-head">
+    <div id="record-named">
+      <div id="record-id"></div>
+      <div id="record-built"></div>
+    </div>
+    <button id="record-close" type="button" title="Close the record (Esc)">esc &#x2715;</button>
+  </div>
+  <pre id="record-body" tabindex="0"></pre>
+</aside>
 <script id="progress-data" type="application/json">/*PROGRESS_DATA*/</script>
+<script id="leap-data" type="application/json">/*LEAP_DATA*/</script>
 <script id="backlog-data" type="application/json">/*BACKLOG_DATA*/</script>
 <script id="decisions-data" type="application/json">/*DECISIONS_DATA*/</script>
 <script id="metrics-data" type="application/json">/*METRICS_DATA*/</script>
+<script id="records-data" type="application/json">/*RECORDS_DATA*/</script>
+<script id="work-acts-as" type="application/json">/*ACTS_AS*/</script>
 <script id="work-map-data" type="application/json">/*MAP_DATA*/</script>
-<script>/*D3*/</script>
-<script>/*FOLLOW*/</script>
-<script>/*PROGRESS_SCRIPT*/</script>
-<script>/*MAP_SCRIPT*/</script>
-<script>/*BACKLOG_SCRIPT*/</script>
-<script>/*DECISIONS_SCRIPT*/</script>
-<script>/*METRICS_SCRIPT*/</script>
-<script>
+<script nonce="/*NONCE*/">/*D3*/</script>
+<script nonce="/*NONCE*/">/*FOLLOW*/</script>
+<script nonce="/*NONCE*/">/*ACT*/</script>
+<script nonce="/*NONCE*/">/*SHARED*/</script>
+<script nonce="/*NONCE*/">/*CODE*/</script>
+<script nonce="/*NONCE*/">/*RECORDS*/</script>
+<script nonce="/*NONCE*/">/*PROGRESS_SCRIPT*/</script>
+<script nonce="/*NONCE*/">/*MAP_SCRIPT*/</script>
+<script nonce="/*NONCE*/">/*LEAP_SCRIPT*/</script>
+<script nonce="/*NONCE*/">/*BACKLOG_SCRIPT*/</script>
+<script nonce="/*NONCE*/">/*DECISIONS_SCRIPT*/</script>
+<script nonce="/*NONCE*/">/*METRICS_SCRIPT*/</script>
+<script nonce="/*NONCE*/">
 (function () {
   "use strict";
   // The views, in the bar's order, and which is shown. The progress,
-  // backlog, decisions and metrics views each draw and follow their own
-  // document, as their own pages do. The map's document is held here:
-  // the map is drawn only while its view is shown, since it is fitted
-  // to the room it has, and a view that is not shown has none.
-  var VIEWS = ["progress", "map", "backlog", "decisions", "metrics"];
+  // leap, backlog, decisions and metrics views each draw and follow
+  // their own document, as their own pages do. The map's document is
+  // held here: the map is drawn only while its view is shown, since it
+  // is fitted to the room it has, and a view that is not shown has none.
+  var VIEWS = ["progress", "map", "leap", "backlog", "decisions", "metrics"];
   var byId = function (id) { return document.getElementById(id); };
   var where = window.location || { hash: "" };
   var shown = null;

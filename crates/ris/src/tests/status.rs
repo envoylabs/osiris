@@ -24,6 +24,7 @@ fn a_paused_seat_not_running_says_paused_beside_what_it_holds() {
         running: false,
         activity: None,
         faults: Vec::new(),
+        waits: Vec::new(),
         stopped: None,
         last_run: None,
         usage: None,
@@ -87,6 +88,7 @@ fn a_paused_running_seat_says_paused_on_its_own_line() {
             stuck: false,
         }),
         faults: vec!["cannot write the build cache".into()],
+        waits: Vec::new(),
         stopped: None,
         last_run: None,
         usage: None,
@@ -544,6 +546,7 @@ fn a_stopped_seat_says_why_beside_it() {
         running: false,
         activity: None,
         faults: Vec::new(),
+        waits: Vec::new(),
         stopped: Some(Stopped::new(
             StopReason::UsageLimit,
             Some("3:20am (UTC)".into()),
@@ -724,20 +727,27 @@ fn a_stopped_seat_says_why_beside_it() {
     assert!(!seat_lines(&s, "../rook").contains("stopped"));
 
     // An item handed over says where it stands, a line each beneath the
-    // first: its checks, its merge in the line, or merging.
-    let work = crate::schema::SeatWork {
-        item: ris_core::ids::ItemId(9),
-        command: "done".into(),
-        waited: false,
-        merge_lock: None,
-        stage: crate::schema::WorkStage::Checks,
-        merge_line: None,
-        check: None,
+    // first: its checks, its merge in the line, or merging. The line
+    // prints the work's `said`, which is worked out from the stage, the
+    // line of merges and the lock, as `work_of` fills it.
+    let work = |stage,
+                merge_lock: Option<crate::schema::SeatMergeLock>,
+                merge_line: Option<crate::schema::SeatMergeLine>| {
+        crate::schema::SeatWork {
+            item: ris_core::ids::ItemId(9),
+            command: "done".into(),
+            waited: false,
+            said: stage_said(stage, merge_line.as_ref(), merge_lock.as_ref()),
+            merge_lock,
+            stage,
+            merge_line,
+            check: None,
+        }
     };
     // The seat's second line when `work` is the one item it handed over.
-    let second = |work: &crate::schema::SeatWork| {
+    let second = |work: crate::schema::SeatWork| {
         let s = Seat {
-            work: vec![work.clone()],
+            work: vec![work],
             ..s.clone()
         };
         seat_lines(&s, "../rook")
@@ -747,58 +757,53 @@ fn a_stopped_seat_says_why_beside_it() {
             .trim_start()
             .to_owned()
     };
-    assert_eq!(second(&work), "I-9 handed over: its checks run");
-    let work = crate::schema::SeatWork {
-        stage: crate::schema::WorkStage::MergeLine,
-        ..work
-    };
-    assert_eq!(second(&work), "I-9 handed over: its merge is in the line");
-    // A merge says whose merge it waits for.
-    let work = crate::schema::SeatWork {
-        command: "merge".into(),
-        merge_lock: Some(crate::schema::SeatMergeLock {
+    let lock = || {
+        Some(crate::schema::SeatMergeLock {
             holds: false,
             holder: "I-4".into(),
             holder_seat: "heron".into(),
-        }),
-        ..work
+        })
     };
+    use crate::schema::WorkStage;
     assert_eq!(
-        second(&work),
+        second(work(WorkStage::Checks, None, None)),
+        "I-9 handed over: its checks run"
+    );
+    assert_eq!(
+        second(work(WorkStage::MergeLine, None, None)),
+        "I-9 handed over: its merge is in the line"
+    );
+    // A merge says whose merge it waits for.
+    assert_eq!(
+        second(work(WorkStage::MergeLine, lock(), None)),
         "I-9 handed over: its merge is in the line; it waits for the merge lock, which I-4 \
          (heron) holds"
     );
-    let work = crate::schema::SeatWork {
-        stage: crate::schema::WorkStage::Merging,
-        ..work
-    };
     assert_eq!(
-        second(&work),
+        second(work(WorkStage::Merging, lock(), None)),
         "I-9 handed over: it is merging, and holds the merge lock"
     );
     // A merge that waits its turn says what is being merged, for how
     // long, and how many merges are ahead, in place of the lock, which
     // is then the one ahead's.
-    let work = crate::schema::SeatWork {
-        stage: crate::schema::WorkStage::MergeLine,
-        merge_lock: Some(crate::schema::SeatMergeLock {
-            holds: false,
-            holder: "I-4".into(),
-            holder_seat: "heron".into(),
-        }),
-        merge_line: Some(crate::schema::SeatMergeLine {
-            ahead: 2,
-            merging: ris_core::ids::ItemId(4),
-            merging_seat: "heron".into(),
-            merging_seconds: 12 * 60,
-        }),
-        ..work
+    let line = crate::schema::SeatMergeLine {
+        ahead: 2,
+        merging: ris_core::ids::ItemId(4),
+        merging_seat: "heron".into(),
+        merging_seconds: 12 * 60,
     };
     assert_eq!(
-        second(&work),
+        second(work(WorkStage::MergeLine, lock(), Some(line))),
         "I-9 handed over: its merge is in the line; it waits its turn to merge: I-4 (heron) \
          is being merged, for 12m, and 2 merges are ahead of it"
     );
+    // The line prints the words the work carries and works out none of
+    // its own.
+    let carried = crate::schema::SeatWork {
+        said: "the words it carries".into(),
+        ..work(WorkStage::Checks, None, None)
+    };
+    assert_eq!(second(carried), "I-9 handed over: the words it carries");
 }
 
 /// A merge is told what it waits for in the line of merges: the item
@@ -852,6 +857,50 @@ fn a_merge_is_told_what_it_waits_for_in_the_line() {
         ]
     );
     assert_eq!(waits("wren"), [(5, None)]);
+    // Each piece of work carries where it stands in the words `ris
+    // status` says after `handed over: `, for the Progress view.
+    let said: Vec<(u32, String)> = work_of(&work, None, &line, &no_clock(), 61_000, &state, "rook")
+        .into_iter()
+        .map(|w| (w.item.0, w.said))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (1, "its checks run".to_owned()),
+            (
+                3,
+                "its merge is in the line; it waits its turn to merge: I-2 (heron) is being \
+                 merged, for 1m, and 1 merge is ahead of it"
+                    .to_owned()
+            ),
+        ]
+    );
+}
+
+/// What brings a seat back is said in the summary's words: for a seat
+/// that waits, that it starts again by itself and that the command
+/// starts it now; for one that stopped otherwise, what [`next_said`]
+/// says; the command alone for one that has not run; and nothing where
+/// there is no command.
+#[test]
+fn what_brings_a_seat_back_is_said_in_the_summary_s_words() {
+    let of = |reason| Stopped::new(reason, None, Vec::new(), Vec::new(), None);
+    assert_eq!(
+        back_said("rook", Some(&of(StopReason::Waiting)), Some("ris up rook")).as_deref(),
+        Some("it starts again by itself, or `ris up rook` starts it now")
+    );
+    assert_eq!(
+        back_said("rook", Some(&of(StopReason::Paused)), Some("ris up rook")).as_deref(),
+        Some("nothing starts it again by itself: `ris up rook`")
+    );
+    assert_eq!(
+        back_said("rook", None, Some("ris up rook")).as_deref(),
+        Some("`ris up rook`")
+    );
+    assert_eq!(
+        back_said("rook", Some(&of(StopReason::Waiting)), None),
+        None
+    );
 }
 
 /// The work of `ris done` runs its item's checks until the item is done,
@@ -986,6 +1035,7 @@ fn every_seat_says_its_runner_and_its_model() {
             running: false,
             activity: None,
             faults: Vec::new(),
+            waits: Vec::new(),
             stopped: None,
             last_run: None,
             usage: None,
@@ -1145,8 +1195,15 @@ fn a_summary_line_says_what_brings_a_stopped_seat_back() {
         }),
         attended: false,
         next: Some("ris up rook".into()),
+        // The line is worked out from `stopped` and `next`.
+        stop_said: None,
+        next_said: None,
         merge_line: None,
         work: Vec::new(),
+        in_hand: Vec::new(),
+        waits: Vec::new(),
+        faults: Vec::new(),
+        run: None,
     };
     for (reason, line) in [
         (
@@ -1353,8 +1410,14 @@ fn a_seat_that_holds_back_is_shown_held_back_with_the_window_and_its_reset() {
         }),
         attended: false,
         next: Some("ris up rook".into()),
+        stop_said: None,
+        next_said: None,
         merge_line: None,
         work: Vec::new(),
+        in_hand: Vec::new(),
+        waits: Vec::new(),
+        faults: Vec::new(),
+        run: None,
     };
     assert_eq!(
         summary_line(&seat(Some(1_797_066_000_000))),
@@ -1494,10 +1557,16 @@ fn the_follow_up_line_says_who_takes_them_up() {
         claim_state: None,
         activity: None,
         stopped: None,
+        stop_said: None,
         attended: false,
         next: None,
+        next_said: None,
         merge_line: None,
         work: Vec::new(),
+        in_hand: Vec::new(),
+        waits: Vec::new(),
+        faults: Vec::new(),
+        run: None,
     };
     let running = crate::render::follower_running;
     assert!(running(&[seat(Role::Builder, true)]));
@@ -1592,6 +1661,7 @@ fn a_seat_with_work_running_names_the_check_beneath_it() {
             stuck: true,
         }),
         faults: Vec::new(),
+        waits: Vec::new(),
         stopped: None,
         last_run: None,
         usage: None,
@@ -1625,12 +1695,97 @@ fn a_seat_with_work_running_names_the_check_beneath_it() {
         claim_state: Some("claimed"),
         activity: s.activity.clone(),
         stopped: None,
+        stop_said: None,
         attended: false,
         next: None,
+        next_said: None,
         merge_line: None,
         work: vec![checking(Some(running_test(false)))],
+        in_hand: vec![ris_core::ids::ItemId(9)],
+        waits: Vec::new(),
+        faults: Vec::new(),
+        run: None,
     };
     assert_eq!(summary_line(&summary), "rook       running, on I-9");
+}
+
+/// With nothing opened, a seat's line in `ris summary` and in `ris
+/// status` names what its item in hand waits on and that thing's state,
+/// in the same words.
+#[test]
+fn a_seat_s_line_names_what_its_item_waits_on_and_its_state() {
+    use ris_core::ids::ItemId;
+    let wait = crate::schema::SeatWait {
+        item: ItemId(9),
+        on: "I-4".into(),
+        state: "done, not merged".into(),
+        said: crate::held::said(ItemId(9), "I-4", "done, not merged"),
+    };
+    assert_eq!(wait.said, "I-9 waits on I-4 (done, not merged)");
+    let summary = crate::schema::SummarySeat {
+        seat: "rook".into(),
+        role: Role::Builder,
+        running: true,
+        claim: Some("I-9".into()),
+        claim_state: Some("claimed"),
+        activity: None,
+        stopped: None,
+        stop_said: None,
+        attended: false,
+        next: None,
+        next_said: None,
+        merge_line: None,
+        work: Vec::new(),
+        in_hand: vec![ItemId(9)],
+        waits: vec![wait.clone()],
+        faults: Vec::new(),
+        run: None,
+    };
+    assert_eq!(
+        summary_line(&summary),
+        "rook       running, on I-9; I-9 waits on I-4 (done, not merged)"
+    );
+    let s = Seat {
+        seat: "rook".into(),
+        role: Role::Builder,
+        worktree: None,
+        branch: Some("rook".into()),
+        rebase: None,
+        claim: Some("I-9".into()),
+        claim_state: Some("claimed"),
+        ahead: Some(0),
+        behind: Some(0),
+        uncommitted: Some(0),
+        paused: false,
+        stop_at: None,
+        finishing: false,
+        running: true,
+        activity: None,
+        faults: Vec::new(),
+        waits: vec![wait],
+        stopped: None,
+        last_run: None,
+        usage: None,
+        usage_unread: None,
+        hold_back: BTreeMap::new(),
+        hold_back_unmatched: Vec::new(),
+        next: None,
+        runner: "claude".into(),
+        model: None,
+        runs_name_model: true,
+        reasoning: "medium".into(),
+        person_setup: true,
+        held_by: Vec::new(),
+        work: Vec::new(),
+        checkpoints: Vec::new(),
+        checkpoints_refused: Vec::new(),
+    };
+    let text = seat_lines(&s, "w");
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    assert!(
+        lines.contains(&"I-9 waits on I-4 (done, not merged)"),
+        "{lines:?}"
+    );
 }
 
 /// A seat's line in `ris status` says where it works, or the command
@@ -1657,6 +1812,7 @@ fn a_seat_s_status_line_says_where_it_works_and_what_it_holds() {
         running: false,
         activity: None,
         faults: Vec::new(),
+        waits: Vec::new(),
         stopped: None,
         last_run: None,
         usage: None,
@@ -1783,6 +1939,7 @@ fn a_seat_s_checkout_is_its_branch_its_unfinished_rebase_or_a_detached_head() {
         running: false,
         activity: None,
         faults: Vec::new(),
+        waits: Vec::new(),
         stopped: None,
         last_run: None,
         usage: None,
@@ -1885,4 +2042,75 @@ fn the_supervisor_s_line_names_what_waits_in_a_seat_s_queue() {
     assert_eq!(line(false, true), unstarted);
     assert_eq!(line(false, false), unstarted);
     assert_eq!(line(true, true), "supervisor: running; it starts the seats");
+}
+
+/// A seat's latest run is dated from its `run_started` and its
+/// `run_stopped`, and carries the whole of the last thing the seat said,
+/// over every line of it, where the run has stopped; while it runs there
+/// is no end and no closing message, and a seat that has not run has no
+/// run.
+#[test]
+fn a_seat_s_latest_run_has_its_times_and_its_whole_closing_message() {
+    use crate::written::{after, loaded, open, seat, text};
+    use ris_core::command::Command;
+    use ris_core::ids::Actor;
+    let start = Command::RunStart {
+        seat: seat("rook"),
+        actor: Actor::Person,
+        runner: text("claude"),
+        model: None,
+        reasoning: None,
+        process: None,
+        at_reset: false,
+        held_back_until: None,
+    };
+    let stop = Command::RunStop {
+        seat: seat("rook"),
+        actor: Actor::Person,
+        status: Some(0),
+        usage: None,
+        resets_at: None,
+        ended_at: None,
+        held_back_until: None,
+        unreachable: false,
+    };
+    let cfg = crate::config::AgentConfig {
+        role: Role::Builder,
+        runner: None,
+        model: None,
+        reasoning: None,
+        person_setup: None,
+        allow_read: Vec::new(),
+        allow_write: Vec::new(),
+        start: true,
+        hold_back: std::collections::BTreeMap::new(),
+    };
+    let dir = crate::scratch::dir("run-of");
+    let never = loaded([open("runs")]);
+    assert!(run_of(&never, &dir, "rook", &cfg, false).is_none());
+    let running = after(never, [start]);
+    let n = crate::supervise::latest_start(&running.log, &seat("rook")).expect("a start");
+    let closing = "I-7 waits on I-5, which has not merged.\nIts changes are put aside.";
+    let output = [
+        serde_json::json!({"type": "assistant", "message": {"content": [{"type": "text", "text": closing}]}}),
+        serde_json::json!({"type": "result", "subtype": "x", "is_error": false, "result": "r"}),
+    ]
+    .map(|v| v.to_string())
+    .join("\n");
+    std::fs::write(dir.join(format!("rook-{n}.jsonl")), format!("{output}\n")).unwrap();
+    let began = running.event(n).map(|e| e.at).expect("the start's event");
+    let now = run_of(&running, &dir, "rook", &cfg, true).expect("a run");
+    assert_eq!(
+        (now.started_at, now.ended_at, now.closing),
+        (began, None, None)
+    );
+    let stopped = after(running, [stop]);
+    let ended = stopped_at(&stopped, &seat("rook"));
+    assert!(ended.is_some());
+    let last = run_of(&stopped, &dir, "rook", &cfg, false).expect("a run");
+    assert_eq!(
+        (last.started_at, last.ended_at, last.closing.as_deref()),
+        (began, ended, Some(closing))
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
 }

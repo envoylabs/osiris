@@ -2,7 +2,6 @@
 
 use ris::project::{Appended, CliError, Project};
 use ris::render::{self, Output};
-use ris::schema;
 use ris::style::Styling;
 use ris_core::ids::{Actor, ItemId, PhaseId};
 
@@ -43,15 +42,10 @@ pub(crate) fn show(
     id: &str,
     styling: Styling,
 ) -> Result<Output, CliError> {
-    // Evidence: E-<hex> or E<hex>, the full hash or a unique
-    // prefix of at least 8 characters. The stored output is
-    // printed as it is.
-    let hex = id
-        .strip_prefix(['E', 'e'])
-        .map(|r| r.strip_prefix('-').unwrap_or(r))
-        .filter(|h| h.len() >= 8 && h.chars().all(|c| c.is_ascii_hexdigit()));
-    match hex {
-        Some(hex) => show_evidence(p, &hex.to_ascii_lowercase()),
+    // Evidence, by its whole hash or a start of it that only one
+    // stored piece has. The stored output is printed as it is.
+    match ris::evidence::named_start(id) {
+        Some(hex) => show_evidence(p, &hex),
         None => render::show(&p.load()?, id, actor, styling).map_err(CliError::Other),
     }
 }
@@ -74,14 +68,7 @@ fn show_evidence(p: &Project, hex: &str) -> Result<Output, CliError> {
             )));
         }
     };
-    let text = String::from_utf8_lossy(&bytes).into_owned();
-    Ok(Output::of(
-        text.trim_end().to_owned(),
-        &schema::Show::Evidence(schema::EvidenceContent {
-            evidence: id.to_string(),
-            content: text.clone(),
-        }),
-    ))
+    Ok(render::show_evidence(id, &bytes))
 }
 
 /// `ris summary`: one picture of the open phase, or with `all` of

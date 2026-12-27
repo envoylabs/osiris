@@ -1622,6 +1622,21 @@
           "type": "string"
         },
         {
+          "const": "LeapDraw",
+          "description": "The person drawing places in the code to read.",
+          "type": "string"
+        },
+        {
+          "const": "LeapAnswer",
+          "description": "The person saying what is wrong at a place a leap drew.",
+          "type": "string"
+        },
+        {
+          "const": "LeapNothingWrong",
+          "description": "The person saying nothing is wrong at a place a leap drew.",
+          "type": "string"
+        },
+        {
           "const": "RecordReview",
           "description": "An auditor recording a review of one kind over the phase.",
           "type": "string"
@@ -2006,7 +2021,7 @@
       "type": "object"
     },
     "Decisions": {
-      "description": "The decisions taken, for the window's Decisions view to draw: every\ndecision taken, in every phase. Built from the log alone.",
+      "description": "The decisions, for the window's Decisions view to draw: those\nwaiting to be taken and every decision taken, in every phase. Built\nfrom the log alone.",
       "properties": {
         "built_at": {
           "description": "When the document was built, in milliseconds since the Unix\nepoch, as the log's times are.",
@@ -2021,8 +2036,14 @@
           },
           "type": "array"
         },
+        "follow_ups": {
+          "description": "How many taken decisions, of any phase, wait for a follow-up:\nwhat `ris decision follow-ups` lists, held by a seat or not.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
         "line": {
-          "description": "What the view says at its top: how many decisions have been\ntaken, and how many of them were substantive and how many\nmechanical.",
+          "description": "What the view says at its top: how many decisions wait to be\ntaken, how many have been taken, and how many of those were\nsubstantive and how many mechanical; and where any do, how many\ntaken decisions wait for a follow-up.",
           "type": "string"
         },
         "look_error": {
@@ -2051,10 +2072,19 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "waiting": {
+          "description": "The decisions waiting to be taken, which are the person's queue:\nthe open substantive decisions of every phase, in the order\nraised.",
+          "items": {
+            "$ref": "#/$defs/WaitingDecision"
+          },
+          "type": "array"
         }
       },
       "required": [
         "line",
+        "waiting",
+        "follow_ups",
         "decisions",
         "sent_back",
         "phases",
@@ -2583,6 +2613,21 @@
       },
       "required": [
         "follow_ups"
+      ],
+      "type": "object"
+    },
+    "FoundItem": {
+      "properties": {
+        "goal": {
+          "type": "string"
+        },
+        "item": {
+          "$ref": "#/$defs/ItemId"
+        }
+      },
+      "required": [
+        "item",
+        "goal"
       ],
       "type": "object"
     },
@@ -3537,6 +3582,50 @@
       ],
       "type": "object"
     },
+    "LastChange": {
+      "description": "The commit that last changed a place, and the item whose work it is.",
+      "properties": {
+        "commit": {
+          "type": "string"
+        },
+        "goal": {
+          "description": "That item's goal; null where `item` is.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ItemId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The merged item whose work the commit is; null where it is no\nitem's."
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PhaseId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "That item's phase; null where `item` is or it has none."
+        }
+      },
+      "required": [
+        "commit",
+        "item",
+        "goal",
+        "phase"
+      ],
+      "type": "object"
+    },
     "LastLine": {
       "description": "The last line of a run that stopped, as a stopped seat's line shows\nit.",
       "properties": {
@@ -3552,6 +3641,356 @@
       "required": [
         "text",
         "own_words"
+      ],
+      "type": "object"
+    },
+    "Leap": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LeapDrawn"
+        },
+        {
+          "$ref": "#/$defs/LeapAnswered"
+        },
+        {
+          "$ref": "#/$defs/LeapNothingWrong"
+        }
+      ],
+      "description": "`ris leap`: a leap drawn, or the person's answer at one of its places."
+    },
+    "LeapAnswered": {
+      "description": "The person's answer at a place of a leap: the item it added, and\nwhat spot checks found at the same place, given only now so that\nthe two readings can be compared.",
+      "properties": {
+        "about": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ItemId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "draw": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "goal": {
+          "type": "string"
+        },
+        "item": {
+          "$ref": "#/$defs/ItemId"
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PhaseId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The open phase where the item went into it; null for the backlog."
+        },
+        "place": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "spot": {
+          "items": {
+            "$ref": "#/$defs/SpotReading"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "goal",
+        "draw",
+        "place",
+        "item",
+        "about",
+        "phase",
+        "spot"
+      ],
+      "type": "object"
+    },
+    "LeapDrawn": {
+      "description": "A leap drawn: the places, at the commit they were read at.",
+      "properties": {
+        "commit": {
+          "type": "string"
+        },
+        "draw": {
+          "description": "The leap's number, the event that recorded it, as an answer\nnames it with `--draw`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "phase": {
+          "$ref": "#/$defs/PhaseId"
+        },
+        "places": {
+          "items": {
+            "$ref": "#/$defs/LeapPlace"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "phase",
+        "draw",
+        "commit",
+        "places"
+      ],
+      "type": "object"
+    },
+    "LeapNothingWrong": {
+      "description": "The person's answer at a place of a leap that nothing is wrong\nthere: no item is added, and what spot checks found at the same\nplace is given as with an answer that adds one.",
+      "properties": {
+        "draw": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "place": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "spot": {
+          "items": {
+            "$ref": "#/$defs/SpotReading"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "draw",
+        "place",
+        "spot"
+      ],
+      "type": "object"
+    },
+    "LeapPlace": {
+      "description": "One place of a leap, with what ris holds about it.",
+      "properties": {
+        "changed": {
+          "type": "boolean"
+        },
+        "code": {
+          "description": "The function's lines, `start` to `end`, at the leap's commit,\neach ending in a newline.",
+          "type": "string"
+        },
+        "dependents": {
+          "description": "How many other files on the map have an edge to the file.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "end": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "function": {
+          "type": "string"
+        },
+        "last_changed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LastChange"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The commit that last changed one of its lines; null where git\nnames none."
+        },
+        "path": {
+          "type": "string"
+        },
+        "place": {
+          "description": "Its number in the leap, from 1, as an answer names it with\n`--place`.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "risk": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Risk"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How closely the file's change should be read, as `ris map` gives\nit; null for a file the phase did not change."
+        },
+        "spot_picks": {
+          "description": "The spot checks, of any phase, that drew this function, by pick;\nempty where none has. What they found is given with the answer.",
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "start": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "place",
+        "path",
+        "function",
+        "start",
+        "end",
+        "changed",
+        "code",
+        "last_changed",
+        "risk",
+        "dependents",
+        "spot_picks"
+      ],
+      "type": "object"
+    },
+    "LeapShown": {
+      "description": "What the Leap view writes for one place of a leap, in the words\n`ris leap --list` prints for it.",
+      "properties": {
+        "answer": {
+          "description": "The command that records what is wrong at the place.",
+          "type": "string"
+        },
+        "answered": {
+          "description": "What the person has answered at the place, a line for each\nanswer in the order given, and then what each spot check that\ndrew the place found there, which is given only after an answer.\nEmpty until the place is answered.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "heading": {
+          "description": "Where the place is: its file, lines and function, and whether\nthe phase changed it.",
+          "type": "string"
+        },
+        "nothing_wrong": {
+          "description": "The command that records that nothing is wrong at the place.",
+          "type": "string"
+        },
+        "orientation": {
+          "description": "What ris holds about the place, a line each: what last changed\nit, its file's risk and dependents, and whether a spot check\ndrew it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "heading",
+        "orientation",
+        "answer",
+        "nothing_wrong",
+        "answered"
+      ],
+      "type": "object"
+    },
+    "LeapTotals": {
+      "description": "The person's leaps in a phase.",
+      "properties": {
+        "answered": {
+          "description": "The places drawn that the person answered, with what is wrong\nthere or that nothing is; a place answered twice is counted once.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "draws": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "items": {
+          "description": "The items the person's answers added.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "places": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "draws",
+        "places",
+        "items",
+        "answered"
+      ],
+      "type": "object"
+    },
+    "LeapView": {
+      "description": "The person's latest leap in the open phase, for the window's Leap\nview to draw: the leap as `ris leap --json` gives it, and for each\nof its places the lines `ris leap --list` prints about it. Built\nfrom the log and, for the code and what git blames, the repository.",
+      "properties": {
+        "built_at": {
+          "description": "When the document was built, in milliseconds since the Unix\nepoch, as the log's times are.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "colours": {
+          "additionalProperties": {
+            "$ref": "#/$defs/LineColours"
+          },
+          "description": "The colours of the places' code, by path, as the map document\ncarries a file's (`colours`): the lines of each place under\n`new`, by line number, and nothing under `old`. A file with\nnothing coloured is left out.",
+          "type": "object"
+        },
+        "leap": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LeapDrawn"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The leap shown; null with no phase open, or none drawn in the\nopen phase."
+        },
+        "line": {
+          "description": "What the view says at its top: the leap shown, or that there is\nnone, with the command that draws one.",
+          "type": "string"
+        },
+        "look_error": {
+          "description": "Why the window's latest look at the work failed, while no look\nsince has succeeded: the rest of the document is the last one\nbuilt. Null while looks succeed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "shown": {
+          "description": "What the view writes for each place of `leap`, in its order;\nempty where `leap` is null.",
+          "items": {
+            "$ref": "#/$defs/LeapShown"
+          },
+          "type": "array"
+        },
+        "stale_after_seconds": {
+          "description": "How old the document may be, by the reader's clock, before the\npage marks it stale, as the progress document's. In seconds; 60.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "line",
+        "leap",
+        "shown",
+        "colours",
+        "built_at",
+        "stale_after_seconds",
+        "look_error"
       ],
       "type": "object"
     },
@@ -4926,6 +5365,10 @@
         "largest_prompt": {
           "$ref": "#/$defs/RunSizes"
         },
+        "leaps": {
+          "$ref": "#/$defs/LeapTotals",
+          "description": "The person's leaps in the phase, and the items their answers\nadded."
+        },
         "phase": {
           "$ref": "#/$defs/PhaseId"
         },
@@ -5007,6 +5450,7 @@
         "phase",
         "reviews",
         "spot_check_review",
+        "leaps",
         "review_items",
         "items",
         "totals",
@@ -5676,12 +6120,26 @@
           },
           "type": "array"
         },
+        "decisions": {
+          "description": "The decisions about it, as `ris show` lists them, each with its\nanswer and rationale once taken.",
+          "items": {
+            "$ref": "#/$defs/Decision"
+          },
+          "type": "array"
+        },
         "goal_start": {
           "description": "The start of its goal: its first sentence, cut at 120\ncharacters and ending in `…` when cut.",
           "type": "string"
         },
         "id": {
           "$ref": "#/$defs/ItemId"
+        },
+        "messages": {
+          "description": "The messages about it, newest first, each in full, as `ris show`\nlists them for the person: those the person did not send.",
+          "items": {
+            "$ref": "#/$defs/Message"
+          },
+          "type": "array"
         },
         "seat": {
           "anyOf": [
@@ -5712,7 +6170,9 @@
         "state",
         "seat",
         "waits_on",
-        "audited_by"
+        "audited_by",
+        "decisions",
+        "messages"
       ],
       "type": "object"
     },
@@ -5869,6 +6329,84 @@
       ],
       "type": "object"
     },
+    "Record": {
+      "description": "One record as `ris show <id>` gives it to the person who opened the\nwindow.",
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/Show",
+          "description": "What `ris show <id> --json` carries as its data."
+        },
+        "id": {
+          "description": "The record's id: as it was asked for, and for evidence its whole\nid, of which the word asked for may be the start.",
+          "type": "string"
+        },
+        "text": {
+          "description": "What `ris show <id>` prints, with no colour.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text",
+        "data"
+      ],
+      "type": "object"
+    },
+    "RecordAnswer": {
+      "description": "The window's answer when the page asks for the record a word names.",
+      "properties": {
+        "asked": {
+          "description": "The word asked for, as the page asked for it.",
+          "type": "string"
+        },
+        "record": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Record"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The record it names, as `ris show` names one by it; null where it\nnames none the window holds."
+        }
+      },
+      "required": [
+        "asked",
+        "record"
+      ],
+      "type": "object"
+    },
+    "Records": {
+      "description": "What the window's page follows of the records it shows beside a view\nwhen an id is clicked: when the window last read them, from the log\nand the evidence the views name, and whether its latest look failed.\nThe page asks for each record by its id ([`RecordAnswer`]), and asks\nagain for the one it shows when this changes.",
+      "properties": {
+        "built_at": {
+          "description": "When the records were read, in milliseconds since the Unix\nepoch, as the log's times are.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "look_error": {
+          "description": "Why the window's latest look at the work failed, while no look\nsince has succeeded: the records the window answers with are the\nlast ones read. Null while looks succeed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stale_after_seconds": {
+          "description": "How old the document may be, by the reader's clock, before the\npage marks it stale, as the progress document's. In seconds; 60.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "built_at",
+        "stale_after_seconds",
+        "look_error"
+      ],
+      "type": "object"
+    },
     "Refusal": {
       "description": "Why a command was not applied.",
       "oneOf": [
@@ -5909,6 +6447,39 @@
           "const": "no_open_phase",
           "description": "The command needs an open phase and there is none.",
           "type": "string"
+        },
+        {
+          "const": "leap_is_for_the_person",
+          "description": "A leap is the person's: it puts code before them to read.",
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A leap was drawn for this phase, which is no longer the open one.",
+          "properties": {
+            "leap_phase_changed": {
+              "$ref": "#/$defs/PhaseId"
+            }
+          },
+          "required": [
+            "leap_phase_changed"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "No leap of the open phase was drawn at this event.",
+          "properties": {
+            "not_a_leap": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "not_a_leap"
+          ],
+          "type": "object"
         },
         {
           "const": "phase_already_open",
@@ -7566,6 +8137,39 @@
       ],
       "type": "object"
     },
+    "SeatRun": {
+      "description": "A seat's latest run, as the log and its run file record it.",
+      "properties": {
+        "closing": {
+          "description": "The seat's closing message: the whole of the last thing it said\nin the run, in its own words (`crate::runner::last_said`). Null\nwhile it runs, where it said nothing, and where its run file\ncannot be read.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ended_at": {
+          "description": "When it ended, as its `run_stopped` records it\n(`crate::status::stopped_at`); null while it runs, and where its\nstop is not recorded yet.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "started_at": {
+          "description": "When it began, in milliseconds since the Unix epoch, as its\n`run_started` records it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "started_at",
+        "ended_at",
+        "closing"
+      ],
+      "type": "object"
+    },
     "SeatStatus": {
       "properties": {
         "activity": {
@@ -7760,6 +8364,13 @@
             "null"
           ]
         },
+        "waits": {
+          "description": "What its items in hand and set aside wait on (`crate::held`);\nempty where nothing waits.",
+          "items": {
+            "$ref": "#/$defs/SeatWait"
+          },
+          "type": "array"
+        },
         "work": {
           "description": "The work of `ris done` or `ris merge` that the seat's commands\nleft running apart from them; empty where none runs.",
           "items": {
@@ -7791,6 +8402,7 @@
         "running",
         "activity",
         "faults",
+        "waits",
         "stopped",
         "last_run",
         "usage",
@@ -7830,6 +8442,34 @@
         "seat",
         "status",
         "log"
+      ],
+      "type": "object"
+    },
+    "SeatWait": {
+      "description": "What an item of a seat's waits on (`crate::held`).",
+      "properties": {
+        "item": {
+          "$ref": "#/$defs/ItemId",
+          "description": "The seat's item, in hand or set aside."
+        },
+        "on": {
+          "description": "What it waits on, by id: an item, a decision or a person action.",
+          "type": "string"
+        },
+        "said": {
+          "description": "The wait in words, as `ris status`, `ris summary` and the\nProgress view say it.",
+          "type": "string"
+        },
+        "state": {
+          "description": "The state of what it waits on, in words: for an item `done, not\nmerged`, `claimed by` its seat, or its state as `ris summary`\nshows it; for a decision `open`, `taken`, `sent back to` its\nraiser `to be written again` or `superseded by` the one that\nreplaced it; for an action `not done` or `done`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "item",
+        "on",
+        "state",
+        "said"
       ],
       "type": "object"
     },
@@ -7904,6 +8544,10 @@
           ],
           "description": "For a merge, where it stands with the merge lock: null for the\nwork of `ris done` while its checks run, and where no merge\nrecords holding the lock."
         },
+        "said": {
+          "description": "Where the item stands, in words, as `ris status` says it after\n`I-n handed over: `, which the Progress view says as well: from\n`stage`, with what `merge_line` or `merge_lock` gives it to wait\nfor.",
+          "type": "string"
+        },
         "stage": {
           "$ref": "#/$defs/WorkStage",
           "description": "Where the item it works stands: `checks`, its checks running (the\nwork of `ris done` on an item not yet done); `merge_line`, its\nmerge waiting its turn or the merge lock; `merging`, its merge\nholding the lock."
@@ -7919,6 +8563,7 @@
         "waited",
         "merge_lock",
         "stage",
+        "said",
         "merge_line",
         "check"
       ],
@@ -8344,6 +8989,38 @@
         "commit",
         "places",
         "off"
+      ],
+      "type": "object"
+    },
+    "SpotReading": {
+      "description": "A spot check that drew a place, and what its findings there added.",
+      "properties": {
+        "finished": {
+          "description": "Whether the spot check has finished reading: a spot-check review\nis recorded for the pick's phase after the pick. Where it has\nnot, `found` is what it has found so far.",
+          "type": "boolean"
+        },
+        "found": {
+          "description": "Empty where it found nothing there.",
+          "items": {
+            "$ref": "#/$defs/FoundItem"
+          },
+          "type": "array"
+        },
+        "pick": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "seat": {
+          "$ref": "#/$defs/AgentName",
+          "description": "The auditor seat that drew it."
+        }
+      },
+      "required": [
+        "pick",
+        "seat",
+        "finished",
+        "found"
       ],
       "type": "object"
     },
@@ -9831,6 +10508,109 @@
         },
         {
           "additionalProperties": false,
+          "description": "The person leapt into the code of `phase`'s tree at `tip`: the\n`count` places drawn are in the scanned text field `places`, as\na spot check's are.",
+          "properties": {
+            "count": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "event": {
+              "const": "leap_drawn",
+              "type": "string"
+            },
+            "phase": {
+              "$ref": "#/$defs/PhaseId"
+            },
+            "tip": {
+              "$ref": "#/$defs/CommitHash"
+            }
+          },
+          "required": [
+            "event",
+            "phase",
+            "tip",
+            "count"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The person said what is wrong at numbered `place` of the leap\n`draw`, and `item` was added for it; `about` is the phase item\nit bears on, or none for a finding that went to the backlog.",
+          "properties": {
+            "about": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ItemId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "draw": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "event": {
+              "const": "leap_finding",
+              "type": "string"
+            },
+            "item": {
+              "$ref": "#/$defs/ItemId"
+            },
+            "phase": {
+              "$ref": "#/$defs/PhaseId"
+            },
+            "place": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "event",
+            "phase",
+            "draw",
+            "place",
+            "item",
+            "about"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The person read numbered `place` of the leap `draw` and said\nnothing is wrong there. No item is added.",
+          "properties": {
+            "draw": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "event": {
+              "const": "leap_nothing_wrong",
+              "type": "string"
+            },
+            "phase": {
+              "$ref": "#/$defs/PhaseId"
+            },
+            "place": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "event",
+            "phase",
+            "draw",
+            "place"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "An auditor did a review of one kind over the phase's whole\nchange set as it stood at `tip`, the commit at the head of the\nphase's work, or null when the project is not in git. What it\nfound travels as items and messages; this records only that the\nreview was done. An item merged after it does not undo it, and a\nkind recorded again stands beside the earlier record. `raised`\nis the items the review added for what it found, as the seat\nnamed them.",
           "properties": {
             "event": {
@@ -10495,6 +11275,20 @@
             "null"
           ]
         },
+        "faults": {
+          "description": "The setup faults it reported (`ris seat fault`) since its latest\nrun started, oldest first, as `ris status` gives them.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "in_hand": {
+          "description": "Every item it has in hand, in id order: those it claimed, and\nthose it finished that have not merged. `claim` is the first.",
+          "items": {
+            "$ref": "#/$defs/ItemId"
+          },
+          "type": "array"
+        },
         "merge_line": {
           "anyOf": [
             {
@@ -10513,8 +11307,26 @@
             "null"
           ]
         },
+        "next_said": {
+          "description": "What brings the seat back, in words, as `ris summary` says it\nafter the seat's state, which the Progress view says as well: for\na seat that waits, that it starts again by itself and that `next`\nstarts it now; for one stopped otherwise, whether anything starts\nit again and what to do before `next`; `next` alone for a seat\nthat has not run. Null where `next` is.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "role": {
           "$ref": "#/$defs/Role"
+        },
+        "run": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SeatRun"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its latest run; null before its first."
         },
         "running": {
           "description": "Its agent is running now. A run whose process is gone is not\nrunning, whatever the log says.",
@@ -10522,6 +11334,13 @@
         },
         "seat": {
           "type": "string"
+        },
+        "stop_said": {
+          "description": "Why it stopped, in words, as `ris summary` says it, which the\nProgress view says as well: for a seat that waits, `waiting for`\nits role's work and what its items wait for; for any other stop,\n`stopped: ` and the stop's words. Null where `stopped` is.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "stopped": {
           "anyOf": [
@@ -10533,6 +11352,13 @@
             }
           ],
           "description": "For a seat not running that has run: why it stopped, as\n`ris status` gives it. Null while it runs and before its first\nrun."
+        },
+        "waits": {
+          "description": "What its items in hand and set aside wait on (`crate::held`), as\n`ris status` gives it; empty where nothing waits.",
+          "items": {
+            "$ref": "#/$defs/SeatWait"
+          },
+          "type": "array"
         },
         "work": {
           "description": "The work of `ris done` or `ris merge` its commands left running\napart from them, as `ris status` gives it; empty where none runs.",
@@ -10550,10 +11376,16 @@
         "claim_state",
         "activity",
         "stopped",
+        "stop_said",
         "attended",
         "next",
+        "next_said",
         "merge_line",
-        "work"
+        "work",
+        "in_hand",
+        "waits",
+        "faults",
+        "run"
       ],
       "type": "object"
     },
@@ -11165,6 +11997,57 @@
       ],
       "type": "object"
     },
+    "WaitingDecision": {
+      "description": "A decision waiting to be taken, with its case: what `ris eli5 --json`\ngives for it, when it was raised and the commands that answer it.",
+      "properties": {
+        "answers": {
+          "description": "The commands that answer it, as `ris eli5` prints them: the one\nthat takes one of its options, then the one that gives an answer\noutside them.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "decision": {
+          "$ref": "#/$defs/Decision"
+        },
+        "explanation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Explanation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null when no explanation is recorded."
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PhaseId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The phase that was open when it was raised; null when none was."
+        },
+        "raised_at": {
+          "description": "When it was raised, in milliseconds since the Unix epoch; 0 when\nunknown.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "raised_at",
+        "phase",
+        "decision",
+        "explanation",
+        "answers"
+      ],
+      "type": "object"
+    },
     "WhereTimeWent": {
       "description": "Where the time of a phase's items went between their adding and\ntheir merge, step by step, and how full the line of merges was,\nworked out from the events the log records for them.",
       "properties": {
@@ -11392,6 +12275,9 @@
     },
     "data.item_supersede": {
       "$ref": "#/$defs/Superseded"
+    },
+    "data.leap": {
+      "$ref": "#/$defs/Leap"
     },
     "data.log": {
       "$ref": "#/$defs/Event"
@@ -11630,6 +12516,9 @@
               "$ref": "#/$defs/data.audit"
             },
             {
+              "$ref": "#/$defs/data.leap"
+            },
+            {
               "$ref": "#/$defs/data.action_raise"
             },
             {
@@ -11753,6 +12642,9 @@
     "page.decisions": {
       "$ref": "#/$defs/Decisions"
     },
+    "page.leap": {
+      "$ref": "#/$defs/LeapView"
+    },
     "page.map": {
       "$ref": "#/$defs/MapLive"
     },
@@ -11761,6 +12653,12 @@
     },
     "page.progress": {
       "$ref": "#/$defs/Progress"
+    },
+    "page.record": {
+      "$ref": "#/$defs/RecordAnswer"
+    },
+    "page.records": {
+      "$ref": "#/$defs/Records"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",

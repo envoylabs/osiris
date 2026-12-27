@@ -15,6 +15,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use itertools::Itertools;
 use serde::Serialize;
 
 use ris_core::event::Structure;
@@ -94,6 +95,9 @@ pub struct Seat {
     // latest run started, oldest first: what the person fixes in the
     // configuration before the next `ris up`.
     pub faults: Vec<String>,
+    /// What its items in hand and set aside wait on (`crate::held`);
+    /// empty where nothing waits.
+    pub waits: Vec<crate::schema::SeatWait>,
     /// For a seat not running that has run: why it stopped. Null while
     /// it runs and before its first run.
     pub stopped: Option<Stopped>,
@@ -791,14 +795,6 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
             let uncommitted = worktree.as_ref().and_then(|w| {
                 git(&w.path, &["status", "--porcelain"]).map(|s| s.lines().count() as u32)
             });
-            let faults: Vec<String> = l
-                .state
-                .faults
-                .get(&AgentName(name.clone()))
-                .into_iter()
-                .flatten()
-                .map(|at| l.text(*at, "what").to_owned())
-                .collect();
             let paused = l.state.paused.contains(&AgentName(name.clone()));
             let usage = crate::usage_windows::latest(&p.root, name);
             let hold_back_unmatched = crate::hold_back::unmatched(&cfg.hold_back, usage.as_ref())
@@ -821,7 +817,8 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                 finishing: l.state.finishing.contains(&AgentName(name.clone())),
                 running,
                 activity,
-                faults,
+                faults: faults_of(l, name),
+                waits: crate::held::waits(l, &AgentName(name.clone())),
                 stopped,
                 last_run: last_run_use(l, name),
                 usage,
@@ -1000,19 +997,22 @@ pub fn work_of(
             // The work of `ris done` is at its merge once its checks have
             // passed, as the work of `ris merge` is from its start.
             let merges = stage != crate::schema::WorkStage::Checks;
+            let merge_lock = holder
+                .filter(|_| merges)
+                .map(|h| crate::schema::SeatMergeLock {
+                    holds: h.of == w.item.to_string(),
+                    holder: h.of.clone(),
+                    holder_seat: h.seat.clone(),
+                });
+            let merge_line = merges.then(|| waits_in(line, w.item, now)).flatten();
             crate::schema::SeatWork {
                 item: w.item,
                 command: w.kind.word().to_owned(),
                 waited: w.waited,
-                merge_lock: holder
-                    .filter(|_| merges)
-                    .map(|h| crate::schema::SeatMergeLock {
-                        holds: h.of == w.item.to_string(),
-                        holder: h.of.clone(),
-                        holder_seat: h.seat.clone(),
-                    }),
+                said: stage_said(stage, merge_line.as_ref(), merge_lock.as_ref()),
+                merge_lock,
                 stage,
-                merge_line: merges.then(|| waits_in(line, w.item, now)).flatten(),
+                merge_line,
                 check: crate::check_clock::of_work(clock, seat, w.item, now),
             }
         })
@@ -1472,7 +1472,8 @@ pub fn stopped_at(l: &Loaded, seat: &AgentName) -> Option<u64> {
 
 /// A stopped seat's state in words, for a seat in `role`: what it waits
 /// for, its role's work and then what its items wait for, or why it
-/// stopped.
+/// stopped. A summary seat carries these words as its `stop_said`, for
+/// the Progress view.
 pub fn stop_said(st: &Stopped, role: Role) -> String {
     if st.reason == StopReason::Waiting {
         let all: Vec<String> = std::iter::once(crate::wait::waits_for(role).to_owned())
@@ -1585,11 +1586,18 @@ pub fn summary_seats(p: &Project, l: &Loaded) -> Vec<crate::schema::SummarySeat>
                 next,
                 work,
             } = position(p, l, &beside, name, cfg);
+            let seat = AgentName(name.clone());
             crate::schema::SummarySeat {
+                in_hand: l.state.in_hand(&seat).map(|i| i.id).collect(),
+                waits: crate::held::waits(l, &seat),
+                faults: faults_of(l, name),
+                run: run_of(l, &beside.runs, name, cfg, running),
                 seat: name.clone(),
                 role: cfg.role,
                 running,
                 activity,
+                next_said: back_said(name, stopped.as_ref(), next.as_deref()),
+                stop_said: stopped.as_ref().map(|st| stop_said(st, cfg.role)),
                 stopped,
                 attended: !started(p, name),
                 next,
@@ -1600,6 +1608,43 @@ pub fn summary_seats(p: &Project, l: &Loaded) -> Vec<crate::schema::SummarySeat>
             }
         })
         .collect()
+}
+
+/// The setup faults `seat` reported (`ris seat fault`) since its latest
+/// run started, oldest first.
+fn faults_of(l: &Loaded, seat: &str) -> Vec<String> {
+    l.state
+        .faults
+        .get(&AgentName(seat.to_owned()))
+        .into_iter()
+        .flatten()
+        .map(|at| l.text(*at, "what").to_owned())
+        .collect()
+}
+
+/// `seat`'s latest run, as its `run_started` and `run_stopped` in the
+/// log `l` record it, with its closing message read from its latest run
+/// file in `runs` by the tool `cfg` binds it to where it is not
+/// `running`. `None` where the log records no run of it.
+fn run_of(
+    l: &Loaded,
+    runs: &Path,
+    seat: &str,
+    cfg: &crate::config::AgentConfig,
+    running: bool,
+) -> Option<crate::schema::SeatRun> {
+    let name = AgentName(seat.to_owned());
+    let started_at = l.event(crate::supervise::latest_start(&l.log, &name)?)?.at;
+    let closing = (!running)
+        .then(|| crate::runner::latest_run(runs, seat))
+        .flatten()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|text| crate::runner::last_said(reads_latest(l, runs, seat, cfg), &text));
+    Some(crate::schema::SeatRun {
+        started_at,
+        ended_at: stopped_at(l, &name).filter(|_| !running),
+        closing,
+    })
 }
 
 /// An item a seat has in hand, as its line names it: the id, and for
@@ -1630,8 +1675,9 @@ fn work_ready_next(seat: &str, next: &str) -> String {
     format!("`ris logs {seat}` shows why it stopped, `{next}` starts it again")
 }
 
-/// A seat's line in `ris summary`: its name, whether it is running and
-/// what it holds, and for a seat that is not running why it stopped
+/// A seat's line in `ris summary`: its name, whether it is running,
+/// what it holds and what its items wait on (`crate::held`), and for a
+/// seat that is not running why it stopped
 /// and the command that brings it back, with what comes before that
 /// command when something does.
 pub fn summary_line(s: &crate::schema::SummarySeat) -> String {
@@ -1639,10 +1685,13 @@ pub fn summary_line(s: &crate::schema::SummarySeat) -> String {
         Some(item) => format!("on {}", in_hand_words(item, s.claim_state)),
         None => "idle".to_owned(),
     };
-    let doing = match &s.merge_line {
+    let merging = match &s.merge_line {
         Some(waits) => format!("{holds}; {}", crate::render::merge_line::seat_waits(waits)),
         None => holds,
     };
+    let doing = std::iter::once(merging)
+        .chain(s.waits.iter().map(|w| w.said.clone()))
+        .join("; ");
     let name = format!("{:<10} ", s.seat);
     if s.running {
         let stuck = stuck_said(s.activity.as_ref(), &s.work).map_or(String::new(), |stuck| {
@@ -1655,14 +1704,26 @@ pub fn summary_line(s: &crate::schema::SummarySeat) -> String {
         None if s.attended => format!("attended, {doing}"),
         None => format!("not started, {doing}"),
     };
-    let then = s
-        .next
-        .as_ref()
-        .map_or(String::new(), |next| match s.stopped.as_ref() {
-            Some(st) => format!("; {}", next_said(&s.seat, st, next)),
-            None => format!("; `{next}`"),
-        });
+    let then = back_said(&s.seat, s.stopped.as_ref(), s.next.as_deref())
+        .map_or(String::new(), |said| format!("; {said}"));
     format!("{name}{state}{then}")
+}
+
+/// What brings `seat` back, in words, `next` being the command that
+/// starts it and `stopped` why it stopped where it has run: what
+/// [`next_said`] says for a seat that stopped, and the command alone
+/// for one that has not run. `None` where there is no command. A
+/// summary seat carries these words as its `next_said`, for the
+/// Progress view, and `ris summary` says the same.
+pub(crate) fn back_said(
+    seat: &str,
+    stopped: Option<&Stopped>,
+    next: Option<&str>,
+) -> Option<String> {
+    next.map(|next| match stopped {
+        Some(st) => next_said(seat, st, next),
+        None => format!("`{next}`"),
+    })
 }
 
 /// What starts `seat` again, stopped as `st` says, `next` being the
@@ -1771,12 +1832,19 @@ fn checkout_said(s: &Seat) -> String {
     }
 }
 
-/// Where the item that work `w` runs for stands, in words: its checks,
-/// or its merge in the line, with what it waits for where that is known
-/// (its turn in the line of merges, then the merge lock), or merging.
-fn stage_said(w: &crate::schema::SeatWork) -> String {
+/// Where an item handed over stands, in words, at `stage` with its
+/// merge waiting as `line` says and the merge lock as `lock` says: its
+/// checks, or its merge in the line, with what it waits for where that
+/// is known (its turn in the line of merges, then the merge lock), or
+/// merging. A seat's work carries these words as its `said`, which
+/// the Progress view shows, and `ris status` says the same.
+pub(crate) fn stage_said(
+    stage: crate::schema::WorkStage,
+    line: Option<&crate::schema::SeatMergeLine>,
+    lock: Option<&crate::schema::SeatMergeLock>,
+) -> String {
     use crate::schema::WorkStage;
-    match (w.stage, &w.merge_line, &w.merge_lock) {
+    match (stage, line, lock) {
         (WorkStage::Checks, _, _) => "its checks run".to_owned(),
         (WorkStage::Merging, _, _) => "it is merging, and holds the merge lock".to_owned(),
         // A merge that waits its turn says what it waits for in the
@@ -1845,7 +1913,8 @@ fn pause_said(stop_at: Option<StopAt>, finishing: bool, running: bool) -> &'stat
 /// A seat as text, `place` being its worktree as shown: everything
 /// about the seat on its first line; for a running seat its last
 /// activity beneath it; for one that stopped, the last line of its run
-/// and what starts it again; its setup faults; then the agent tool that runs it and
+/// and what starts it again; what its items wait on; its setup faults;
+/// then the agent tool that runs it and
 /// the model, its account's usage windows as the tool last reported
 /// them, and what holds it on that tool.
 fn seat_lines(s: &Seat, place: &str) -> String {
@@ -1863,6 +1932,7 @@ fn seat_lines(s: &Seat, place: &str) -> String {
         None => "  idle".into(),
     };
     let running = s.running.then(|| "  running".to_owned());
+    let waits = s.waits.iter().map(|w| format!("\n{:<10} {}", "", w.said));
     let stopped = s
         .stopped
         .as_ref()
@@ -1890,7 +1960,7 @@ fn seat_lines(s: &Seat, place: &str) -> String {
         _ => None,
     };
     let work = s.work.iter().flat_map(|w| {
-        let handed = format!("\n{:<10} {} handed over: {}", "", w.item, stage_said(w));
+        let handed = format!("\n{:<10} {} handed over: {}", "", w.item, w.said);
         let check = w
             .check
             .as_ref()
@@ -1946,6 +2016,7 @@ fn seat_lines(s: &Seat, place: &str) -> String {
         .chain(activity)
         .chain(last)
         .chain(next)
+        .chain(waits)
         .chain(work)
         .chain(faults)
         .chain(checkpoints)
@@ -2040,7 +2111,8 @@ pub fn follow_ups_line(waiting: usize, follower: bool) -> String {
         return String::new();
     }
     format!(
-        "{waiting} taken decision(s) wait for a follow-up (`ris decision follow-ups`): {}\n",
+        "{}: {}\n",
+        crate::render::follow_ups_waiting(waiting),
         crate::render::follow_up_taker(follower, "them")
     )
 }

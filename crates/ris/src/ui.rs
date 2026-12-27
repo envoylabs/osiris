@@ -33,9 +33,12 @@ pub enum View {
     Progress,
     /// The map of the open phase.
     Map,
+    /// The places of the person's latest leap in the open phase.
+    Leap,
     /// The items outside the open phase.
     Backlog,
-    /// The decisions taken, to read through.
+    /// The decisions waiting to be taken and those taken, to read
+    /// through.
     Decisions,
     /// What the work cost and how it went, by phase and by item.
     Metrics,
@@ -46,6 +49,7 @@ impl View {
     pub const ALL: &[View] = &[
         View::Progress,
         View::Map,
+        View::Leap,
         View::Backlog,
         View::Decisions,
         View::Metrics,
@@ -57,6 +61,7 @@ impl View {
         match self {
             View::Progress => "progress",
             View::Map => "map",
+            View::Leap => "leap",
             View::Backlog => "backlog",
             View::Decisions => "decisions",
             View::Metrics => "metrics",
@@ -73,6 +78,7 @@ impl View {
         match self {
             View::Progress => "Progress",
             View::Map => "Map",
+            View::Leap => "Leap",
             View::Backlog => "Backlog",
             View::Decisions => "Decisions",
             View::Metrics => "Metrics",

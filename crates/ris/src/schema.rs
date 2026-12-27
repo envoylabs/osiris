@@ -533,12 +533,24 @@ pub struct SummarySeat {
     /// `ris status` gives it. Null while it runs and before its first
     /// run.
     pub stopped: Option<crate::status::Stopped>,
+    /// Why it stopped, in words, as `ris summary` says it, which the
+    /// Progress view says as well: for a seat that waits, `waiting for`
+    /// its role's work and what its items wait for; for any other stop,
+    /// `stopped: ` and the stop's words. Null where `stopped` is.
+    pub stop_said: Option<String>,
     /// An attended seat: the person runs it, and `ris up` does not
     /// start it.
     pub attended: bool,
     /// The command that brings a seat that is not running back; null
     /// while it runs, and for an attended seat.
     pub next: Option<String>,
+    /// What brings the seat back, in words, as `ris summary` says it
+    /// after the seat's state, which the Progress view says as well: for
+    /// a seat that waits, that it starts again by itself and that `next`
+    /// starts it now; for one stopped otherwise, whether anything starts
+    /// it again and what to do before `next`; `next` alone for a seat
+    /// that has not run. Null where `next` is.
+    pub next_said: Option<String>,
     /// Where the seat's merge waits its turn in the line of merges: what
     /// it waits for, as `ris status` gives it for the seat's work. Null
     /// where it has no merge waiting.
@@ -546,6 +558,52 @@ pub struct SummarySeat {
     /// The work of `ris done` or `ris merge` its commands left running
     /// apart from them, as `ris status` gives it; empty where none runs.
     pub work: Vec<SeatWork>,
+    /// Every item it has in hand, in id order: those it claimed, and
+    /// those it finished that have not merged. `claim` is the first.
+    pub in_hand: Vec<ItemId>,
+    /// What its items in hand and set aside wait on (`crate::held`), as
+    /// `ris status` gives it; empty where nothing waits.
+    pub waits: Vec<SeatWait>,
+    /// The setup faults it reported (`ris seat fault`) since its latest
+    /// run started, oldest first, as `ris status` gives them.
+    pub faults: Vec<String>,
+    /// Its latest run; null before its first.
+    pub run: Option<SeatRun>,
+}
+
+/// What an item of a seat's waits on (`crate::held`).
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct SeatWait {
+    /// The seat's item, in hand or set aside.
+    pub item: ItemId,
+    /// What it waits on, by id: an item, a decision or a person action.
+    pub on: String,
+    /// The state of what it waits on, in words: for an item `done, not
+    /// merged`, `claimed by` its seat, or its state as `ris summary`
+    /// shows it; for a decision `open`, `taken`, `sent back to` its
+    /// raiser `to be written again` or `superseded by` the one that
+    /// replaced it; for an action `not done` or `done`.
+    pub state: String,
+    /// The wait in words, as `ris status`, `ris summary` and the
+    /// Progress view say it.
+    pub said: String,
+}
+
+/// A seat's latest run, as the log and its run file record it.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct SeatRun {
+    /// When it began, in milliseconds since the Unix epoch, as its
+    /// `run_started` records it.
+    pub started_at: u64,
+    /// When it ended, as its `run_stopped` records it
+    /// (`crate::status::stopped_at`); null while it runs, and where its
+    /// stop is not recorded yet.
+    pub ended_at: Option<u64>,
+    /// The seat's closing message: the whole of the last thing it said
+    /// in the run, in its own words (`crate::runner::last_said`). Null
+    /// while it runs, where it said nothing, and where its run file
+    /// cannot be read.
+    pub closing: Option<String>,
 }
 
 /// Where the open phase stands. Its items that are not superseded are
@@ -779,6 +837,174 @@ pub struct SpotFinding {
 pub struct SpotTotals {
     pub places: usize,
     pub items: usize,
+}
+
+/// `ris leap`: a leap drawn, or the person's answer at one of its places.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum Leap {
+    Drawn(LeapDrawn),
+    Answered(LeapAnswered),
+    NothingWrong(LeapNothingWrong),
+}
+
+/// A leap drawn: the places, at the commit they were read at.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct LeapDrawn {
+    pub phase: PhaseId,
+    /// The leap's number, the event that recorded it, as an answer
+    /// names it with `--draw`.
+    pub draw: u64,
+    pub commit: String,
+    pub places: Vec<LeapPlace>,
+}
+
+/// One place of a leap, with what ris holds about it.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct LeapPlace {
+    /// Its number in the leap, from 1, as an answer names it with
+    /// `--place`.
+    pub place: usize,
+    #[serde(flatten)]
+    pub at: crate::spot::Place,
+    /// The function's lines, `start` to `end`, at the leap's commit,
+    /// each ending in a newline.
+    pub code: String,
+    /// The commit that last changed one of its lines; null where git
+    /// names none.
+    pub last_changed: Option<LastChange>,
+    /// How closely the file's change should be read, as `ris map` gives
+    /// it; null for a file the phase did not change.
+    pub risk: Option<crate::map::Risk>,
+    /// How many other files on the map have an edge to the file.
+    pub dependents: usize,
+    /// The spot checks, of any phase, that drew this function, by pick;
+    /// empty where none has. What they found is given with the answer.
+    pub spot_picks: Vec<u64>,
+}
+
+/// The person's latest leap in the open phase, for the window's Leap
+/// view to draw: the leap as `ris leap --json` gives it, and for each
+/// of its places the lines `ris leap --list` prints about it. Built
+/// from the log and, for the code and what git blames, the repository.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct LeapView {
+    /// What the view says at its top: the leap shown, or that there is
+    /// none, with the command that draws one.
+    pub line: String,
+    /// The leap shown; null with no phase open, or none drawn in the
+    /// open phase.
+    pub leap: Option<LeapDrawn>,
+    /// What the view writes for each place of `leap`, in its order;
+    /// empty where `leap` is null.
+    pub shown: Vec<LeapShown>,
+    /// The colours of the places' code, by path, as the map document
+    /// carries a file's (`colours`): the lines of each place under
+    /// `new`, by line number, and nothing under `old`. A file with
+    /// nothing coloured is left out.
+    pub colours: std::collections::BTreeMap<String, crate::colour::LineColours>,
+    /// When the document was built, in milliseconds since the Unix
+    /// epoch, as the log's times are.
+    pub built_at: u64,
+    /// How old the document may be, by the reader's clock, before the
+    /// page marks it stale, as the progress document's. In seconds; 60.
+    pub stale_after_seconds: u64,
+    /// Why the window's latest look at the work failed, while no look
+    /// since has succeeded: the rest of the document is the last one
+    /// built. Null while looks succeed.
+    pub look_error: Option<String>,
+}
+
+/// What the Leap view writes for one place of a leap, in the words
+/// `ris leap --list` prints for it.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct LeapShown {
+    /// Where the place is: its file, lines and function, and whether
+    /// the phase changed it.
+    pub heading: String,
+    /// What ris holds about the place, a line each: what last changed
+    /// it, its file's risk and dependents, and whether a spot check
+    /// drew it.
+    pub orientation: Vec<String>,
+    /// The command that records what is wrong at the place.
+    pub answer: String,
+    /// The command that records that nothing is wrong at the place.
+    pub nothing_wrong: String,
+    /// What the person has answered at the place, a line for each
+    /// answer in the order given, and then what each spot check that
+    /// drew the place found there, which is given only after an answer.
+    /// Empty until the place is answered.
+    pub answered: Vec<String>,
+}
+
+/// The commit that last changed a place, and the item whose work it is.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct LastChange {
+    pub commit: String,
+    /// The merged item whose work the commit is; null where it is no
+    /// item's.
+    pub item: Option<ItemId>,
+    /// That item's goal; null where `item` is.
+    pub goal: Option<String>,
+    /// That item's phase; null where `item` is or it has none.
+    pub phase: Option<PhaseId>,
+}
+
+/// The person's answer at a place of a leap: the item it added, and
+/// what spot checks found at the same place, given only now so that
+/// the two readings can be compared.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct LeapAnswered {
+    pub goal: String,
+    pub draw: u64,
+    pub place: usize,
+    pub item: ItemId,
+    pub about: Option<ItemId>,
+    /// The open phase where the item went into it; null for the backlog.
+    pub phase: Option<PhaseId>,
+    pub spot: Vec<SpotReading>,
+}
+
+/// The person's answer at a place of a leap that nothing is wrong
+/// there: no item is added, and what spot checks found at the same
+/// place is given as with an answer that adds one.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct LeapNothingWrong {
+    pub draw: u64,
+    pub place: usize,
+    pub spot: Vec<SpotReading>,
+}
+
+/// A spot check that drew a place, and what its findings there added.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct SpotReading {
+    pub pick: u64,
+    /// The auditor seat that drew it.
+    pub seat: AgentName,
+    /// Whether the spot check has finished reading: a spot-check review
+    /// is recorded for the pick's phase after the pick. Where it has
+    /// not, `found` is what it has found so far.
+    pub finished: bool,
+    /// Empty where it found nothing there.
+    pub found: Vec<FoundItem>,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct FoundItem {
+    pub item: ItemId,
+    pub goal: String,
+}
+
+/// The person's leaps in a phase.
+#[derive(Clone, Debug, Serialize, JsonSchema, PartialEq, Eq)]
+pub struct LeapTotals {
+    pub draws: usize,
+    pub places: usize,
+    /// The items the person's answers added.
+    pub items: usize,
+    /// The places drawn that the person answered, with what is wrong
+    /// there or that nothing is; a place answered twice is counted once.
+    pub answered: usize,
 }
 
 /// `ris claim`: the brief.
@@ -1575,6 +1801,11 @@ pub struct SeatWork {
     /// merge waiting its turn or the merge lock; `merging`, its merge
     /// holding the lock.
     pub stage: WorkStage,
+    /// Where the item stands, in words, as `ris status` says it after
+    /// `I-n handed over: `, which the Progress view says as well: from
+    /// `stage`, with what `merge_line` or `merge_lock` gives it to wait
+    /// for.
+    pub said: String,
     /// For a merge that waits its turn in the line of merges, which are
     /// made in the order they were asked for: what it waits for. Null
     /// for the work of `ris done` while its checks run, for a merge whose
@@ -1903,6 +2134,12 @@ pub struct ProgressItem {
     /// The seats that have reviewed it, in order; empty while no
     /// auditor has.
     pub audited_by: Vec<AgentName>,
+    /// The decisions about it, as `ris show` lists them, each with its
+    /// answer and rationale once taken.
+    pub decisions: Vec<Decision>,
+    /// The messages about it, newest first, each in full, as `ris show`
+    /// lists them for the person: those the person did not send.
+    pub messages: Vec<Message>,
 }
 
 /// The items outside the open phase, for the window's Backlog view to
@@ -1984,14 +2221,23 @@ pub struct BacklogItem {
     pub bring_in: Option<String>,
 }
 
-/// The decisions taken, for the window's Decisions view to draw: every
-/// decision taken, in every phase. Built from the log alone.
+/// The decisions, for the window's Decisions view to draw: those
+/// waiting to be taken and every decision taken, in every phase. Built
+/// from the log alone.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct Decisions {
-    /// What the view says at its top: how many decisions have been
-    /// taken, and how many of them were substantive and how many
-    /// mechanical.
+    /// What the view says at its top: how many decisions wait to be
+    /// taken, how many have been taken, and how many of those were
+    /// substantive and how many mechanical; and where any do, how many
+    /// taken decisions wait for a follow-up.
     pub line: String,
+    /// The decisions waiting to be taken, which are the person's queue:
+    /// the open substantive decisions of every phase, in the order
+    /// raised.
+    pub waiting: Vec<WaitingDecision>,
+    /// How many taken decisions, of any phase, wait for a follow-up:
+    /// what `ris decision follow-ups` lists, held by a seat or not.
+    pub follow_ups: usize,
     /// Every decision taken, the newest first.
     pub decisions: Vec<TakenDecision>,
     /// The decisions the person sent back to their raisers as unclear
@@ -2012,6 +2258,49 @@ pub struct Decisions {
     /// since has succeeded: the rest of the document is the last one
     /// built. Null while looks succeed.
     pub look_error: Option<String>,
+}
+
+/// What the window's page follows of the records it shows beside a view
+/// when an id is clicked: when the window last read them, from the log
+/// and the evidence the views name, and whether its latest look failed.
+/// The page asks for each record by its id ([`RecordAnswer`]), and asks
+/// again for the one it shows when this changes.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct Records {
+    /// When the records were read, in milliseconds since the Unix
+    /// epoch, as the log's times are.
+    pub built_at: u64,
+    /// How old the document may be, by the reader's clock, before the
+    /// page marks it stale, as the progress document's. In seconds; 60.
+    pub stale_after_seconds: u64,
+    /// Why the window's latest look at the work failed, while no look
+    /// since has succeeded: the records the window answers with are the
+    /// last ones read. Null while looks succeed.
+    pub look_error: Option<String>,
+}
+
+/// The window's answer when the page asks for the record a word names.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct RecordAnswer {
+    /// The word asked for, as the page asked for it.
+    pub asked: String,
+    /// The record it names, as `ris show` names one by it; null where it
+    /// names none the window holds.
+    pub record: Option<Record>,
+}
+
+/// One record as `ris show <id>` gives it to the person who opened the
+/// window.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct Record {
+    /// The record's id: as it was asked for, and for evidence its whole
+    /// id, of which the word asked for may be the start.
+    pub id: String,
+    /// What `ris show <id>` prints, with no colour.
+    pub text: String,
+    /// What `ris show <id> --json` carries as its data.
+    #[schemars(with = "Show")]
+    pub data: Value,
 }
 
 /// What the work cost and how it went, for the window's Metrics view to
@@ -2064,6 +2353,24 @@ pub struct TakenDecision {
     pub decision: Decision,
     /// Null when no explanation is recorded.
     pub explanation: Option<Explanation>,
+}
+
+/// A decision waiting to be taken, with its case: what `ris eli5 --json`
+/// gives for it, when it was raised and the commands that answer it.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct WaitingDecision {
+    /// When it was raised, in milliseconds since the Unix epoch; 0 when
+    /// unknown.
+    pub raised_at: u64,
+    /// The phase that was open when it was raised; null when none was.
+    pub phase: Option<PhaseId>,
+    pub decision: Decision,
+    /// Null when no explanation is recorded.
+    pub explanation: Option<Explanation>,
+    /// The commands that answer it, as `ris eli5` prints them: the one
+    /// that takes one of its options, then the one that gives an answer
+    /// outside them.
+    pub answers: Vec<String>,
 }
 
 /// A run of one of an item's checks that failed.
@@ -2145,6 +2452,7 @@ pub fn commands(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
         ("release", g.subschema_for::<ItemRef>()),
         ("checkpoint take", g.subschema_for::<CheckpointTaken>()),
         ("audit", g.subschema_for::<Audit>()),
+        ("leap", g.subschema_for::<Leap>()),
         ("action raise", g.subschema_for::<ActionRaised>()),
         ("action check", g.subschema_for::<ActionChecked>()),
         ("action done", g.subschema_for::<ActionDone>()),
@@ -2194,7 +2502,9 @@ pub fn data_name(command: &str) -> String {
     format!("data.{}", command.replace(' ', "_"))
 }
 
-/// Every document a page of `ris` draws, by the page's name, with its
+/// Every document a page of `ris` draws, by the page's name (what the
+/// window's page follows of the records it shows beside every view,
+/// and its answer for one record, by the paths it asks at), with its
 /// schema. Each is under `$defs` as `page.<name>`. A page's document is
 /// not an envelope: it is built for the page, not printed by a
 /// command.
@@ -2205,9 +2515,12 @@ pub fn pages(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
     vec![
         (View::Progress.as_str(), g.subschema_for::<Progress>()),
         (View::Map.as_str(), g.subschema_for::<MapLive>()),
+        (View::Leap.as_str(), g.subschema_for::<LeapView>()),
         (View::Backlog.as_str(), g.subschema_for::<Backlog>()),
         (View::Decisions.as_str(), g.subschema_for::<Decisions>()),
         (View::Metrics.as_str(), g.subschema_for::<MetricsView>()),
+        (crate::records::ASKS, g.subschema_for::<Records>()),
+        (crate::records::ONE, g.subschema_for::<RecordAnswer>()),
     ]
 }
 

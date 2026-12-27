@@ -99,6 +99,9 @@ pub struct PhaseMetrics {
     /// The spot check, as a row of `reviews`: recorded, skipped at the
     /// close, or neither.
     pub spot_check_review: KindReview,
+    /// The person's leaps in the phase, and the items their answers
+    /// added.
+    pub leaps: crate::schema::LeapTotals,
     pub review_items: Vec<RaisedByReview>,
     pub items: Vec<ItemId>,
     pub totals: Totals,

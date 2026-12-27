@@ -521,6 +521,44 @@ pub enum Command {
         goal: Text,
         checks: Vec<CheckId>,
     },
+    /// The person's leap into the code of `phase`: the `count` places
+    /// drawn for them to read, at the commit `tip`, with their
+    /// locations in `places`. Refused to anyone but the person, and
+    /// where `phase` is not the open phase. Which functions the tree
+    /// holds is the shell's to draw: the core knows no files.
+    LeapDraw {
+        by: Actor,
+        phase: PhaseId,
+        tip: CommitHash,
+        places: Text,
+        count: usize,
+    },
+    /// The person's answer at one place of a leap: what is wrong there,
+    /// as an item with `goal`, placed and linked as a spot check's
+    /// finding is (`SpotFinding`), and recorded as the leap's finding.
+    /// Refused to anyone but the person, where `draw` is not a leap of
+    /// `phase`, where `phase` is not the open phase, and where `about`
+    /// is not an item of it. That the place is one of the draw's is the
+    /// shell's to check.
+    LeapAnswer {
+        by: Actor,
+        phase: PhaseId,
+        draw: u64,
+        place: usize,
+        about: Option<ItemId>,
+        goal: Text,
+        checks: Vec<CheckId>,
+    },
+    /// The person's answer at one place of a leap that nothing is wrong
+    /// there: recorded, and no item added. Refused as `LeapAnswer` is,
+    /// and as there, that the place is one of the draw's is the shell's
+    /// to check.
+    LeapNothingWrong {
+        by: Actor,
+        phase: PhaseId,
+        draw: u64,
+        place: usize,
+    },
     /// An auditor's judgement of how closely one file's change in the
     /// open phase should be read, with one line of why. Recorded again
     /// for the same path, the later one stands. That the seat is an
@@ -667,6 +705,9 @@ impl Command {
             Self::JudgeRisk { .. } => CommandKind::JudgeRisk,
             Self::SpotPick { .. } => CommandKind::SpotPick,
             Self::SpotFinding { .. } => CommandKind::SpotFinding,
+            Self::LeapDraw { .. } => CommandKind::LeapDraw,
+            Self::LeapAnswer { .. } => CommandKind::LeapAnswer,
+            Self::LeapNothingWrong { .. } => CommandKind::LeapNothingWrong,
             Self::RecordReview { .. } => CommandKind::RecordReview,
             Self::SkipReviews { .. } => CommandKind::SkipReviews,
             Self::RaiseAction { .. } => CommandKind::RaiseAction,
@@ -1282,31 +1323,6 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             {
                 return Err(Refusal::SpotPickChanged);
             }
-            if let Some(id) = about
-                && state.items.get(id).and_then(|i| i.phase) != Some(*phase)
-            {
-                return Err(Refusal::NotInOpenPhase {
-                    item: *id,
-                    phase: state.items.get(id).and_then(|i| i.phase),
-                });
-            }
-            let tag = if about.is_some() {
-                Tag::Open
-            } else {
-                Tag::None
-            };
-            // A spot finding reworks the item --about names where that item
-            // has merged, and nothing else: a finding its text cites is
-            // what it was read against, not work it corrects, and ris audit
-            // has no --reworks or --no-rework to say otherwise.
-            let links = Links {
-                checks,
-                depends_on: &[],
-                carries: &[],
-                reworks: about
-                    .filter(|id| matches!(state.items[id].state, ItemState::Merged { .. }))
-                    .map_or(Rework::Disclaimed, Rework::Of),
-            };
             let finding = Effect::new(Structure::SpotFinding {
                 phase: *phase,
                 pick: *pick,
@@ -1314,10 +1330,56 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
                 about: *about,
                 item: state.next_item_id(),
             });
-            Ok(item_add(state, goal, links, &tag)?
-                .into_iter()
-                .chain([finding])
-                .collect())
+            finding_item(state, *phase, *about, goal, checks, finding)
+        }
+        Command::LeapDraw {
+            by,
+            phase,
+            tip,
+            places,
+            count,
+        } => {
+            check_leap_phase(state, by, *phase)?;
+            Ok(vec![
+                Effect::new(Structure::LeapDrawn {
+                    phase: *phase,
+                    tip: tip.clone(),
+                    count: *count,
+                })
+                .with("places", places),
+            ])
+        }
+        Command::LeapAnswer {
+            by,
+            phase,
+            draw,
+            place,
+            about,
+            goal,
+            checks,
+        } => {
+            check_leap(state, by, *phase, *draw)?;
+            let finding = Effect::new(Structure::LeapFinding {
+                phase: *phase,
+                draw: *draw,
+                place: *place,
+                about: *about,
+                item: state.next_item_id(),
+            });
+            finding_item(state, *phase, *about, goal, checks, finding)
+        }
+        Command::LeapNothingWrong {
+            by,
+            phase,
+            draw,
+            place,
+        } => {
+            check_leap(state, by, *phase, *draw)?;
+            Ok(vec![Effect::new(Structure::LeapNothingWrong {
+                phase: *phase,
+                draw: *draw,
+                place: *place,
+            })])
         }
         Command::JudgeRisk {
             by,
@@ -2344,6 +2406,70 @@ fn check_spot_phase(state: &State, by: &AgentName, phase: PhaseId) -> Result<(),
         return Err(Refusal::SpotPickChanged);
     }
     Ok(())
+}
+
+/// Refuse a leap to anyone but the person, and in any phase but the
+/// open one.
+fn check_leap_phase(state: &State, by: &Actor, phase: PhaseId) -> Result<(), Refusal> {
+    if *by != Actor::Person {
+        return Err(Refusal::LeapIsForThePerson);
+    }
+    if state.require_open_phase()?.id != phase {
+        return Err(Refusal::LeapPhaseChanged(phase));
+    }
+    Ok(())
+}
+
+/// Refuse an answer at a place of the leap `draw` as a leap is refused
+/// (`check_leap_phase`), and where `draw` is not a leap of `phase`.
+fn check_leap(state: &State, by: &Actor, phase: PhaseId, draw: u64) -> Result<(), Refusal> {
+    check_leap_phase(state, by, phase)?;
+    if !state.is_leap(phase, draw) {
+        return Err(Refusal::NotALeap(draw));
+    }
+    Ok(())
+}
+
+/// The item a finding at a drawn place adds, followed by `finding`,
+/// the event that records where it came from. A finding `about` an item
+/// of `phase` goes into that phase, and one about none to the backlog.
+/// It reworks the item `about` names where that item has merged, and
+/// nothing else: a finding its text cites is what it was read against,
+/// not work it corrects, and neither `ris audit` nor `ris leap` has a
+/// --reworks or --no-rework to say otherwise.
+fn finding_item(
+    state: &State,
+    phase: PhaseId,
+    about: Option<ItemId>,
+    goal: &Text,
+    checks: &[CheckId],
+    finding: Effect,
+) -> Result<Vec<Effect>, Refusal> {
+    if let Some(id) = about
+        && state.items.get(&id).and_then(|i| i.phase) != Some(phase)
+    {
+        return Err(Refusal::NotInOpenPhase {
+            item: id,
+            phase: state.items.get(&id).and_then(|i| i.phase),
+        });
+    }
+    let tag = if about.is_some() {
+        Tag::Open
+    } else {
+        Tag::None
+    };
+    let links = Links {
+        checks,
+        depends_on: &[],
+        carries: &[],
+        reworks: about
+            .filter(|id| matches!(state.items[id].state, ItemState::Merged { .. }))
+            .map_or(Rework::Disclaimed, Rework::Of),
+    };
+    Ok(item_add(state, goal, links, &tag)?
+        .into_iter()
+        .chain([finding])
+        .collect())
 }
 
 fn judge_risk(

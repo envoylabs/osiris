@@ -20,24 +20,28 @@ mod decisions;
 pub mod help;
 pub mod ids;
 pub mod item_calls;
+pub mod leap;
 pub mod merge_line;
 pub mod metrics;
 mod progress;
 pub mod push;
+mod records;
 mod report;
 mod show;
 mod state_style;
 mod summary;
 pub mod tools;
+pub mod window;
 mod work;
 
 pub use backlog::backlog;
 pub use decisions::decisions;
-pub use progress::{GOAL_START, PROGRESS_EVENTS, progress, progress_page};
+pub use progress::{GOAL_START, PROGRESS_EVENTS, failed_runs, progress, progress_page};
+pub use records::record;
 pub use report::{Tally, report, report_data, tally};
-pub use show::show;
+pub use show::{show, show_evidence};
 pub use summary::{phase_state, summary};
-pub use work::{Firsts, work_page};
+pub use work::{Firsts, Showing, work_page};
 
 use std::collections::BTreeMap;
 
@@ -305,7 +309,7 @@ fn next_phase_json(l: &Loaded, phase: PhaseId, items: &[&Item]) -> schema::NextP
 }
 
 /// What an item is set aside on, by its id.
-fn blocker_id(b: &Blocker) -> String {
+pub(crate) fn blocker_id(b: &Blocker) -> String {
     match b {
         Blocker::Decision(d) => d.to_string(),
         Blocker::Item(i) => i.to_string(),
@@ -625,6 +629,13 @@ pub fn follower_running(seats: &[schema::SummarySeat]) -> bool {
     seats.iter().any(|s| s.running && s.role.follows_up())
 }
 
+/// How many taken decisions, `waiting`, wait in the follow-up queue, in
+/// the words `ris summary`, `ris status` and the window's Decisions view
+/// say it with.
+pub fn follow_ups_waiting(waiting: usize) -> String {
+    format!("{waiting} taken decision(s) wait for a follow-up (`ris decision follow-ups`)")
+}
+
 /// Who takes up a follow-up waiting in the queue, `what` naming it ("it"
 /// or "them"): a seat already running, at its next item, or, with none
 /// running, the seats `ris up` starts.
@@ -895,14 +906,24 @@ fn decision_block(l: &Loaded, d: &Decision, styling: Styling) -> String {
     format!("{head}{options}{outcome}{}", follow_up_lines(l, d))
 }
 
+/// A decision's state, in a few words: `open`, `taken`, `sent back to`
+/// its raiser `to be written again`, or `superseded by` the decision
+/// that replaced it.
+pub fn decision_state(d: &Decision) -> String {
+    match &d.state {
+        DecisionState::Open => "open".to_owned(),
+        DecisionState::SentBack { .. } => format!("sent back to {} to be written again", d.by),
+        DecisionState::Taken { .. } => "taken".to_owned(),
+        DecisionState::Superseded(by) => format!("superseded by {by}"),
+    }
+}
+
 /// Where a decision stands, in a few words: what was chosen, once it is
 /// taken, and otherwise its state.
 fn decision_standing(l: &Loaded, d: &Decision) -> String {
     match &d.state {
-        DecisionState::Open => "open".to_owned(),
-        DecisionState::SentBack { .. } => format!("sent back to {} to be written again", d.by),
         DecisionState::Taken { chosen, at, .. } => answer_text(l, d, *chosen, *at).to_owned(),
-        DecisionState::Superseded(by) => format!("superseded by {by}"),
+        _ => decision_state(d),
     }
 }
 
@@ -945,6 +966,15 @@ fn message_line(l: &Loaded, m: &Message) -> String {
         m.from,
         crate::graph::cut(&text.join(" "), MESSAGE_START)
     )
+}
+
+/// The decisions about `item`, in id order.
+fn decisions_about(l: &Loaded, item: ItemId) -> Vec<&Decision> {
+    l.state
+        .decisions
+        .values()
+        .filter(|d| d.about == Some(item))
+        .collect()
 }
 
 /// The messages about `item` that `reader` did not send, newest first.
@@ -1035,10 +1065,17 @@ fn ready_in(l: &Loaded, scope: Scope, styling: Styling) -> (String, schema::Read
 /// stands for any: by an option or in their own words. Two lines, with
 /// no newline after the second.
 fn answer_lines(id: &str) -> String {
-    format!(
-        "answer:  ris decide {id} --choose <option number> --reason \"...\"\n     \
-         or  ris decide {id} --other \"your own answer\" --reason \"...\""
-    )
+    let [choose, other] = answer_commands(id);
+    format!("answer:  {choose}\n     or  {other}")
+}
+
+/// The commands that answer the decision `id`: the one that takes one
+/// of its options, then the one that gives an answer outside them.
+fn answer_commands(id: &str) -> [String; 2] {
+    [
+        format!("ris decide {id} --choose <option number> --reason \"...\""),
+        format!("ris decide {id} --other \"your own answer\" --reason \"...\""),
+    ]
 }
 
 /// What the person's inbox ends with: how to act, and what the ids mean.

@@ -795,8 +795,8 @@ fn the_page_embeds_the_document_whole_and_fetches_nothing() {
     // there is no stylesheet link, image, frame or import.
     assert_eq!(
         html.matches("<script").count(),
-        3,
-        "data, d3, the page's own"
+        4,
+        "data, d3, the rows of code, the page's own"
     );
     for fetched in ["<script src", "<link", "<img", "<iframe", "@import"] {
         assert!(

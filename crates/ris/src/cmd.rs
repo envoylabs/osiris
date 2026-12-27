@@ -11,6 +11,7 @@ pub(crate) mod git;
 pub(crate) mod hook;
 pub(crate) mod install;
 pub(crate) mod item;
+pub(crate) mod leap;
 pub(crate) mod log;
 pub(crate) mod logs;
 pub(crate) mod map;

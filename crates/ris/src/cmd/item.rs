@@ -7,10 +7,8 @@ use ris::render::Output;
 use ris::schema;
 use ris_core::command::{Command, Rework, Tag};
 use ris_core::ids::{Actor, ItemId, PhaseId};
-use ris_core::primitives::ItemState;
 
 use super::agent_only;
-use super::git::git;
 use crate::{ItemAdd, PhaseTag};
 
 /// `ris item add`: a new item in the open phase, in a named phase, or
@@ -181,24 +179,21 @@ pub(crate) fn changed(p: &Project, at: &str) -> Result<Output, CliError> {
 /// [`changed`], with `git blame` run in the checkout `here`.
 fn changed_in(p: &Project, here: &std::path::Path, at: &str) -> Result<Output, CliError> {
     let (path, line) = file_line(at)?;
-    let range = format!("{line},{line}");
-    let blame = git(here, &["blame", "--porcelain", "-L", &range, "--", path])
-        .map_err(|e| CliError::Other(format!("git blame could not read {at}: {e}")))?;
-    let commit = blamed_commit(&blame);
-    let named = commit.and_then(|c| super::git::named_item(here, c));
     let l = p.load()?;
-    let item = commit.and_then(|c| item_of_commit(&l, c, named));
-    let text = match (commit, item) {
-        (None, _) => format!("{at} is not committed yet"),
-        (Some(c), Some(item)) => format!("{at} was last changed by {item}, at commit {c}"),
-        (Some(c), None) => format!("{at} was last changed at commit {c}, which is no item's"),
+    let blamed = ris::blame::last_changed(&l, here, None, path, line.into()..=line.into())
+        .map_err(|e| CliError::Other(format!("git blame could not read {at}: {e}")))?;
+    let text = match &blamed {
+        None => format!("{at} is not committed yet"),
+        Some((c, Some(item))) => format!("{at} was last changed by {item}, at commit {c}"),
+        Some((c, None)) => format!("{at} was last changed at commit {c}, which is no item's"),
     };
+    let (commit, item) = blamed.map_or((None, None), |(c, item)| (Some(c), item));
     Ok(Output::of(
         text,
         &schema::LineChanged {
             path: path.to_owned(),
             line,
-            commit: commit.map(str::to_owned),
+            commit,
             item,
         },
     ))
@@ -215,38 +210,6 @@ fn file_line(at: &str) -> Result<(&str, u32), CliError> {
                  such as src/main.rs:12"
             ))
         })
-}
-
-/// The commit `git blame --porcelain` names for its first line: the
-/// first word of its output. `None` where the line is not committed
-/// yet, which blame gives as a commit of zeros.
-fn blamed_commit(blame: &str) -> Option<&str> {
-    blame
-        .split_whitespace()
-        .next()
-        .filter(|c| !c.bytes().all(|b| b == b'0'))
-}
-
-/// The item whose work `commit` is: the item the log records as merged
-/// at it, or else the item its message names (`named`, by
-/// `ris::checks::named_item`), where that item is merged. A message
-/// naming an item not merged (a done commit in a seat's worktree) names
-/// no item: its work is not merged work, which is what an item that
-/// reworks it must name.
-fn item_of_commit(l: &ris::project::Loaded, commit: &str, named: Option<ItemId>) -> Option<ItemId> {
-    let merged_at = l
-        .state
-        .items
-        .values()
-        .find(|i| matches!(&i.state, ItemState::Merged { commit: c, .. } if c.0 == commit));
-    merged_at.map(|i| i.id).or_else(|| {
-        named.filter(|i| {
-            l.state
-                .items
-                .get(i)
-                .is_some_and(|item| matches!(item.state, ItemState::Merged { .. }))
-        })
-    })
 }
 
 /// `ris claim`: take an item; what it prints is the seat's brief.

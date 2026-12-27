@@ -100,6 +100,10 @@ pub struct State {
     pub risks: Map<crate::ids::PhaseId, Vec<u64>>,
     #[serde(default)]
     pub spot_picks: Map<PhaseId, Vec<u64>>,
+    /// The person's leaps in each phase, as the events that drew them,
+    /// oldest first. The places each drew are in the event's text.
+    #[serde(default)]
+    pub leaps: Map<PhaseId, Vec<u64>>,
     /// Each phase's latest review that still stands: the person's
     /// review, and the tip it was taken at. A merge of one of the
     /// phase's items after it moves the tip, and removes it.
@@ -271,6 +275,11 @@ impl State {
             .into_iter()
             .filter(|k| self.kind_review(phase, *k).is_none())
             .collect()
+    }
+
+    /// Whether the event `draw` drew a leap of `phase`.
+    pub fn is_leap(&self, phase: crate::ids::PhaseId, draw: u64) -> bool {
+        self.leaps.get(&phase).is_some_and(|v| v.contains(&draw))
     }
 
     /// The phase that is open, if one is.

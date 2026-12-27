@@ -13,6 +13,58 @@ use std::path::{Path, PathBuf};
 use ris_core::ids::{EvidenceId, Hash};
 use sha2::{Digest, Sha256};
 
+/// The fewest hex digits of a hash that name evidence by its start.
+pub const SHORTEST_START: usize = 8;
+
+/// The hex by which `id`, as `ris show` and the window take an id, names
+/// evidence: `E-<hex>` or `E<hex>`, in either case, where the hex is the
+/// whole hash or its start of at least [`SHORTEST_START`] digits; given
+/// in lower case, as the store names its blobs. None for an id that
+/// names no evidence so.
+pub fn named_start(id: &str) -> Option<String> {
+    id.strip_prefix(['E', 'e'])
+        .map(|r| r.strip_prefix('-').unwrap_or(r))
+        .filter(|h| h.len() >= SHORTEST_START && h.chars().all(|c| c.is_ascii_hexdigit()))
+        .map(str::to_ascii_lowercase)
+}
+
+/// What the start of a hash finds among some evidence ids.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Starting {
+    /// No id's hash begins with it.
+    None,
+    /// One id's hash does.
+    One(EvidenceId),
+    /// More than one id's hash does: this many.
+    Many(usize),
+}
+
+/// The one of `ids` whose hash begins with the lower-case hex `start`,
+/// or how many do where that is not one. Only where exactly one does is
+/// an id named.
+///
+/// What `ids` holds decides what a start names: `ris show` looks among
+/// every blob of the store ([`EvidenceStore::find`]), the window among
+/// the evidence its views list (`crate::render::record`), since that is
+/// all it holds. The Progress view writes a failed run's evidence as
+/// `E-` and the first eight digits of its hash (`assets/progress.html`),
+/// so a start the view shows can name that run's evidence in the window
+/// while `ris show` finds it shared with another blob of the store and
+/// names none. The window opens the evidence of the run the view lists,
+/// which is the one among those it shows that the start was cut from.
+pub fn starting(ids: impl IntoIterator<Item = EvidenceId>, start: &str) -> Starting {
+    match ids
+        .into_iter()
+        .filter(|id| id.0.to_hex().starts_with(start))
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        [] => Starting::None,
+        [id] => Starting::One(*id),
+        many => Starting::Many(many.len()),
+    }
+}
+
 /// A directory of blobs.
 pub struct EvidenceStore {
     dir: PathBuf,
@@ -84,19 +136,17 @@ impl EvidenceStore {
     /// The blob whose id begins with the hex `prefix`, read as `get`
     /// reads it, or what stands in the way of one.
     pub fn find(&self, prefix: &str) -> io::Result<Found> {
-        let ids: Vec<EvidenceId> = fs::read_dir(&self.dir)?
+        let ids = fs::read_dir(&self.dir)?
             .filter_map(|e| e.ok()?.file_name().into_string().ok())
-            .filter(|name| name.starts_with(prefix))
-            .filter_map(|name| Hash::from_hex(&name).map(EvidenceId))
-            .collect();
-        Ok(match ids.as_slice() {
-            [] => Found::None,
-            [id] => match self.read(*id)? {
+            .filter_map(|name| Hash::from_hex(&name).map(EvidenceId));
+        Ok(match starting(ids, prefix) {
+            Starting::None => Found::None,
+            Starting::One(id) => match self.read(id)? {
                 None => Found::None,
-                Some(Content::Whole(bytes)) => Found::One(*id, bytes),
-                Some(Content::Changed) => Found::Changed(*id),
+                Some(Content::Whole(bytes)) => Found::One(id, bytes),
+                Some(Content::Changed) => Found::Changed(id),
             },
-            many => Found::Many(many.len()),
+            Starting::Many(n) => Found::Many(n),
         })
     }
 

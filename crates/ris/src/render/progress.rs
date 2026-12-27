@@ -13,8 +13,8 @@ use ris_core::ids::{Actor, AgentName, DecisionId, ItemId};
 use ris_core::primitives::{Item, ItemState, MessageKind};
 
 use super::{
-    Scope, about_words, blocker_id, class_name, decision_json, next_phase, next_phase_json,
-    phase_head, phase_state, shown_state,
+    Scope, about_words, blocker_id, class_name, decision_json, decisions_about, message_json,
+    messages_about, next_phase, next_phase_json, phase_head, phase_state, shown_state,
 };
 use crate::project::Loaded;
 use crate::schema;
@@ -46,13 +46,8 @@ pub fn progress(
     built_at: u64,
 ) -> schema::Progress {
     let open = l.state.open_phase();
-    let scope = Scope::Open(open.map(|p| p.id));
-    let items: Vec<&Item> = l
-        .state
-        .items
-        .values()
-        .filter(|i| scope.item(i) && !i.state.is_withdrawn())
-        .collect();
+    let scope = open_scope(l);
+    let items = listed(l, scope);
     schema::Progress {
         phase: open.map(|p| phase_head(l, p)),
         phase_state: phase_state(
@@ -71,7 +66,7 @@ pub fn progress(
             .queued_decisions()
             .map(|d| decision_json(l, d))
             .collect(),
-        failed_checks: failed_checks(l, &items),
+        failed_checks: failed_runs(l),
         events: l
             .log
             .iter()
@@ -87,8 +82,9 @@ pub fn progress(
 }
 
 /// The progress page's template: the script that asks the window for
-/// each later document goes in at `/*FOLLOW*/`, the colours of the
-/// states at `/*STATES*/`, and the first document at `/*DATA*/`.
+/// each later document goes in at `/*FOLLOW*/`, what the views share
+/// (`super::work::SHARED`) at `/*SHARED*/`, the colours of the states
+/// at `/*STATES*/`, and the first document at `/*DATA*/`.
 pub(super) const PAGE: &str = include_str!("../../assets/progress.html");
 
 /// The progress page, self-contained, with `doc` as its first document.
@@ -99,13 +95,14 @@ pub fn progress_page(doc: &schema::Progress) -> String {
     embed(&super::document(doc))
 }
 
-/// The page with the states' colours, the following script and `doc`
-/// written in: the document last, so no text in it is taken for
+/// The page with the states' colours, the following script, what the
+/// views share and `doc` written in: the document last, so no text in it is taken for
 /// another's place; the document whole, in a script element
 /// (`super::in_script`).
 fn embed(doc: &serde_json::Value) -> String {
     PAGE.replacen("/*STATES*/", super::state_style::STATES, 1)
         .replacen("/*FOLLOW*/", crate::follow::SCRIPT, 1)
+        .replacen("/*SHARED*/", super::work::SHARED, 1)
         .replacen("/*DATA*/", &super::in_script(doc), 1)
 }
 
@@ -124,6 +121,14 @@ fn progress_item(l: &Loaded, i: &Item) -> schema::ProgressItem {
         seat,
         waits_on: waits_on(l, i),
         audited_by: i.audited_by.clone(),
+        decisions: decisions_about(l, i.id)
+            .into_iter()
+            .map(|d| decision_json(l, d))
+            .collect(),
+        messages: messages_about(l, i.id, &Actor::Person)
+            .into_iter()
+            .map(|m| message_json(l, m))
+            .collect(),
     }
 }
 
@@ -152,6 +157,29 @@ pub(crate) fn goal_start(goal: &str) -> String {
         .find(|&(n, c)| c == '.' && goal[n + 1..].starts_with(char::is_whitespace))
         .map_or(goal.len(), |(n, _)| n + 1);
     crate::graph::cut(goal[..end].trim(), GOAL_START)
+}
+
+/// The items of `scope` the document lists: those neither superseded
+/// nor retired.
+fn listed(l: &Loaded, scope: Scope) -> Vec<&Item> {
+    l.state
+        .items
+        .values()
+        .filter(|i| scope.item(i) && !i.state.is_withdrawn())
+        .collect()
+}
+
+/// What the document of `l` covers: the open phase alone, and nothing
+/// with no phase open.
+fn open_scope(l: &Loaded) -> Scope {
+    Scope::Open(l.state.open_phase().map(|p| p.id))
+}
+
+/// The failed runs the document of `l` lists ([`progress`]'s
+/// `failed_checks`): those of the items it lists. The window keeps the
+/// evidence of each (`crate::records`).
+pub fn failed_runs(l: &Loaded) -> Vec<schema::FailedRun> {
+    failed_checks(l, &listed(l, open_scope(l)))
 }
 
 /// Every failed run of a check on `items`, newest first, each saying

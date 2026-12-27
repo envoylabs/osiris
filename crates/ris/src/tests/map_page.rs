@@ -23,9 +23,10 @@ fn parts(html: &str) -> (&str, &str, &str) {
     crate::page_stand_in::parts(html, DATA)
 }
 
-/// The map page with `script` run in place of its own.
+/// The map page with `script` run in place of its own, after the script
+/// that draws a row of code, which the page carries beside it.
 fn run(html: &str, script: &str) -> Result<Page, String> {
-    Page::run(html, DATA, HELPERS, script)
+    Page::run(html, DATA, &format!("{HELPERS}\n{CODE_ROW}"), script)
 }
 
 /// A phase's map: a judged-high file that sorts last by name, a file

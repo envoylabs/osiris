@@ -30,6 +30,21 @@ var __focused = function () {
   return at < 0 ? null : __lines()[at].getAttribute("data-id");
 };
 
+// The row anywhere on the page that opens what `key` names: an item's
+// id, `seat:` and a seat's name, or either with what it holds under it.
+function __opens(key) {
+  return __page().having("opens").filter(function (r) {
+    return r.getAttribute("data-key") === key;
+  })[0];
+}
+function __clickOpens(key) { __fire(__opens(key), "click"); }
+function __pressOpens(key, k) { __fire(__opens(key), "keydown", { key: k }); }
+
+// The texts of the details drawn in the seats' section.
+function __seatDetails() {
+  return JSON.stringify(__texts(__section("seats").having("detail")));
+}
+
 var __texts = function (els) { return els.map(function (e) { return e.textContent; }); };
 
 // Whether an element's mark says it changed since the reader last

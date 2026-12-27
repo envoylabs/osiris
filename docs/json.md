@@ -161,10 +161,25 @@ is `plugins and MCP servers: not named in this tool's output`.
   `running` (its agent is running now; a run whose process is gone is
   not), `claim` (the item it holds, or `null`), `activity` (for a
   running seat, as in `ris status`), `stopped` (for a seat that has
-  run and is not running, why, as in `ris status`), `attended` (the
-  person runs it, and `ris up` does not start it) and `next` (the
+  run and is not running, why, as in `ris status`), `stop_said` (that
+  stop in the words the text gives it: `waiting for` the seat's work,
+  or `stopped: ` and why; `null` where `stopped` is), `attended` (the
+  person runs it, and `ris up` does not start it), `next` (the
   command that brings a seat that is not running back; `null` while
-  it runs and for an attended seat). `all` says whether `--all` was
+  it runs and for an attended seat) and `next_said` (what brings it
+  back, in the words the text gives after its state: for a seat that
+  waits, that it starts again by itself and that `next` starts it
+  now; for one stopped otherwise, whether anything starts it again and
+  what comes before `next`; `null` where `next` is), `in_hand` (every
+  item it has in hand, in id order: those it claimed and those it
+  finished that have not merged), `waits` (what its items in hand and
+  set aside wait on, as in `ris status`), `faults` (its setup faults,
+  as in `ris status`) and `run` (its latest run: `started_at` and
+  `ended_at`, in milliseconds since the Unix epoch, `ended_at` null
+  while it runs and where its stop is not recorded yet, and `closing`,
+  the whole of the last thing the seat said in that run, in its own
+  words, null while it runs or where it said nothing; `run` is null
+  before its first run). `all` says whether `--all` was
   given, in which case nothing is left out and the `graph` is the work
   in motion in every phase: decisions open or sent back to be written
   again, open actions and unmerged items, where only nodes with an edge are listed.
@@ -351,6 +366,27 @@ is `plugins and MCP servers: not named in this tool's output`.
   backlog. The phase report includes sampled place and finding item
   counts under `spot_check`. Phase review includes the recorded picks
   and findings under `spot_checks` and `spot_findings`.
+- `ris leap`, the person's: a leap drawn, `phase`, `draw` (the event
+  number, which an answer gives as `--draw`), `commit` and `places`,
+  the same whether the leap is printed (`--list`, or wherever no window
+  is opened) or shown in the window on the work.
+  Each place gives its one-based number `place`, the fields of a spot
+  check's place (`path`, `function`, `start`, `end`, `changed`), `code`
+  (those lines at `commit`, each ending in a newline), `last_changed`
+  (`commit`, and `item`, `goal` and `phase` of the merged item whose
+  work it is, each null where it is no item's; null where git blames no
+  commit), `risk` as the map gives the file, null for a file the phase
+  did not change, `dependents`, and `spot_picks`, the picks of any
+  phase that drew the function. `ris leap --answer` returns `goal`,
+  `draw`, `place`, the new `item`, `about`, `phase` (null for the
+  backlog) and `spot`: each pick that drew the place, with `pick`,
+  `seat` and `found`, the `item` and `goal` its findings there added.
+  `ris leap --nothing-wrong` returns `draw`, `place` and `spot`, and
+  adds no item; the log records it as `leap_nothing_wrong`, with
+  `phase`, `draw` and `place`. The draw itself is recorded as
+  `leap_drawn`, with `phase`, `tip` (the commit drawn at) and `count`,
+  and an answer as `leap_finding`, with `phase`, `draw`, `place`,
+  `item` and `about`, after the event that adds its item.
 - `ris status`: `follow_ups`, how many taken decisions wait for a
   follow-up, as the phase state counts them; `reviews`, the auditor's
   three reviews of the open phase as `phase_state` gives them in `ris
@@ -369,7 +405,16 @@ is `plugins and MCP servers: not named in this tool's output`.
   since its output last changed, and `stuck` (quiet for longer than
   `[runner] quiet_after_seconds`); null otherwise; and `faults`, the
   setup faults the seat reported with `ris seat fault` since its latest
-  run started, oldest first; and `stopped`, for a seat not running that
+  run started, oldest first; `waits`, what its items wait on: for each
+  item in hand, each dependency not yet merged, and for each item it
+  set aside, each thing it is set aside on, each as `item`, `on` (the
+  id of what it waits on), `state` (that thing's state in words: for an
+  item `done, not merged`, `claimed by` its seat or its state as `ris
+  summary` shows it; for a decision `open`, `taken`, `sent back to` its
+  raiser `to be written again` or `superseded by` the one that replaced
+  it; for an action `not done` or `done`) and `said` (the wait in the words the
+  text gives it, `I-7 waits on I-3 (done, not merged)`), empty where
+  nothing waits; and `stopped`, for a seat not running that
   has run, why it stopped (null otherwise): `reason`, the first of
   `usage_limit` (the agent tool's last result says it hit its usage
   limit), `setup_fault` (it reported one in that run), `paused` (by the
@@ -507,7 +552,10 @@ is `plugins and MCP servers: not named in this tool's output`.
   closing merge; and `holder_seat`, the seat that merge is for; `stage`,
   where the item stands: `checks` (the work of `ris done`, its item not
   yet done), `merge_line` (its merge waiting its turn or the lock) or
-  `merging` (holding the lock); and `merge_line`, for a merge that
+  `merging` (holding the lock); `said`, where the item stands in the
+  words the text gives after `I-n handed over: `, from `stage` with
+  what `merge_line` or `merge_lock` gives it to wait for; and
+  `merge_line`, for a merge that
   waits its turn in the line of merges, which are made in the order they
   were asked for, or null for the work of `ris done` while its checks
   run, for a merge whose turn it is and for one that has not asked yet:
@@ -1017,7 +1065,11 @@ or skipped. `spot_check_review` is the spot check as one more such row,
 with kind `spot_check`: done, with the seat that recorded it; skipped at
 the close; or neither, for a phase still open or one closed with the
 spot check off. The spot check follows no skill, so its row's `skill`
-holds the words `spot check`, which `ris skill` does not take. The
+holds the words `spot check`, which `ris skill` does not take.
+`leaps` counts the person's leaps in the phase: `draws`, the `places`
+they drew, `answered`, the places of those the person answered, each
+counted once however often it was answered, and the `items` their
+answers added. The
 `review_items` rows link each item to the kinds that
 raised it and report its current state. Usage notes identify incomplete reports. Omitting
 the ID selects the open phase or the most recently closed phase.
@@ -1451,13 +1503,23 @@ disagree.
   cut at 120 characters), `state` as `ris summary` shows it (`ready`,
   `waiting`, `claimed`, `blocked`, `done` or `merged`), `seat` (who
   holds it, or who did it), `waits_on` (the ids it is set aside on or
-  whose merge it waits for) and `audited_by`.
+  whose merge it waits for), `audited_by`, `decisions` (the decisions
+  about it, as `ris show --json` gives them, each with its answer and
+  rationale once taken) and `messages` (the messages about it, newest
+  first, each in full, as `ris show --json` gives them to the person:
+  those the person did not send).
 - `graph` is what waits on what in the open phase, the tree `ris
   summary` draws, with the open decisions and person actions attached.
 - `seats` is every seat as `ris summary` gives it: running or stopped
   and why, its last activity and what it holds, and `merge_line`, what
   its merge waits for in the line of merges, as a seat's `work` has it
-  in `ris status`, or null where it has no merge waiting.
+  in `ris status`, or null where it has no merge waiting. The page
+  draws a seat's line from `stop_said` and `next_said`, each of its
+  `waits` and each piece of its `work` from `said`, so it says what
+  `ris summary` and `ris status` say. A seat's row opens on its `run`,
+  its closing message marked as its own words, its `faults` and each
+  item of `in_hand`, and an item's row on its `decisions` and
+  `messages`, each a row that opens in its turn.
 - `decisions` are the open substantive decisions of every phase, which
   wait on the person.
 - `failed_checks` are the failed runs of checks on the open phase's
@@ -1522,6 +1584,46 @@ nothing.
 
 `crates/ris/tests/map_live.rs` pins these keys.
 
+## The person's latest leap
+
+The Leap view of the page `ris ui` opens draws the person's latest leap
+in the open phase. No command prints the document. It is in the schema
+as `page.leap`. The leap is read back from the log and the repository:
+its places as the log recorded them, their code and what git blames for
+each at the commit the leap was drawn at, whatever has been committed
+since. It is read again only when what was read can have changed: a
+leap was drawn, a phase opened or closed, a risk judgement was recorded
+or a spot check drew places. Any other change to the log gives the
+leap as last read, with a new `built_at`; what the person has answered
+at its places is in the log alone, and every document has it as the
+log then holds it.
+
+- `line` is what the view says at its top: the leap's number, phase,
+  commit and how many places it drew, or that no leap has been drawn in
+  the open phase, or that no phase is open.
+- `leap` is the leap as `ris leap --json` gives one drawn (`phase`,
+  `draw`, `commit`, `places`), or null with none to show.
+- `shown` has an entry for each place of `leap`, in its order, in the
+  words `ris leap --list` prints for the place, so the view writes none
+  of its own: `heading` (its number, file, lines and function, and
+  whether the phase changed it), `orientation` (a line each for what
+  last changed it, its file's risk and dependents, and whether a spot
+  check drew it), `answer`, the command that records what is wrong
+  there, `nothing_wrong`, the command that records that nothing is, and
+  `answered`: a line for each answer the person has given at the place,
+  in the order given, and after them a line for what each spot check
+  that drew the place found there. `answered` is empty until the place
+  is answered, so what a spot check found is given with the answer and
+  not before. Empty where `leap` is null.
+- `colours` is the colours of the places' code by path, in the form of
+  the map document's `colours`: the lines of each place under `new`, by
+  line number, and nothing under `old`.
+- `built_at`, `stale_after_seconds` and `look_error` are as the backlog
+  document's below.
+
+`crates/ris/src/render/tests/leap.rs` pins the words, and
+`crates/ris/src/cmd/tests/leap.rs` the read-back.
+
 ## The items outside the open phase
 
 The Backlog view of the page `ris ui` opens draws the items outside
@@ -1556,18 +1658,31 @@ moves and otherwise every 30 seconds.
 
 `crates/ris/src/render/tests/backlog_doc.rs` pins these keys.
 
-## The decisions taken
+## The decisions
 
-The Decisions view of the page `ris ui` opens reads back over the
-decisions taken, in every phase. No command prints the document. It is
-in the schema as `page.decisions`. It is built from the log alone, by
-the code `ris eli5` prints a decision with, again whenever the log's
-head moves and otherwise every 30 seconds. An open decision is not in
-it.
+The Decisions view of the page `ris ui` opens shows the decisions
+waiting to be taken and reads back over those taken, in every phase.
+No command prints the document. It is in the schema as
+`page.decisions`. It is built from the log alone, by the code `ris
+eli5` prints a decision with, again whenever the log's head moves and
+otherwise every 30 seconds.
 
-- `line` is what the view says at its top: how many decisions have
-  been taken, and how many of them were substantive and how many
-  mechanical.
+- `line` is what the view says at its top, a count of each list: how
+  many decisions wait to be taken, how many have been taken, and how
+  many of those were substantive and how many mechanical; and where any
+  do, how many taken decisions wait for a follow-up.
+- `follow_ups` is how many taken decisions, of any phase, wait for a
+  follow-up: what `ris decision follow-ups` lists, held by a seat or
+  not, as `phase_state` in `ris summary --json` counts them.
+- `waiting` lists the decisions waiting to be taken, which are the
+  person's queue: the open substantive decisions of every phase, in the
+  order raised. Each has `raised_at`, when it was raised, in
+  milliseconds since the Unix epoch (0 when unknown), `phase`, the
+  phase that was open when it was raised (null when none was),
+  `decision` and `explanation` as `ris eli5 --json` gives them, and
+  `answers`, the commands that answer it as `ris eli5` prints them: the
+  one that takes one of its options, then the one that gives an answer
+  outside them. A decision taken leaves this list for `decisions`.
 - `decisions` lists every decision taken, the newest first: `taken_at`,
   when it was taken, in milliseconds since the Unix epoch (0 when
   unknown), `phase`, the phase that was open when it was taken (null
@@ -1616,3 +1731,85 @@ cent, or to two significant digits for a spend under a cent, written
 in digits however small, so a measured spend never reads as none. It keeps the number the document
 has in the cell's title.
 `crates/ris/src/render/tests/metrics.rs` pins these keys.
+
+## What a page asks the window to do
+
+The pages of the window `ris ui` opens read the documents above, and
+two of its views also change the log: the Decisions view takes a
+decision waiting, and the Leap view answers a place of the latest
+leap. A page asks the window's own process for one of a fixed set of
+acts, each a command of `ris`, which the process does with that
+command's own function. No command prints what is asked or answered,
+and neither is in the schema; `crates/ris/src/act.rs` states both.
+
+What is asked is one JSON object, with its `act` saying which:
+
+- `{"act": "decide", "decision": "D-4", "option": 1, "reason": "…"}`
+  takes the decision as that option, as `ris decide D-4 --choose 1
+  --reason "…"` does.
+- `{"act": "decide_other", "decision": "D-4", "other": "…", "reason":
+  "…"}` takes it by an answer outside its options, as `ris decide D-4
+  --other "…" --reason "…"` does. In both, `reason` may be left out,
+  and the decision is then taken as the command takes it with none.
+- `{"act": "leap_answer", "draw": 412, "place": 3, "about": "I-7",
+  "wrong": "…"}` says what is wrong at that place of that leap, as
+  `ris leap --answer "…" --draw 412 --place 3 --about I-7` does;
+  `about` is null where no item is given.
+- `{"act": "leap_nothing_wrong", "draw": 412, "place": 3}` says that
+  nothing is wrong there, as `ris leap --nothing-wrong --draw 412
+  --place 3` does.
+
+Anything else is refused: an act that is not one of these, a key an
+act does not have, a value of another type. Who acts is no key of what
+is asked. The process acts as the actor of the command that opened the
+window, which `ris ui` refuses to any but the person, and each act
+passes the check its command makes of the actor. The page shows that
+actor, which it is written with, and never sends it.
+
+The page sends the object by `POST` to the path `act` under its own
+address, as text in the request's `ris-asked` header. A request to
+that path by another method, or without the header, is refused. The
+answer is `{"ok": true, "said": "…"}`, where `said` is what the command
+prints, or `{"ok": false, "said": "…"}`, where it is the command's
+refusal; this is not the envelope a command's `--json` gives. An act
+changes no document itself: the documents follow the log, and the next
+one a view reads carries what the act recorded.
+
+`crates/ris/src/tests/act.rs` pins the decision acts and the refusals,
+`crates/ris/src/cmd/tests/leap.rs` the leap's acts, and
+`crates/ris-window/src/tests/lib.rs` the request.
+
+## The records an id opens
+
+On any view of the page `ris ui` opens, a click on an id (`I-7`, `D-4`,
+`A-2`, `P-3`, `M-12`, or the start of an evidence id) shows the record
+it names in a pane beside the view, as `ris show` prints it for the
+person who opened the window. The window reads the log again whenever
+its head moves and otherwise every 30 seconds, with the evidence of
+each failed run of a check in the open phase, on its items or after its
+merges, from its store, and holds what it read. No command prints
+either of the two documents below.
+
+The page follows `page.records`, which says when the window read them:
+
+- `built_at`, `stale_after_seconds` and `look_error` are as the
+  progress document's.
+
+On a click, and again for the record the pane shows each time
+`page.records` changes, the page asks at `record/<word>` for the word
+clicked, and the window answers with `page.record`:
+
+- `asked` is the word asked for.
+- `record` is the record it names, or null where it names none: `id`,
+  the word asked for, or for evidence its whole id; `text`, what `ris
+  show <id>` prints with no colour; and `data`, what `ris show <id>
+  --json` carries as its data.
+
+The records are asked for one at a time, and not sent whole, because on
+a log of a few hundred items they come to megabytes
+(`crates/ris/benches/records.rs` measures them). The page runs no
+command to show a record. A word that has the form of an id and names
+no record opens nothing. The start of an evidence id names it as `ris
+show` takes one: `E-` or `E` in either case, and at least eight hex
+digits, the start of one piece of evidence alone (`evidence::named_start`).
+`crates/ris/src/render/tests/records.rs` pins these keys.

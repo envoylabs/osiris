@@ -6,6 +6,8 @@ use std::path::Path;
 use ris::map::{Form, Show};
 use ris::project::{CliError, Project};
 use ris::render::Output;
+use ris::render::window::{self, Words};
+use ris::ui::View;
 use ris_core::ids::Actor;
 
 use super::setup::shown_beside;
@@ -96,21 +98,12 @@ fn of_the_open_phase(l: &ris::project::Loaded, phase: Option<&MapTarget>) -> boo
 /// its Map view: open the window there, unless one is open already. The
 /// line that says which, or why no window opened.
 fn in_the_window(p: &Project, actor: &Actor) -> String {
-    if ris::ui::held(&ris::ui::lock_file(p)) {
-        return "the window on the work is already open: its Map view shows this map, \
-                kept current"
-            .to_owned();
-    }
-    match super::ui::start(p, actor, ris::ui::View::Map) {
-        Ok(()) => "opened the window on the work on its Map view, which keeps this map current; \
-                   it stays until you close it"
-            .to_owned(),
-        Err(why) => format!(
-            "the window on the work did not open: {}\n  \
-             next: `ris map --html map.html` writes this map as a page",
-            why.lines().next().unwrap_or("")
-        ),
-    }
+    let words = Words {
+        open: "shows this map, kept current",
+        opened: "keeps this map current",
+        not_opened: "  next: `ris map --html map.html` writes this map as a page",
+    };
+    window::line(View::Map, &words, &super::ui::show_on(p, actor, View::Map))
 }
 
 /// How `ris map` opens its page: in a window held by this program run

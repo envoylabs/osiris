@@ -6,6 +6,37 @@ fn temp_store(test: &str) -> EvidenceStore {
     EvidenceStore::open(crate::scratch::dir(&format!("evidence-test-{test}"))).unwrap()
 }
 
+/// An id names evidence by `E-` or `E`, in either case, and at least
+/// eight hex digits, which come back in lower case; anything shorter,
+/// or not hex, or of another kind, names none.
+#[test]
+fn an_id_names_evidence_by_the_start_of_its_hash() {
+    for (id, hex) in [
+        ("E-1a2b3c4d", "1a2b3c4d"),
+        ("E1A2B3C4D", "1a2b3c4d"),
+        ("e-1A2b3c4d5e", "1a2b3c4d5e"),
+    ] {
+        assert_eq!(named_start(id).as_deref(), Some(hex), "{id}");
+    }
+    for id in ["E-1a2b3c4", "E-1a2b3c4g", "I-12345678", "E-", "D-1"] {
+        assert_eq!(named_start(id), None, "{id}");
+    }
+}
+
+/// A start names the one id whose hash begins with it; with none or
+/// several, it names none and says how many.
+#[test]
+fn a_start_names_one_of_some_ids_only_where_one_has_it() {
+    let id = |hex: &str| EvidenceId(Hash::from_hex(&hex.repeat(32)).unwrap());
+    let ids = [id("ab"), id("ac"), id("b1")];
+    assert_eq!(starting(ids, "ab"), Starting::One(id("ab")));
+    assert_eq!(starting(ids, "b1b1b1b1"), Starting::One(id("b1")));
+    assert_eq!(starting(ids, "a"), Starting::Many(2));
+    assert_eq!(starting(ids, ""), Starting::Many(3));
+    assert_eq!(starting(ids, "c"), Starting::None);
+    assert_eq!(starting([], "ab"), Starting::None);
+}
+
 #[test]
 fn a_blob_round_trips_and_is_named_by_its_hash() {
     let store = temp_store("round-trip");

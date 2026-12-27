@@ -1389,6 +1389,26 @@ pub(crate) fn open_tip(dir: &Path, branch: &str) -> Option<(String, String)> {
     })
 }
 
+/// [`range`] for `phase` as its work stood at `tip`, an earlier commit
+/// of it: the files at `tip`, against where the phase's work had left
+/// the main line by then. That is the commit `tip` shares with the base
+/// the phase has now, which is that base while it is before `tip`, and
+/// `tip` itself where the base has since moved past it (a phase with no
+/// branch of its own, whose work is on the main line). `None`, and no
+/// file carrying a diff, where the two share no commit.
+pub fn range_at(p: &Project, l: &Loaded, phase: PhaseId, tip: &str) -> Result<Range, CliError> {
+    let now = range(p, l, Some(phase))?;
+    let base = now
+        .base
+        .as_deref()
+        .and_then(|base| git(&p.work, &["merge-base", base, tip]).ok());
+    Ok(Range {
+        base,
+        tip: tip.to_owned(),
+        ..now
+    })
+}
+
 /// What to compare for `phase`, or for the open phase, or with none
 /// open for the last one closed.
 ///
@@ -1784,11 +1804,16 @@ fn unified_diff(dir: &Path, base: &str, tip: &str, path: &str) -> Result<String,
     Ok(String::from_utf8_lossy(&out).into_owned())
 }
 
-/// The page's template: the vendored d3 build goes in at `/*D3*/` and
-/// the document at `/*DATA*/`.
+/// The page's template: the vendored d3 build goes in at `/*D3*/`, the
+/// script that draws a row of code at `/*CODE*/` and the document at
+/// `/*DATA*/`.
 pub(crate) const PAGE: &str = include_str!("../assets/map.html");
 /// d3's minified build, vendored so the page opens with no network.
 pub(crate) const D3: &str = include_str!("../assets/d3/d3.v7.9.0.min.js");
+/// The script that draws a row of code with the document's colours
+/// (`codeRow`): the one statement of it, for the map page and for every
+/// view of the window that shows code.
+pub(crate) const CODE_ROW: &str = include_str!("../assets/code.js");
 
 /// One self-contained page drawing `doc`. The document is embedded
 /// whole, as JSON in a script element a renderer reads back, written
@@ -1796,6 +1821,7 @@ pub(crate) const D3: &str = include_str!("../assets/d3/d3.v7.9.0.min.js");
 pub fn page(doc: &serde_json::Value) -> String {
     let data = crate::render::in_script(doc);
     PAGE.replacen("/*D3*/", D3, 1)
+        .replacen("/*CODE*/", CODE_ROW, 1)
         .replacen("/*DATA*/", &data, 1)
 }
 

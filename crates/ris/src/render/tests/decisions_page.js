@@ -24,7 +24,52 @@ function __decisionsFilter(name, value) {
   __fire(box, "change");
 }
 
-// What a reader of the view sees, as JSON: the line at the top, the
+// The control of the list `name`: `waiting` or `taken`.
+function __decisionsTab(name) { return document.getElementById("decisions-show-" + name); }
+
+// The controls of the decision shown, in order: each takes the decision
+// or is a step to taking it.
+function __decisionsControls() {
+  return __decisionsDetail().all().filter(function (e) {
+    return e.getAttribute("data-control") !== null && e.getAttribute("data-control") !== undefined;
+  });
+}
+
+// The control named `name` of the decision shown.
+function __decisionsControl(name) {
+  return __decisionsControls().filter(function (e) {
+    return e.getAttribute("data-control") === name;
+  })[0];
+}
+
+// The reader types `text` in the field `name` of the decision shown,
+// as a browser fires `input` on each change of its value.
+function __decisionsType(name, text) {
+  var field = __decisionsControl(name);
+  field.value = text;
+  __fire(field, "input");
+}
+
+// What the view says the window answered, and whether as a refusal; the
+// controls of the decision shown, by name, those that cannot be pressed
+// and the one with the focus.
+function __decisionsActing() {
+  var acted = document.getElementById("decisions-acted");
+  var controls = __decisionsControls();
+  var name = function (e) { return e.getAttribute("data-control"); };
+  var focused = controls.filter(function (e) { return e === document.activeElement; });
+  return JSON.stringify({
+    acted: acted.textContent,
+    refused: acted.classList.contains("refused"),
+    controls: controls.map(name),
+    disabled: controls.filter(function (e) { return e.disabled; }).map(name),
+    focused: focused.length ? name(focused[0]) : null
+  });
+}
+
+// What a reader of the view sees, as JSON: the line at the top, what
+// the control of each list says and which of the lists it marks as
+// shown, whether the filters are hidden, the
 // decisions sent back, a line each, the filters (what each is set to and the values it offers) and the count
 // of what they list, the list's headings and rows, which row is picked
 // and which has the focus, and the decision shown, a line of text for
@@ -42,6 +87,11 @@ function __decisionsState() {
   });
   return JSON.stringify({
     line: document.getElementById("decisions-line").textContent,
+    tabs: ["waiting", "taken"].map(function (name) { return __decisionsTab(name).textContent; }),
+    list: ["waiting", "taken"].filter(function (name) {
+      return __decisionsTab(name).getAttribute("aria-selected") === "true";
+    }),
+    filters_hidden: document.getElementById("decisions-filters").hidden,
     sent_back: document.getElementById("decisions-sent-back").childNodes.map(function (c) {
       return c.textContent;
     }),

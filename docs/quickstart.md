@@ -890,7 +890,7 @@ nothing to clear. The window writes its process ID to `.osiris/ui.lock`.
 The file can remain after the window closes. A new window can start
 as soon as the operating system releases the lock.
 
-The window opens on its Progress view (`--view map`,
+The window opens on its Progress view (`--view map`, `--view leap`,
 `--view backlog`, `--view decisions` or `--view metrics` opens it on
 another): the phase
 and its state in one line, its items as
@@ -925,7 +925,27 @@ when a judgement was last taken in. If a look at the work fails, or
 nothing has looked for a minute, the line says the view is not current
 and why. With no phase open the view says so.
 
-The third view, Backlog, lists the items outside the open phase: those
+The third view, Leap, shows your latest leap in the open phase. `ris
+leap` draws places in the code at random, as the auditor's spot check
+draws them, and at a terminal opens this window on that view, or says
+it is open; `ris leap --list` prints the same places and opens
+nothing. The view shows one place at a time: where it is, what last
+changed it, its file's risk and whether a spot check drew it, in the
+words the printed leap has, beside its code, coloured as the Map
+colours a diff. `n` and `p`, or the two controls, step through the
+places, and the page's address keeps the one shown. You answer the
+place shown in the view: `k`, or its control, says nothing is wrong
+there, and a line typed, which `w` goes to and Enter sends, says what
+is, with the phase item it bears on beside it where the phase changed
+the place. The window's process records the answer as `ris leap
+--nothing-wrong` and `ris leap --answer` do, as whoever opened the
+window: that nothing is wrong is recorded for the place, and a line
+adds an item. The view then shows the next place, and says what was
+recorded with what a spot check found at the place answered, which is
+not shown before. Each place also shows the two commands, for a
+terminal. With no leap drawn in the open phase the view says so.
+
+The fourth view, Backlog, lists the items outside the open phase: those
 tagged for a later phase, under that phase, then those in no phase,
 each drawn as the summary draws its tree, with whether it is ready or
 what it waits on. A line at its top counts them. Click one, or press
@@ -936,28 +956,52 @@ keeps the items you opened, where you scrolled to and the row the
 keyboard is on. With no phase open, the items tagged for the next one
 are listed here as well as under Progress.
 
-The fourth view, Decisions, is for reading back over what was decided
-and why: every decision taken, in every phase, the newest first, under
-a heading for the phase that was open when each was taken, with a line
-at the top counting them. Three filters above the list narrow it
+The fifth view, Decisions, has two lists: the decisions waiting for
+you to take, the oldest first, and, for reading back over what was
+decided and why, every decision taken, in every phase, the newest
+first. A line at the top counts each list. Each list is under a
+heading for the phase that was open when a decision was raised (those
+waiting) or taken. The view opens on the waiting list when a decision
+waits, and otherwise on the decisions taken; a control above the lists
+shows either, with how many each has, and `l` goes to the other list
+and back to the decision you left there. Three filters narrow the
+decisions taken
 together: the kind (mechanical, substantive or both), the phase (one
 phase, the decisions taken with no phase open, or all) and who took it
 (you, one seat, or anyone); beside them, how many are listed out of how
 many there are. Press `f` to reach the filters, and Tab between them.
-Beside the list it shows one in full:
+Beside the list it shows one in full, in the same form in either list:
 whether it was mechanical or substantive, the item it is about, the
-question, the options with the one chosen marked (or the answer given
-outside them), who took it and when, the rationale, and the case
-attached with `ris decision explain`, as `ris eli5` gives it. A text
+question, who raised it, the options with the recommended one marked,
+and the case
+attached with `ris decision explain`, as `ris eli5` gives it. A
+decision taken has the option chosen marked (or the answer given
+outside them), who took it and when, and the rationale. A decision
+waiting has when it was raised and the commands that answer it in a
+terminal (`ris decide D-n --choose`, `ris decide D-n --other`), and
+you can take it in the view: a digit, or its control, picks the option
+of that number, and `o` an answer of your own. Nothing is recorded by
+the pick. The view then shows the answer picked in full, with a field
+for your own answer where you picked that, and a field for the reason:
+Enter in the reason takes the decision, with no reason where the field
+is empty, and Escape leaves it. The window's process records it as
+`ris decide D-n --choose` and `ris decide D-n --other` do, as whoever
+opened the window, and the view says what the command says, or its
+refusal, which keeps what you picked and typed. Once taken, the view
+moves to the next decision waiting, so a run of them is answered from
+the keyboard, and the decision moves to the decisions taken. A
+decision you sent back to be written again is listed in the view as sent back, with what you found unclear, and not as
+waiting. A text
 removed from the log reads `[text removed]`. Click a decision in the
 list, or press `n` and `p` for the next and the previous one listed
 (the bar names the keys while the view is shown); when a filter leaves
 out the decision shown, the first listed is shown. The page's address
-keeps the filters and the decision shown, so the page opens as you left
+keeps the filters and the decision shown, and with it the list, so the
+page opens as you left
 it, and a redraw keeps them and where you scrolled to. There is no
 search: the list is read through.
 
-The fifth view, Metrics, shows what the work cost and how it went, as
+The sixth view, Metrics, shows what the work cost and how it went, as
 `ris metrics` gives it. It lists every phase, the newest first, and
 opens on the open phase, or on the last closed one where none is open.
 Click a phase in the list, or press `n` and `p` for the next and the
@@ -1134,6 +1178,7 @@ and is not run from the start.
 ris summary                            # the phase in one picture: its state, each seat, its items and what they wait on
 ris decide                             # each queued decision's case, then pick with one key, or o for your own answer
 ris map                                # the phase's change set drawn over the source files, as one page in a window or the browser
+ris leap                               # your own spot check: places in the code drawn at random, to read and answer
 ris eli5 D-3                           # one decision's full case
 ris decide D-3 --choose 1 --reason "..."
 ris decision send-back D-3 --reason "what is unclear"   # back to the seat that raised it, to be written again
@@ -1314,6 +1359,39 @@ nothing, and `ris map --json` prints the graph document the page draws
 phase just closed, and `ris map P-n` an earlier one. `ris map A..B`
 maps a git range instead (`ris map main..feature`, `ris map
 v1.2..v1.3`), in any repository's history, a project or not.
+
+Where the map shows the whole change, `ris leap` puts a few places of
+the code in front of you to read: your own spot check. It draws
+functions at random from the open phase's tree, as the auditor's spot
+check draws them (the `[spot_check]` table's `scope` decides from
+where, and its `count` how many unless you give `--count`), and
+records the draw. It is yours alone, refused to a seat, and refused
+where the spot check's scope is `off`. Each place comes with what
+`ris` holds about it: its code at the commit drawn at, the merged item
+that last changed it, its file's risk as the map gives it, how many
+files depend on that file, and whether a spot check drew it. At a terminal,
+in a `ris` built with the window, the leap is shown in the window's
+Leap view (section 4); `ris leap --list` prints it, as does a `ris`
+with no window, and where the window does not open the leap is printed
+under the line saying why. You answer a place in the view or with a
+command, giving the leap's number as the leap printed it and the
+place's:
+
+```sh
+ris leap --nothing-wrong --draw 412 --place 2
+ris leap --answer "what is wrong there" --draw 412 --place 3 --about I-7
+```
+
+The first records that nothing is wrong at the place and adds no item.
+The second adds an item with your line as its goal: in the open phase,
+about the item `--about` gives, which is required where the phase
+changed the place's file, and in the backlog otherwise. Either then
+says what spot checks found at the same place, which a leap does not
+show before you answer, so your reading is your own; a spot check that
+has not finished reading is said to have found nothing yet, never
+nothing. A leap is answered while its phase is open. `ris metrics P-n`
+counts the phase's leaps, the places they drew and the items your
+answers added.
 
 Person actions (A-n) are your own to-do list: only you raise them
 (`ris action raise "..." --done-when "..." --blocks I-7`), linked to

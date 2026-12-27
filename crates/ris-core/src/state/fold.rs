@@ -144,6 +144,11 @@ impl State {
                 ..self
             },
             Structure::SpotFinding { .. } => self,
+            Structure::LeapDrawn { phase, .. } => Self {
+                leaps: appended(&self.leaps, *phase, seq),
+                ..self
+            },
+            Structure::LeapFinding { .. } | Structure::LeapNothingWrong { .. } => self,
             Structure::KindReviewed {
                 phase,
                 kind,

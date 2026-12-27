@@ -483,6 +483,31 @@ pub enum Structure {
         item: ItemId,
         about: Option<ItemId>,
     },
+    /// The person leapt into the code of `phase`'s tree at `tip`: the
+    /// `count` places drawn are in the scanned text field `places`, as
+    /// a spot check's are.
+    LeapDrawn {
+        phase: PhaseId,
+        tip: CommitHash,
+        count: usize,
+    },
+    /// The person said what is wrong at numbered `place` of the leap
+    /// `draw`, and `item` was added for it; `about` is the phase item
+    /// it bears on, or none for a finding that went to the backlog.
+    LeapFinding {
+        phase: PhaseId,
+        draw: u64,
+        place: usize,
+        item: ItemId,
+        about: Option<ItemId>,
+    },
+    /// The person read numbered `place` of the leap `draw` and said
+    /// nothing is wrong there. No item is added.
+    LeapNothingWrong {
+        phase: PhaseId,
+        draw: u64,
+        place: usize,
+    },
     /// An auditor did a review of one kind over the phase's whole
     /// change set as it stood at `tip`, the commit at the head of the
     /// phase's work, or null when the project is not in git. What it

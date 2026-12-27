@@ -38,6 +38,12 @@ pub enum Refusal {
     /// The command needs an open phase and there is none.
     NoOpenPhase,
     SpotPickChanged,
+    /// A leap is the person's: it puts code before them to read.
+    LeapIsForThePerson,
+    /// A leap was drawn for this phase, which is no longer the open one.
+    LeapPhaseChanged(PhaseId),
+    /// No leap of the open phase was drawn at this event.
+    NotALeap(u64),
     /// Only one phase is open at a time.
     PhaseAlreadyOpen,
     /// No item has this id.
@@ -251,6 +257,10 @@ impl Refusal {
             Self::SpotPickChanged => {
                 "refresh the phase and pick with `ris audit --spot-check`".into()
             }
+            Self::LeapIsForThePerson => "leave it to the person, who runs `ris leap`".into(),
+            Self::LeapPhaseChanged(_) | Self::NotALeap(_) => {
+                "draw a leap of the open phase with `ris leap`, which prints its number".into()
+            }
             Self::IllegalItemTransition { state, command, .. } => match (*state, command) {
                 ("claimed", CommandKind::Claim) => {
                     "another agent holds it; take another item from `ris ready`".into()
@@ -454,6 +464,11 @@ impl Refusal {
             }
             Self::NoOpenPhase => String::from("no phase is open"),
             Self::SpotPickChanged => String::from("the phase or its spot check changed"),
+            Self::LeapIsForThePerson => String::from("only the person leaps"),
+            Self::LeapPhaseChanged(phase) => {
+                format!("the leap was drawn in {phase}, which is no longer the open phase")
+            }
+            Self::NotALeap(draw) => format!("no leap of the open phase was drawn at event {draw}"),
             Self::PhaseAlreadyOpen => String::from("a phase is already open"),
             Self::UnknownItem(id) => format!("no item {id}"),
             Self::UnknownDecision(id) => format!("no decision {id}"),

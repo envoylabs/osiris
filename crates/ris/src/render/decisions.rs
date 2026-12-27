@@ -1,6 +1,9 @@
-//! The Decisions view's document: every decision taken, in every phase,
-//! the newest first, each with its case as `ris eli5 --json` gives it
-//! ([`super::case`]), when it was taken and the phase open then;
+//! The Decisions view's document: the decisions waiting to be taken,
+//! in the order raised, each with its case as `ris eli5 --json` gives
+//! it ([`super::case`]), when it was raised, the phase open then and
+//! the commands that answer it; every decision taken, in every phase,
+//! the newest first, each with its case, when it was taken and the
+//! phase open then;
 //! the decisions sent back to be written again, each with its case;
 //! and every phase the log has, for the window's page to read through
 //! and narrow. Built from the loaded log alone.
@@ -8,11 +11,11 @@
 use itertools::Itertools;
 use ris_core::primitives::{Decision, DecisionClass, DecisionState};
 
-use super::{case, phase_head};
+use super::{answer_commands, case, phase_head};
 use crate::project::{Loaded, phase_of_each};
 use crate::schema;
 
-/// The decisions taken as `l` has them, built at `built_at`
+/// The decisions waiting and taken as `l` has them, built at `built_at`
 /// (milliseconds since the Unix epoch). No look has failed for a
 /// document just built.
 pub fn decisions(l: &Loaded, built_at: u64) -> schema::Decisions {
@@ -27,8 +30,29 @@ pub fn decisions(l: &Loaded, built_at: u64) -> schema::Decisions {
         .sorted_by_key(|(at, _)| std::cmp::Reverse(*at))
         .collect();
     let phase_of = phase_of_each(&l.log);
+    let waiting: Vec<schema::WaitingDecision> = l
+        .state
+        .queued_decisions()
+        .map(|d| {
+            let case = case(l, d);
+            schema::WaitingDecision {
+                raised_at: l.event(d.at).map_or(0, |e| e.at),
+                phase: phase_of.get(&d.at).copied(),
+                decision: case.decision,
+                explanation: case.explanation,
+                answers: answer_commands(&d.id.to_string()).into(),
+            }
+        })
+        .collect();
+    let follow_ups = l.state.follow_ups().len();
     schema::Decisions {
-        line: line(taken.iter().map(|(_, d)| d.class)),
+        line: line(
+            waiting.len(),
+            taken.iter().map(|(_, d)| d.class),
+            follow_ups,
+        ),
+        waiting,
+        follow_ups,
         decisions: taken
             .iter()
             .map(|(at, d)| {
@@ -61,17 +85,28 @@ pub fn decisions(l: &Loaded, built_at: u64) -> schema::Decisions {
     }
 }
 
-/// What the view says at its top: how many decisions have been taken,
-/// of `classes`, and how many of each class.
-fn line(classes: impl Iterator<Item = DecisionClass>) -> String {
+/// What the view says at its top, a count of each of its lists: how
+/// many decisions are `waiting` to be taken, then how many have been
+/// taken, of `classes`, and how many of each class; and where any do,
+/// how many taken decisions wait for a follow-up (`follow_ups`).
+fn line(waiting: usize, classes: impl Iterator<Item = DecisionClass>, follow_ups: usize) -> String {
     let (substantive, mechanical) = classes.fold((0, 0), |(s, m), c| match c {
         DecisionClass::Substantive => (s + 1, m),
         DecisionClass::Mechanical => (s, m + 1),
     });
-    match substantive + mechanical {
+    let waits = match waiting {
+        0 => "no decisions waiting to be taken".to_owned(),
+        n => format!("{n} decision(s) waiting to be taken, the oldest first"),
+    };
+    let taken = match substantive + mechanical {
         0 => "no decisions taken yet".to_owned(),
         n => format!(
             "{n} decision(s) taken, the newest first: {substantive} substantive, {mechanical} mechanical"
         ),
-    }
+    };
+    let following = match follow_ups {
+        0 => String::new(),
+        n => format!("; {}", super::follow_ups_waiting(n)),
+    };
+    format!("{waits}; {taken}{following}")
 }

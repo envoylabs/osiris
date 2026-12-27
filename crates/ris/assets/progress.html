@@ -68,9 +68,12 @@
   #page section p { margin: 0; color: var(--faint); }
   #page .quiet { color: var(--faint); }
   #page .row { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #page .tree .row { cursor: pointer; }
-  #page .tree .row:hover, #page .tree .row:focus-visible { background: rgba(0, 229, 255, 0.06); outline: none; }
-  #page .tree .row.open { background: rgba(0, 229, 255, 0.13); }
+  /* A row that opens on its detail (`opener` in the script). */
+  #page .row.opens { cursor: pointer; }
+  #page .row.opens:hover, #page .row.opens:focus-visible { background: rgba(0, 229, 255, 0.06); outline: none; }
+  #page .row.opens.open { background: rgba(0, 229, 255, 0.13); }
+  /* What a seat or a message said, in its own words and in full. */
+  #page .detail .said { color: var(--text); white-space: pre-wrap; border-left: 2px solid var(--line); padding-left: 8px; }
   #page .branch { color: #2b3566; white-space: pre; }
   #page .id { color: var(--text); font-weight: 600; }
   /* What changed since the reader last looked. */
@@ -110,6 +113,7 @@
 <main id="page" aria-label="The progress of the work"></main>
 <script id="progress-data" type="application/json">/*DATA*/</script>
 <script>/*FOLLOW*/</script>
+<script>/*SHARED*/</script>
 <script>
 (function () {
   "use strict";
@@ -126,13 +130,6 @@
   // The tree's rows a reader can focus, by item id, as last drawn.
   var focusable = {};
 
-  var el = function (tag, cls, text) {
-    var e = document.createElement(tag);
-    if (cls) { e.className = cls; }
-    if (text !== undefined) { e.textContent = text; }
-    return e;
-  };
-  var add = function (parent, child) { parent.appendChild(child); return child; };
   var section = function (id, heading) {
     var s = el("section");
     s.setAttribute("id", id);
@@ -245,14 +242,74 @@
     return out;
   };
 
-  var toggle = function (id) {
-    opened[id] = !opened[id];
+  var toggle = function (key) {
+    opened[key] = !opened[key];
     draw();
   };
 
+  // Make `r` a row that opens what `key` names, by a click or from the
+  // keyboard (Enter or Space), as every row that opens does; whether it
+  // is open. A row in another's detail is named under that one's key, so
+  // each opens and closes on its own.
+  var opener = function (r, key) {
+    r.tabIndex = 0;
+    focusable[key] = r;
+    r.setAttribute("data-key", key);
+    r.setAttribute("aria-expanded", opened[key] ? "true" : "false");
+    r.classList.toggle("opens", true);
+    r.classList.toggle("open", Boolean(opened[key]));
+    r.addEventListener("click", function () { toggle(key); });
+    r.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter" || ev.key === " ") {
+        ev.preventDefault();
+        toggle(key);
+      }
+    });
+    return Boolean(opened[key]);
+  };
+
+  // A decision about an item, as a row that opens on its options, and
+  // once taken on its answer and rationale.
+  var decisionRow = function (parent, dec, key) {
+    var r = add(parent, el("div", "row"));
+    add(r, el("span", "id", dec.id));
+    var state = dec.state;
+    add(r, el("span", "state " + state, " " + state.replace("_", " ") + " "));
+    add(r, el("span", "", dec.question));
+    if (!opener(r, key)) { return; }
+    var d = add(parent, el("div", "detail"));
+    add(d, el("div", "goal", dec.question));
+    add(d, el("div", "", "raised by " + who(dec.by) + " (" + dec.class + ")"));
+    dec.options.forEach(function (o, n) {
+      add(d, el("div", "", n + ": " + o + (n === dec.recommended ? " (recommended)" : "")));
+    });
+    if (dec.state === "taken") {
+      var answer = dec.other !== null && dec.other !== undefined
+        ? "an answer of their own: " + dec.other
+        : "option " + dec.chosen + ": " + dec.options[dec.chosen];
+      add(d, el("div", "", "taken by " + who(dec.taken_by) + ", " + answer));
+      add(d, el("div", "", "rationale: " + dec.rationale));
+    }
+    if (dec.sent_back) {
+      add(d, el("div", "", "sent back by " + who(dec.sent_back.by) + ": " + dec.sent_back.why));
+    }
+  };
+
+  // A message about an item, as a row that opens on its text in full.
+  var messageRow = function (parent, msg, key) {
+    var r = add(parent, el("div", "row"));
+    add(r, el("span", "id", msg.id));
+    add(r, el("span", "quiet", " " + msg.kind + " from " + who(msg.from) + ": "));
+    add(r, el("span", "", msg.body));
+    if (!opener(r, key)) { return; }
+    add(add(parent, el("div", "detail")), el("div", "said", msg.body));
+  };
+
   // An item opened for its detail: the start of its goal, what it waits
-  // on, who audited it, its failed checks and what happened to it.
-  var detail = function (doc, row) {
+  // on, who audited it, the decisions and the messages about it, its
+  // failed checks and what happened to it. `key` is what opened it, and
+  // what each row in it opens is named under it.
+  var detail = function (doc, row, key) {
     var d = el("div", "detail");
     add(d, el("div", "goal", row.goal_start));
     if (row.waits_on.length) { add(d, el("div", "", "waits on " + row.waits_on.join(", "))); }
@@ -261,6 +318,8 @@
         ? "audited by " + row.audited_by.join(", ")
         : "not audited yet"));
     }
+    row.decisions.forEach(function (dec) { decisionRow(d, dec, key + "/" + dec.id); });
+    row.messages.forEach(function (m) { messageRow(d, m, key + "/" + m.id); });
     doc.failed_checks.filter(function (f) { return f.item === row.id; }).forEach(function (f) {
       add(d, el("div", "", clock(f.at) + " " + f.check + " failed" +
         (f.passed_since ? ", passed since" : "")));
@@ -269,6 +328,19 @@
       add(d, el("div", "", clock(e.at) + " " + e.line));
     });
     return d;
+  };
+
+  // An item named inside another's detail, as a row that opens on its
+  // own detail; an item the document does not list is its id alone.
+  var itemRow = function (parent, doc, id, key) {
+    var row = doc.items.filter(function (i) { return i.id === id; })[0];
+    var r = add(parent, el("div", "row"));
+    add(r, el("span", "id", id));
+    if (!row) { return; }
+    add(r, el("span", "state " + row.state, "  " + row.state));
+    if (row.seat) { add(r, el("span", "", " (" + row.seat + ")")); }
+    add(r, el("span", "", "  " + row.goal_start));
+    if (opener(r, key)) { add(parent, detail(doc, row, key)); }
   };
 
   var itemsSection = function (doc) {
@@ -317,18 +389,7 @@
         add(r, el("span", "quiet", "  [" + node.phase + "]"));
       }
       if (!row) { return; }
-      r.tabIndex = 0;
-      focusable[line.id] = r;
-      r.setAttribute("aria-expanded", opened[line.id] ? "true" : "false");
-      r.classList.toggle("open", Boolean(opened[line.id]));
-      r.addEventListener("click", function () { toggle(line.id); });
-      r.addEventListener("keydown", function (ev) {
-        if (ev.key === "Enter" || ev.key === " ") {
-          ev.preventDefault();
-          toggle(line.id);
-        }
-      });
-      if (opened[line.id]) { add(tree, detail(doc, row)); }
+      if (opener(r, line.id)) { add(tree, detail(doc, row, line.id)); }
     });
     return s;
   };
@@ -348,7 +409,7 @@
 
   // The check a seat's handed-over work runs, as `ris status` says it
   // (`crate::status::check_said`).
-  var checkWords = function (item, c) {
+  var checkWords = function (c) {
     var usual = c.usual_seconds === null
       ? "no passing run in this phase to go by"
       : "usually " + ago(c.usual_seconds) + " (the median of " + c.usual_runs +
@@ -357,8 +418,42 @@
       "; " + c.alongside.join(", ") + " also run" + (c.alongside.length === 1 ? "s " : " ") +
       c.check + " now, and they slow each other";
     var of = c.stage === "done" ? "of ris done" : "of its merge";
-    return item + ": check " + c.check + " " + of + " running for " + ago(c.seconds) + ", " +
+    return "check " + c.check + " " + of + " running for " + ago(c.seconds) + ", " +
       usual + alongside;
+  };
+
+  // A seat opened for its detail: why it is where it is and whether
+  // anything starts it again, in the summary's words; when its latest
+  // run began and ended; its closing message in full, marked as its own
+  // words; its setup faults; and each item it has in hand, and each item
+  // one of its items waits on, as a row that opens in its turn.
+  var seatDetail = function (doc, seat, key) {
+    var d = el("div", "detail");
+    if (seat.running) {
+      add(d, el("div", "", "running"));
+    } else if (seat.stop_said) {
+      add(d, el("div", "", seat.stop_said));
+    }
+    if (!seat.running && seat.next_said) { add(d, el("div", "", seat.next_said)); }
+    var run = seat.run;
+    if (run) {
+      add(d, el("div", "", "its latest run began " + clock(run.started_at) +
+        (run.ended_at ? " and ended " + clock(run.ended_at) : seat.running ? " and runs now" : "")));
+      if (run.closing) {
+        add(d, el("div", "", "its closing message, in its own words:"));
+        add(d, el("div", "said", run.closing));
+      }
+    } else {
+      add(d, el("div", "", "it has not run"));
+    }
+    seat.faults.forEach(function (f) { add(d, el("div", "stopped", "setup fault: " + f)); });
+    seat.in_hand.forEach(function (id) { itemRow(d, doc, id, key + "/" + id); });
+    seat.waits.forEach(function (w) {
+      add(d, el("div", "", w.said));
+      var listed = doc.items.some(function (i) { return i.id === w.on; });
+      if (listed) { itemRow(d, doc, w.on, key + "/" + w.item + "/" + w.on); }
+    });
+    return d;
   };
 
   var seatsSection = function (doc) {
@@ -379,28 +474,39 @@
       var a = seat.activity;
       if (seat.running) {
         add(line, el("span", "running", "running, " + doing));
-      } else if (seat.stopped && seat.stopped.reason === "waiting") {
-        // A stop's words are the status's (`crate::status::Stopped`).
-        add(line, el("span", "quiet", seat.stopped.words + ", " + doing));
       } else if (seat.stopped) {
-        add(line, el("span", "stopped", "stopped: " + seat.stopped.words + ", " + doing));
+        // A stop's words are the summary's (`crate::status::stop_said`);
+        // a wait is drawn quiet, as nothing needs doing for it.
+        var waits = seat.stopped.reason === "waiting";
+        add(line, el("span", waits ? "quiet" : "stopped", seat.stop_said + ", " + doing));
       } else {
         add(line, el("span", "quiet", (seat.attended ? "attended, " : "not started, ") + doing));
       }
-      if (!seat.running && seat.next) { add(line, el("span", "quiet", "; " + seat.next)); }
+      // What brings it back is the summary's words (`crate::status::back_said`).
+      if (!seat.running && seat.next_said) {
+        add(line, el("span", "quiet", "; " + seat.next_said));
+      }
       // The check and the stuck words are drawn for every seat whose
       // handed-over work runs, as `ris status` draws them
       // (`crate::status::seat_lines`): a seat ends its session after
       // `ris done`, so the usual seat whose checks run is not running.
       var stuck = stuckWords(a, seat.work);
       if (stuck) { add(line, el("span", "stuck", "; " + stuck)); }
+      // What its items wait on is the status's words (`crate::held`).
+      seat.waits.forEach(function (w) { add(line, el("span", "waits", "; " + w.said)); });
+      var key = "seat:" + seat.seat;
+      var open = opener(line, key);
       if (seat.running && a) {
         add(r, el("div", "row last", "last " + ago(a.quiet_seconds) + " ago: " +
           (a.last || "(nothing said yet)")));
       }
+      // Where each item handed over stands is the status's words
+      // (`crate::status::stage_said`), with the check it runs beneath.
       seat.work.forEach(function (w) {
-        if (w.check) { add(r, el("div", "row check", checkWords(w.item, w.check))); }
+        add(r, el("div", "row work", w.item + " handed over: " + w.said));
+        if (w.check) { add(r, el("div", "row check", checkWords(w.check))); }
       });
+      if (open) { add(r, seatDetail(doc, seat, key)); }
     });
     return s;
   };

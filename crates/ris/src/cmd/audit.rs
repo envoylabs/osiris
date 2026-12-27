@@ -27,10 +27,6 @@ pub(crate) fn pick(p: &Project, actor: &Actor) -> Result<Output, CliError> {
         ));
     }
     let (commit, places) = ris::spot::draw(p, &l, phase)?;
-    for place in &places {
-        p.text("path", &place.path)?;
-        p.text("function", &place.function)?;
-    }
     let (_, events) = p.run(&Command::SpotPick {
         by,
         phase,
@@ -40,10 +36,7 @@ pub(crate) fn pick(p: &Project, actor: &Actor) -> Result<Output, CliError> {
             .get(&phase)
             .and_then(|v| v.last().copied()),
         tip: ris_core::ids::CommitHash(commit.clone()),
-        places: p.text(
-            "places",
-            &serde_json::to_string(&places).expect("place list serializes"),
-        )?,
+        places: ris::spot::to_record(p, &places)?,
         count: places.len(),
     })?;
     let pick = events[0].seq;
@@ -71,17 +64,7 @@ pub(crate) fn finding(
     let by = agent_only(actor)?;
     let l = p.load()?;
     let phase = l.state.require_open_phase()?.id;
-    let places = ris::spot::recorded(&l, pick)?;
-    let entry = place
-        .checked_sub(1)
-        .and_then(|i| places.get(i))
-        .ok_or_else(|| CliError::Other("choose a numbered place in the pick".into()))?;
-    if entry.changed && about.is_none() {
-        return Err(CliError::Other(
-            "a finding in the change set needs --about I-n naming the phase item it bears on"
-                .into(),
-        ));
-    }
+    ris::spot::finding_at(&ris::spot::recorded(&l, pick)?, place, about, "the pick")?;
     let (_, events) = p.run(&Command::SpotFinding {
         by,
         phase,

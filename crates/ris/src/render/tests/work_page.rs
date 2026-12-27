@@ -1,10 +1,11 @@
-//! The page of five views, run: the page `compose` writes is taken
-//! apart and its six scripts (the progress view's, the map's, the
-//! backlog's, the decisions', the metrics' and the shell's) run in a
-//! JavaScript engine
+//! The page of six views, run: the page `compose` writes is taken
+//! apart and its seven scripts (the progress view's, the map's, the
+//! leap's, the backlog's, the decisions', the metrics' and the shell's)
+//! run in a JavaScript engine
 //! against the stand-in for the browser (`crate::page_stand_in`), with
 //! the helpers
-//! of the pages it is made of and its own (`work_page.js`). d3 is a
+//! of the pages it is made of and its own (`work_page.js`), after the
+//! two scripts the views share (`view.js`, `code.js`). d3 is a
 //! stub there, as it is for the map page: the list, the pane and the
 //! views are run, the graph's drawing is not. The script that asks the
 //! window for documents (`crate::follow`) is tested on its own; here a
@@ -14,7 +15,7 @@
 use std::collections::BTreeMap;
 
 use itertools::Itertools;
-use ris_core::ids::{ItemId, PhaseId};
+use ris_core::ids::{Actor, ItemId, PhaseId};
 use ris_core::primitives::RiskLevel;
 use serde_json::{Value, json};
 
@@ -24,6 +25,7 @@ use crate::page_stand_in::{Page, changed, set};
 
 const MAP_HELPERS: &str = include_str!("../../tests/map_page.js");
 const PROGRESS_HELPERS: &str = include_str!("progress_page.js");
+const LEAP_HELPERS: &str = include_str!("leap_page.js");
 const BACKLOG_HELPERS: &str = include_str!("backlog_page.js");
 const DECISIONS_HELPERS: &str = include_str!("decisions_page.js");
 const METRICS_HELPERS: &str = include_str!("metrics_page.js");
@@ -56,12 +58,65 @@ fn progress(goal: &str) -> Value {
         },
         "next_phase": null,
         "items": [{"id": "I-1", "goal_start": "The work.", "state": "ready", "seat": null,
-                   "waits_on": [], "audited_by": []}],
+                   "waits_on": [], "audited_by": [], "decisions": [], "messages": []}],
         "graph": {"nodes": [{"id": "I-1", "kind": "item", "state": "ready", "phase": null}],
                   "edges": [], "unlinked": 1},
         "seats": [], "decisions": [], "failed_checks": [], "events": [],
         "built_at": AT, "stale_after_seconds": 60, "look_error": null,
         "config_unreadable": false
+    })
+}
+
+/// The leap 7 of P-2, as the Leap document carries it: two functions of
+/// `src/a.rs`, `one` on lines 3 to 5 and `two` on line 9, each with the
+/// lines the view writes for it, and colours for the first line of
+/// `one`.
+fn leap() -> Value {
+    let place = |n: u64, function: &str, start: u64, code: &str| {
+        json!({
+            "place": n, "path": "src/a.rs", "function": function, "start": start,
+            "end": start + code.lines().count() as u64 - 1, "changed": false,
+            "code": code, "last_changed": null, "risk": null, "dependents": 0,
+            "spot_picks": []
+        })
+    };
+    let shown = |n: u64, function: &str| {
+        json!({
+            "heading": format!("{n}. src/a.rs {function}"),
+            "orientation": [
+                format!("last changed for {function}"),
+                "risk: none rated",
+                "no spot check has drawn it"
+            ],
+            "answer": format!("ris leap --answer \"what is wrong\" --draw 7 --place {n}"),
+            "nothing_wrong": format!("ris leap --nothing-wrong --draw 7 --place {n}"),
+            "answered": []
+        })
+    };
+    json!({
+        "line": "leap 7 of P-2 at 1a2b3c4d5e6f: 2 place(s)",
+        "leap": {
+            "phase": "P-2", "draw": 7, "commit": "1a2b3c4d5e6f",
+            "places": [
+                place(1, "one", 3, "fn one() {\n    1\n}\n"),
+                place(2, "two", 9, "fn two() {}\n")
+            ]
+        },
+        "shown": [shown(1, "one"), shown(2, "two")],
+        "colours": {"src/a.rs": {
+            "old": {},
+            "new": {"3": [[0, 2, "keyword"], [3, 6, "function"]]}
+        }},
+        "built_at": AT, "stale_after_seconds": 60, "look_error": null
+    })
+}
+
+/// The Leap document with no leap to show.
+fn no_leap() -> Value {
+    json!({
+        "line": "no leap has been drawn in P-2: `ris leap` draws one and shows it here",
+        "leap": null, "shown": [], "colours": {},
+        "built_at": AT, "stale_after_seconds": 60, "look_error": null
     })
 }
 
@@ -197,6 +252,8 @@ fn decisions() -> Value {
     let phase = |id: &str, goal: &str, state: &str| json!({"id": id, "goal": goal, "state": state, "branch": null});
     json!({
         "line": "3 decision(s) taken, the newest first: 2 substantive, 1 mechanical",
+        "waiting": [],
+        "follow_ups": 0,
         "decisions": [d3, d2, d1],
         "sent_back": [sent_back()],
         "phases": [
@@ -313,34 +370,52 @@ fn first_map() -> Value {
     value(&map("1a2b3c4d5e6f", 251, AT, &["src/a.rs", "src/b.rs"]))
 }
 
+/// The nonce the tests' page is written with.
+const NONCE: &str = "9f8e7d6c5b4a3210";
+
+/// How a script element of the tests' page that is run opens.
+fn run_tag() -> String {
+    format!("<script nonce=\"{NONCE}\">")
+}
+
+/// The showing the tests' page is written for: the person's window.
+const SHOWING: Showing = Showing {
+    nonce: NONCE,
+    acts_as: &Actor::Person,
+};
+
 /// The page's own scripts, in the order they run: the progress view's,
-/// the map's, the backlog's, the decisions', the metrics' and the
-/// shell's, which are its last six script elements.
+/// the map's, the leap's, the backlog's, the decisions', the metrics'
+/// and the shell's, which are its last seven script elements.
 fn scripts(html: &str) -> Vec<&str> {
+    let tag = run_tag();
     let last: Vec<&str> = html
-        .rsplit("<script>")
-        .take(6)
+        .rsplit(tag.as_str())
+        .take(7)
         .map(|s| &s[..s.find("</script>").expect("a closed script")])
         .collect();
     last.into_iter().rev().collect()
 }
 
 impl Docs {
-    /// `progress` and `map`, with the backlog, the decisions and the
-    /// metrics of most tests.
+    /// `progress` and `map`, with the leap, the backlog, the decisions
+    /// and the metrics of most tests.
     fn of(progress: &Value, map: &Value) -> Self {
         Self {
             progress: progress.clone(),
             map: map.clone(),
+            leap: leap(),
             backlog: backlog("Later work."),
             decisions: decisions(),
             metrics: metrics(),
+            records: records(),
         }
     }
 
-    /// The page with these documents written in, as `compose` writes it.
+    /// The page with these documents written in, as `compose` writes it
+    /// for the person's window.
     fn page(&self, view: View) -> String {
-        compose(self, view)
+        compose(self, view, &SHOWING)
     }
 }
 
@@ -359,30 +434,59 @@ fn open_on(progress: &Value, map: &Value, address: &str, view: View) -> Page {
 
 /// As `open_on`, with `docs` as the views' first documents.
 fn open_all(docs: &Docs, address: &str, view: View) -> Page {
+    open_as(docs, address, view, Some(&Actor::Person))
+}
+
+/// The acting script's stand-in: it keeps what each view asks the
+/// window to do, with what the view does with the answer, for the test
+/// to answer as the window would (`answer`).
+const ACT: &str = "var __acts = [];\n\
+                   function act(asked, done) { __acts.push({ asked: asked, done: done }); }\n";
+
+/// As `open_all`, in a window that acts as `acts_as`; with none, as the
+/// page is where nothing acts for it, with no script to ask with.
+fn open_as(docs: &Docs, address: &str, view: View, acts_as: Option<&Actor>) -> Page {
     let html = docs.page(view);
     let page = Page::run(&html, "work-map-data", MAP_HELPERS, "")
         .unwrap_or_else(|e| panic!("the stand-in: {e}"));
+    if let Some(actor) = acts_as {
+        page.act(ACT);
+        page.act(&format!(
+            "document.getElementById('work-acts-as').textContent = {};",
+            Value::String(serde_json::to_string(actor).unwrap())
+        ));
+    }
     page.act("var __mapState = __state;");
     page.act(PROGRESS_HELPERS);
     page.act("var __progressState = __state;");
+    page.act(LEAP_HELPERS);
     page.act(BACKLOG_HELPERS);
     page.act(DECISIONS_HELPERS);
     page.act(METRICS_HELPERS);
     page.act(HELPERS);
     page.act(FOLLOW);
+    // What the views share is the page's own, run as it is.
+    page.act(SHARED);
+    page.act(crate::map::CODE_ROW);
     // The stand-in fills one element with its document; the others are
     // filled here.
     for (id, doc) in [
         ("progress-data", &docs.progress),
+        ("leap-data", &docs.leap),
         ("backlog-data", &docs.backlog),
         ("decisions-data", &docs.decisions),
         ("metrics-data", &docs.metrics),
+        ("records-data", &docs.records),
     ] {
         page.act(&format!(
             "document.getElementById('{id}').textContent = {};",
             Value::String(doc.to_string())
         ));
     }
+    // The records' pane is the shell's, run as it is, asking the stand-in
+    // for each record.
+    page.act(&record_stand_in());
+    page.act(crate::records::SCRIPT);
     page.act(&format!(
         "window.location.hash = {};",
         Value::String(address.to_owned())
@@ -393,16 +497,18 @@ fn open_all(docs: &Docs, address: &str, view: View) -> Page {
     let [
         progress_view,
         map_view,
+        leap_view,
         backlog_view,
         decisions_view,
         metrics_view,
         shell,
     ] = scripts(&html)[..]
     else {
-        panic!("the page has its six scripts");
+        panic!("the page has its seven scripts");
     };
     page.act(progress_view);
     page.act(map_view);
+    page.act(leap_view);
     page.act(backlog_view);
     page.act(decisions_view);
     page.act(metrics_view);
@@ -490,6 +596,10 @@ fn only_the_template_s_own_places_are_filled() {
     for marker in [
         "/*PROGRESS_STYLE*/",
         "/*MAP_STYLE*/",
+        "/*LEAP_STYLE*/",
+        "/*LEAP_SCRIPT*/",
+        "/*SHARED*/",
+        "/*CODE*/",
         "/*BACKLOG_STYLE*/",
         "/*BACKLOG_SCRIPT*/",
         "/*DECISIONS_STYLE*/",
@@ -500,6 +610,8 @@ fn only_the_template_s_own_places_are_filled() {
         "/*STATES*/",
         "/*D3*/",
         "/*FOLLOW*/",
+        "/*RECORDS*/",
+        "/*RECORDS_DATA*/",
     ] {
         assert!(!html.contains(marker), "{marker} is filled");
     }
@@ -517,6 +629,9 @@ fn the_page_is_made_of_the_five_pages_parts() {
         "map-head",
         "list-rows",
         "pane-body",
+        "leap-head",
+        "leap-place",
+        "leap-code",
         "backlog-head",
         "backlog",
         "decisions-head",
@@ -525,14 +640,22 @@ fn the_page_is_made_of_the_five_pages_parts() {
         "metrics-head",
         "metrics-phases",
         "metrics-detail",
+        "record",
+        "record-body",
+        "records-data",
     ] {
         assert_eq!(html.matches(&format!("id=\"{id}\"")).count(), 1, "{id}");
     }
     assert!(html.contains(crate::follow::SCRIPT));
+    assert_eq!(html.matches(crate::records::SCRIPT).count(), 1);
     // The states' colours are stated once for the views that draw one.
     assert_eq!(html.matches(crate::render::state_style::STATES).count(), 1);
     assert!(html.contains("var drawMap = function (doc, open) {"));
     assert!(html.contains("window.showProgress = function (doc) {"));
+    assert!(html.contains("window.showLeap = function (doc) {"));
+    // What the views share is written once.
+    assert_eq!(html.matches(SHARED).count(), 1);
+    assert_eq!(html.matches(crate::map::CODE_ROW).count(), 1);
     assert!(html.contains("window.showBacklog = function (doc) {"));
     assert!(html.contains("window.showDecisions = function (doc) {"));
     assert!(html.contains("window.showMetrics = function (doc) {"));
@@ -568,9 +691,12 @@ fn the_test_documents_fit_the_schema() {
     fits("progress", &progress("show the work"));
     fits("map", &first_map());
     fits("map", &value(&no_map(AT)));
+    fits("leap", &leap());
+    fits("leap", &no_leap());
     fits("backlog", &backlog("Later work."));
     fits("decisions", &decisions());
     fits("metrics", &metrics());
+    fits("records", &records());
 }
 
 #[test]
@@ -581,6 +707,7 @@ fn each_view_draws_its_own_document_and_asks_for_it_at_its_own_path() {
     assert_eq!(w["selected"], json!(["progress"]));
     assert_eq!(w["hidden"]["progress"], false);
     assert_eq!(w["hidden"]["map"], true);
+    assert_eq!(w["hidden"]["leap"], true);
     assert_eq!(w["hidden"]["backlog"], true);
     assert_eq!(w["hidden"]["decisions"], true);
     assert_eq!(w["hidden"]["metrics"], true);
@@ -599,9 +726,11 @@ fn each_view_draws_its_own_document_and_asks_for_it_at_its_own_path() {
         json!([
             crate::backlog::ASKS,
             crate::decisions::ASKS,
+            crate::leap_view::ASKS,
             crate::map_live::ASKS,
             crate::metrics_view::ASKS,
-            crate::progress::ASKS
+            crate::progress::ASKS,
+            crate::records::ASKS
         ])
     );
 
@@ -718,6 +847,8 @@ fn focus_in(view: &str, place: &str) -> String {
         ("on the control", v) => format!("__tab('{v}').focus();"),
         ("on a row", "progress") => "__focus('I-1');".to_owned(),
         ("on a row", "map") => "__rows()[0].focus();".to_owned(),
+        // The Leap view draws no rows to focus: its code takes the focus.
+        ("on a row", "leap") => "document.getElementById('leap-code').focus();".to_owned(),
         ("on a row", "backlog") => "__backlogRow('I-6').focus();".to_owned(),
         ("on a row", "decisions") => "__decisionsRow('D-2').focus();".to_owned(),
         ("on a row", "metrics") => "__metricsRow('P-1').focus();".to_owned(),
@@ -738,7 +869,7 @@ fn switched(page: &Page) -> (Value, Value, Value) {
 #[test]
 fn the_views_are_switched_from_the_keyboard_wherever_the_focus_is() {
     let page = open(&progress("show the work"), &first_map(), "");
-    // Each arrow moves through the five views in order and round again,
+    // Each arrow moves through the six views in order and round again,
     // either way, wherever the focus is in the view it leaves; the focus
     // goes along to the control of the view shown.
     let shown = |v: &str| (json!(v), json!(v), json!(at(v)));
@@ -746,11 +877,11 @@ fn the_views_are_switched_from_the_keyboard_wherever_the_focus_is() {
         for (key, order) in [
             (
                 "ArrowRight",
-                ["map", "backlog", "decisions", "metrics", "progress"],
+                ["map", "leap", "backlog", "decisions", "metrics", "progress"],
             ),
             (
                 "ArrowLeft",
-                ["metrics", "decisions", "backlog", "map", "progress"],
+                ["metrics", "decisions", "backlog", "leap", "map", "progress"],
             ),
         ] {
             // Each view is left for the next: the first is the one the
@@ -787,7 +918,7 @@ fn the_views_are_switched_from_the_keyboard_wherever_the_focus_is() {
     assert_eq!(
         page.eval("__VIEWS.map(function (v) { return __tab(v).tabIndex; }).join()")
             .unwrap(),
-        "-1,0,-1,-1,-1"
+        "-1,0,-1,-1,-1,-1"
     );
 }
 
@@ -1698,6 +1829,762 @@ fn a_changed_address_draws_the_decision_and_filters_it_names() {
     assert_eq!(s["picked"], "D-2");
 }
 
+/// A decision waiting to be taken, as the document carries it: raised
+/// by heron at `AT` plus `minutes`, in the open phase P-2, with no case
+/// and its second option recommended.
+fn waiting(id: &str, about: Value, minutes: u64) -> Value {
+    json!({
+        "raised_at": AT + minutes * 60_000,
+        "phase": "P-2",
+        "decision": {
+            "id": id, "class": "substantive", "by": {"kind": "agent", "seat": "heron"},
+            "about": about, "question": format!("Which way for {id}?"),
+            "options": ["this way", "that way"], "recommended": 1,
+            "state": "open", "explained": false
+        },
+        "explanation": null,
+        "answers": [
+            format!("ris decide {id} --choose <option number> --reason \"...\""),
+            format!("ris decide {id} --other \"your own answer\" --reason \"...\"")
+        ]
+    })
+}
+
+/// The decisions of most tests with two more waiting to be taken, the
+/// oldest first: D-5, about I-8, with a case, and D-6, with none.
+fn decisions_with_waiting() -> Value {
+    let d5 = set(
+        &waiting("D-5", json!("I-8"), 50),
+        "/decision/explained",
+        json!(true),
+    );
+    let d5 = set(
+        &d5,
+        "/explanation",
+        json!({
+            "by": {"kind": "agent", "seat": "heron"},
+            "summary": "Which way the next work goes.",
+            "options": [
+                {"option": 0, "text": "this way", "pros": ["short"], "cons": []},
+                {"option": 1, "text": "that way", "pros": ["lasts"], "cons": ["long"]}
+            ],
+            "why": "It lasts."
+        }),
+    );
+    let with = set(
+        &decisions(),
+        "/waiting",
+        json!([d5, waiting("D-6", Value::Null, 55)]),
+    );
+    set(
+        &with,
+        "/line",
+        json!(
+            "2 decision(s) waiting to be taken, the oldest first; \
+             3 decision(s) taken, the newest first: 2 substantive, 1 mechanical"
+        ),
+    )
+}
+
+/// The page opened at `address`, with decisions waiting to be taken
+/// beside those taken.
+fn on_waiting(address: &str) -> Page {
+    let docs = Docs {
+        decisions: decisions_with_waiting(),
+        ..Docs::of(&progress("show the work"), &first_map())
+    };
+    open_all(&docs, address, View::Progress)
+}
+
+/// Whether the keyboard's focus is on the first filter.
+fn on_the_filters(page: &Page) -> Value {
+    read(
+        page,
+        "JSON.stringify(document.activeElement === __decisionsBox('kind'))",
+    )
+}
+
+/// The view has two lists and a line that counts each. It opens on the
+/// decisions waiting where one waits, each shown in the form a decision
+/// taken is: who raised it and when, the recommendation marked, the
+/// case attached and the commands that answer it.
+#[test]
+fn the_decisions_view_opens_on_the_waiting_list_where_a_decision_waits() {
+    let doc = decisions_with_waiting();
+    crate::page_schema::validate_page("decisions", &doc);
+    let page = on_waiting(&at("decisions"));
+    let s = decisions_state(&page);
+    assert_eq!(s["line"], doc["line"]);
+    assert_eq!(s["tabs"], json!(["waiting (2)", "taken (3)"]));
+    assert_eq!(s["list"], json!(["waiting"]));
+    // The filters narrow the decisions taken, and are shown with them.
+    assert_eq!(s["filters_hidden"], true);
+    assert_eq!(s["headings"], json!(["P-2  show the work"]));
+    assert_eq!(
+        s["rows"],
+        json!([
+            "D-5  substantive  I-8  Which way for D-5?",
+            "D-6  substantive  Which way for D-6?"
+        ])
+    );
+    assert_eq!(s["picked"], "D-5");
+    let lines: Vec<&str> = s["shown"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t.as_str())
+        .collect();
+    // When it was raised is shown by the reader's own clock.
+    assert!(lines[2].starts_with("raised by heron, "), "{s}");
+    assert_eq!(
+        [&lines[..2], &lines[3..]].concat(),
+        [
+            "D-5  substantive  about I-8",
+            "Which way for D-5?",
+            "  0: this way",
+            "  1: that way  (recommended)",
+            "the case, explained by heron:",
+            "Which way the next work goes.",
+            "0: this way",
+            "+ short",
+            "1: that way",
+            "+ lasts",
+            "- long",
+            "why 1: It lasts.",
+            "to take it here, as the person:",
+            "the keys 0 to 1 pick an option, and o an answer of your own",
+            "option 0",
+            "option 1",
+            "your own answer",
+            "to answer it, in a terminal:",
+            "ris decide D-5 --choose <option number> --reason \"...\"",
+            "ris decide D-5 --other \"your own answer\" --reason \"...\""
+        ]
+    );
+
+    // With none waiting it opens on the decisions taken, and the address
+    // can ask for either list.
+    let page = on_decisions(&at("decisions"));
+    let s = decisions_state(&page);
+    assert_eq!(s["tabs"], json!(["waiting (0)", "taken (3)"]));
+    assert_eq!(s["list"], json!(["taken"]));
+    assert_eq!(s["filters_hidden"], false);
+    let page = on_waiting(&format!("{}&list=taken", at("decisions")));
+    assert_eq!(decisions_state(&page)["list"], json!(["taken"]));
+    let page = on_waiting(&format!("{}&decision=D-2", at("decisions")));
+    let s = decisions_state(&page);
+    assert_eq!(
+        (&s["list"], &s["picked"]),
+        (&json!(["taken"]), &json!("D-2"))
+    );
+}
+
+/// The control and a key move between the lists, each coming back to
+/// the decision last shown in it; the keys and a click that move through
+/// the decisions taken move through those waiting.
+#[test]
+fn the_control_and_the_keys_move_between_the_lists_and_through_each() {
+    let page = on_waiting(&at("decisions"));
+    let place = |page: &Page| {
+        let s = decisions_state(page);
+        (
+            s["list"][0].clone(),
+            s["picked"].clone(),
+            work(page)["address"].clone(),
+        )
+    };
+    let with = |list: &str, d: &str| {
+        (
+            json!(list),
+            json!(d),
+            json!(format!("{}&decision={d}", at("decisions"))),
+        )
+    };
+    page.act("__key('n');");
+    assert_eq!(place(&page), with("waiting", "D-6"));
+    // The last stays the last.
+    page.act("__key('n');");
+    assert_eq!(place(&page), with("waiting", "D-6"));
+    // `f` reaches the filters, which the waiting list does not show.
+    page.act("__key('f');");
+    assert_eq!(on_the_filters(&page), false);
+
+    // The key to the other list, and through it.
+    page.act("__key('l');");
+    assert_eq!(place(&page), with("taken", "D-3"));
+    assert_eq!(decisions_state(&page)["filters_hidden"], false);
+    page.act("__key('n');");
+    assert_eq!(place(&page), with("taken", "D-2"));
+    page.act("__key('f');");
+    assert_eq!(on_the_filters(&page), true);
+    page.act("__blur();");
+
+    // Back, by the key and by the control, to where each list was left.
+    page.act("__key('l');");
+    assert_eq!(place(&page), with("waiting", "D-6"));
+    page.act("__fire(__decisionsTab('taken'), 'click');");
+    assert_eq!(place(&page), with("taken", "D-2"));
+    page.act("__fire(__decisionsTab('waiting'), 'click');");
+    assert_eq!(place(&page), with("waiting", "D-6"));
+    // The control of the list shown changes nothing.
+    page.act("__fire(__decisionsTab('waiting'), 'click');");
+    assert_eq!(place(&page), with("waiting", "D-6"));
+    // A click, and Enter on a row with the focus.
+    page.act("__fire(__decisionsRow('D-5'), 'click');");
+    assert_eq!(place(&page), with("waiting", "D-5"));
+    page.act("__decisionsRow('D-6').focus(); __key('Enter');");
+    assert_eq!(place(&page), with("waiting", "D-6"));
+    page.act("__key('p');");
+    assert_eq!(place(&page), with("waiting", "D-5"));
+
+    // In another view the key is not this view's.
+    page.act("__tabClick('progress'); __key('l'); __tabClick('decisions');");
+    assert_eq!(place(&page).0, "waiting");
+
+    // Back and Forward show the list that holds the decision the address
+    // names, or the list it names.
+    go(&page, &format!("{}&decision=D-1", at("decisions")));
+    assert_eq!(place(&page), with("taken", "D-1"));
+    go(&page, &format!("{}&decision=D-6", at("decisions")));
+    assert_eq!(place(&page), with("waiting", "D-6"));
+    go(&page, &format!("{}&list=taken", at("decisions")));
+    let s = decisions_state(&page);
+    assert_eq!(
+        (&s["list"], &s["picked"]),
+        (&json!(["taken"]), &json!("D-3"))
+    );
+}
+
+/// A list with no decision in it says so, and the address then names
+/// the list, there being no decision to say which is shown.
+#[test]
+fn a_list_with_no_decision_says_so_and_is_kept_in_the_address() {
+    let page = on_decisions(&at("decisions"));
+    page.act("__key('n'); __key('l');");
+    let s = decisions_state(&page);
+    assert_eq!(s["list"], json!(["waiting"]));
+    assert_eq!(s["empty"], json!(["no decision is waiting to be taken"]));
+    assert_eq!(s["rows"], json!([]));
+    assert_eq!(s["shown"], json!([]));
+    assert_eq!(s["picked"], Value::Null);
+    assert_eq!(
+        work(&page)["address"],
+        format!("{}&list=waiting", at("decisions"))
+    );
+
+    page.act("__key('l');");
+    let s = decisions_state(&page);
+    assert_eq!(
+        (&s["list"], &s["picked"]),
+        (&json!(["taken"]), &json!("D-2"))
+    );
+    assert_eq!(
+        work(&page)["address"],
+        format!("{}&decision=D-2", at("decisions"))
+    );
+}
+
+/// A later document is drawn with the list and the decision shown kept,
+/// and where they were scrolled to; a decision taken since is then among
+/// those taken, and the list it left stays the one shown.
+#[test]
+fn a_later_document_is_drawn_with_the_list_and_the_decision_shown_kept() {
+    let page = on_waiting(&at("decisions"));
+    page.act("__key('n');");
+    page.act("__decisionsList().scrollTop = 30; __decisionsDetail().scrollTop = 40;");
+    let first = decisions_with_waiting();
+    let more = set(
+        &first,
+        "/waiting",
+        json!([
+            first["waiting"][0],
+            first["waiting"][1],
+            waiting("D-7", Value::Null, 58)
+        ]),
+    );
+    hand(&page, "decisions", &more);
+    let s = decisions_state(&page);
+    assert_eq!(s["tabs"], json!(["waiting (3)", "taken (3)"]));
+    assert_eq!(s["list"], json!(["waiting"]));
+    assert_eq!(s["picked"], "D-6");
+    assert_eq!(s["list_scroll"], 30);
+    assert_eq!(s["detail_scroll"], 40);
+
+    // D-6 is taken: it leaves the waiting list, which stays shown, on
+    // its first decision, and is the newest of those taken.
+    let taken_since = with_first(
+        &set(&first, "/waiting", json!([first["waiting"][0]])),
+        "/decisions",
+        taken("D-6", "substantive", Value::Null, 0, 60),
+    );
+    hand(&page, "decisions", &taken_since);
+    let s = decisions_state(&page);
+    assert_eq!(s["tabs"], json!(["waiting (1)", "taken (4)"]));
+    assert_eq!(s["list"], json!(["waiting"]));
+    assert_eq!(
+        s["rows"],
+        json!(["D-5  substantive  I-8  Which way for D-5?"])
+    );
+    assert_eq!(s["picked"], "D-5");
+    page.act("__key('l');");
+    let s = decisions_state(&page);
+    assert_eq!(listed_ids(&s), ["D-6", "D-3", "D-2", "D-1"]);
+    assert_eq!(s["picked"], "D-6");
+
+    // A decision raised while the decisions taken are read does not take
+    // the reader from them.
+    hand(&page, "decisions", &more);
+    let s = decisions_state(&page);
+    assert_eq!(s["tabs"], json!(["waiting (3)", "taken (3)"]));
+    assert_eq!(
+        (&s["list"], &s["picked"]),
+        (&json!(["taken"]), &json!("D-3"))
+    );
+}
+
+/// Where a later document no longer has the decision shown in the list
+/// shown, the page shows another of that list, and the address goes
+/// with it: to the decision then shown, and to the list alone once the
+/// list is empty. A page opened at that address, on that document, is
+/// where the reader was, and not on the decision that left.
+#[test]
+fn a_later_document_without_the_decision_shown_moves_the_address_with_it() {
+    let page = on_waiting(&at("decisions"));
+    page.act("__key('n');");
+    assert_eq!(
+        work(&page)["address"],
+        format!("{}&decision=D-6", at("decisions"))
+    );
+    let first = decisions_with_waiting();
+    let one_taken = with_first(
+        &set(&first, "/waiting", json!([first["waiting"][0]])),
+        "/decisions",
+        taken("D-6", "substantive", Value::Null, 0, 60),
+    );
+    hand(&page, "decisions", &one_taken);
+    assert_eq!(decisions_state(&page)["picked"], "D-5");
+    let moved = format!("{}&decision=D-5", at("decisions"));
+    assert_eq!(work(&page)["address"], moved);
+    let docs = Docs {
+        decisions: one_taken.clone(),
+        ..Docs::of(&progress("show the work"), &first_map())
+    };
+    let again = decisions_state(&open_all(&docs, &moved, View::Progress));
+    assert_eq!(
+        (&again["list"], &again["picked"]),
+        (&json!(["waiting"]), &json!("D-5"))
+    );
+
+    let both_taken = with_first(
+        &set(&one_taken, "/waiting", json!([])),
+        "/decisions",
+        taken("D-5", "substantive", json!("I-8"), 0, 61),
+    );
+    hand(&page, "decisions", &both_taken);
+    let s = decisions_state(&page);
+    assert_eq!(
+        (&s["list"], &s["picked"]),
+        (&json!(["waiting"]), &Value::Null)
+    );
+    assert_eq!(
+        work(&page)["address"],
+        format!("{}&list=waiting", at("decisions"))
+    );
+}
+
+/// What the view shows of acting: the window's answer, and the controls
+/// of the decision shown.
+fn acting(page: &Page) -> Value {
+    read(page, "__decisionsActing()")
+}
+
+/// What the view has asked the window to do, in order, each as the
+/// text the page's script would send.
+fn asked(page: &Page) -> Vec<String> {
+    let all = read(
+        page,
+        "JSON.stringify(__acts.map(function (a) { return JSON.stringify(a.asked); }))",
+    );
+    all.as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a.as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// The window answers the view's request `n` with `answer`.
+fn answer(page: &Page, n: usize, answer: &Value) {
+    page.act(&format!("__acts[{n}].done({answer});"));
+}
+
+/// A press of the control `name` of the decision shown.
+fn press(page: &Page, name: &str) {
+    page.act(&format!("__fire(__decisionsControl('{name}'), 'click');"));
+}
+
+/// A decision is taken in the window by picking an option and then
+/// saying to take it: nothing is asked of the window before the second
+/// press, the first shows the option in full, and it can be left. What
+/// is asked is an act the window's process takes (`crate::act::asked`),
+/// and it says the decision and the option and not who acts.
+#[test]
+fn a_decision_is_taken_by_an_option_picked_and_then_confirmed() {
+    let page = on_waiting(&at("decisions"));
+    let s = acting(&page);
+    assert_eq!(s["controls"], json!(UNPICKED));
+    assert_eq!(s["disabled"], json!([]));
+    assert_eq!(s["acted"], "");
+    let lines = shown(&decisions_state(&page));
+    assert!(
+        lines.contains(&"the keys 0 to 1 pick an option, and o an answer of your own".to_owned()),
+        "{lines:?}"
+    );
+
+    // Picking an option asks nothing: it shows the option, with the
+    // focus on the field for the reason.
+    press(&page, "option-1");
+    assert_eq!(asked(&page), [""; 0]);
+    let s = acting(&page);
+    assert_eq!(s["controls"], json!(PICKED));
+    assert_eq!(s["focused"], "reason");
+    let lines = shown(&decisions_state(&page));
+    assert!(
+        lines.contains(&"take D-5 as option 1: that way".to_owned()),
+        "{lines:?}"
+    );
+
+    // Left, it is as it was, and nothing was asked.
+    press(&page, "cancel");
+    assert_eq!(acting(&page)["controls"], json!(UNPICKED));
+    assert_eq!(asked(&page), [""; 0]);
+
+    // Picked and confirmed, the window is asked once, for that decision
+    // as that option, with no reason given.
+    press(&page, "option-0");
+    press(&page, "confirm");
+    let sent = asked(&page);
+    assert_eq!(
+        sent,
+        [r#"{"act":"decide","decision":"D-5","option":0,"reason":""}"#]
+    );
+    assert_eq!(
+        crate::act::asked(&sent[0]),
+        Ok(crate::act::Asked::Decide {
+            decision: ris_core::ids::DecisionId(5),
+            option: 0,
+            reason: String::new()
+        })
+    );
+}
+
+/// The controls of a decision of two options with nothing picked.
+const UNPICKED: [&str; 3] = ["option-0", "option-1", "own"];
+/// The controls of a decision with an option picked.
+const PICKED: [&str; 3] = ["reason", "confirm", "cancel"];
+/// The controls of a decision with an answer of the reader's own picked.
+const OWN_PICKED: [&str; 4] = ["other", "reason", "confirm", "cancel"];
+
+/// The keys pick and take: a digit picks that option, the reason typed
+/// is given with it, and Enter in the reason takes the decision. Once the
+/// window says it was taken, the view moves to the next decision
+/// waiting, with the focus on its row, and what `ris decide` said stays
+/// shown. A digit the decision has no option for picks nothing.
+#[test]
+fn a_digit_picks_an_option_and_enter_in_the_reason_takes_it() {
+    let page = on_waiting(&at("decisions"));
+    page.act("__key('2');");
+    assert_eq!(acting(&page)["controls"], json!(UNPICKED));
+    page.act("__key('1');");
+    let s = acting(&page);
+    assert_eq!(s["controls"], json!(PICKED));
+    assert_eq!(s["focused"], "reason");
+    // A key typed in the reason is the reason's, not the view's.
+    page.act("__key('n');");
+    assert_eq!(decisions_state(&page)["picked"], "D-5");
+    page.act("__decisionsType('reason', 'it lasts');");
+    page.act("__key('Enter');");
+    let sent = asked(&page);
+    assert_eq!(
+        sent,
+        [r#"{"act":"decide","decision":"D-5","option":1,"reason":"it lasts"}"#]
+    );
+    assert_eq!(
+        crate::act::asked(&sent[0]),
+        Ok(crate::act::Asked::Decide {
+            decision: ris_core::ids::DecisionId(5),
+            option: 1,
+            reason: "it lasts".to_owned()
+        })
+    );
+    // No key picks while the window is asked.
+    page.act("__blur(); __key('0');");
+    assert_eq!(acting(&page)["disabled"], json!(PICKED));
+
+    let said = "D-5 taken: option 1\n  ready again: I-8";
+    answer(&page, 0, &json!({"ok": true, "said": said}));
+    let s = decisions_state(&page);
+    assert_eq!(
+        (&s["picked"], &s["focused"]),
+        (&json!("D-6"), &json!("D-6"))
+    );
+    assert_eq!(
+        work(&page)["address"],
+        format!("{}&decision=D-6", at("decisions"))
+    );
+    let a = acting(&page);
+    assert_eq!(
+        (&a["acted"], &a["controls"]),
+        (&json!(said), &json!(UNPICKED))
+    );
+    // The next decision is picked by its keys as the first was.
+    page.act("__key('0');");
+    assert_eq!(acting(&page)["controls"], json!(PICKED));
+}
+
+/// `o` picks an answer of the reader's own: Enter in it goes on to the
+/// reason, and Enter there takes the decision by it. What is typed is
+/// kept across a later document, and Escape leaves the pick with what
+/// was typed.
+#[test]
+fn o_gives_an_answer_of_the_reader_s_own_with_a_reason() {
+    let page = on_waiting(&at("decisions"));
+    page.act("__key('o');");
+    let s = acting(&page);
+    assert_eq!(s["controls"], json!(OWN_PICKED));
+    assert_eq!(s["focused"], "other");
+    page.act("__decisionsType('other', 'neither way');");
+    page.act("__key('Escape');");
+    assert_eq!(acting(&page)["controls"], json!(UNPICKED));
+    page.act("__key('o');");
+    let read_typed = |name: &str| {
+        read(
+            &page,
+            &format!("JSON.stringify(__decisionsControl('{name}').value)"),
+        )
+    };
+    assert_eq!(read_typed("other"), "");
+
+    page.act("__decisionsType('other', 'neither way');");
+    page.act("__key('Enter');");
+    assert_eq!(acting(&page)["focused"], "reason");
+    page.act("__decisionsType('reason', 'both cost');");
+    let first = decisions_with_waiting();
+    hand(&page, "decisions", &set(&first, "/built_at", json!(AT + 1)));
+    assert_eq!(acting(&page)["focused"], "reason");
+    assert_eq!(
+        (read_typed("other"), read_typed("reason")),
+        (json!("neither way"), json!("both cost"))
+    );
+    page.act("__key('Enter');");
+    let sent = asked(&page);
+    assert_eq!(
+        crate::act::asked(&sent[0]),
+        Ok(crate::act::Asked::DecideOther {
+            decision: ris_core::ids::DecisionId(5),
+            other: "neither way".to_owned(),
+            reason: "both cost".to_owned()
+        })
+    );
+}
+
+/// The last decision waiting, once taken, leaves the view on it until
+/// the document that follows takes it off the list, which then says
+/// none waits.
+#[test]
+fn the_last_decision_taken_leaves_the_list_saying_none_waits() {
+    let first = decisions_with_waiting();
+    let one = set(&first, "/waiting", json!([first["waiting"][1]]));
+    let docs = Docs {
+        decisions: one.clone(),
+        ..Docs::of(&progress("show the work"), &first_map())
+    };
+    let page = open_all(&docs, &at("decisions"), View::Progress);
+    page.act("__key('0');");
+    page.act("__key('Enter');");
+    answer(
+        &page,
+        0,
+        &json!({"ok": true, "said": "D-6 taken: option 0"}),
+    );
+    assert_eq!(decisions_state(&page)["picked"], "D-6");
+    hand(
+        &page,
+        "decisions",
+        &with_first(
+            &set(&one, "/waiting", json!([])),
+            "/decisions",
+            taken("D-6", "substantive", Value::Null, 0, 60),
+        ),
+    );
+    let s = decisions_state(&page);
+    assert_eq!(s["picked"], Value::Null);
+    assert_eq!(s["empty"], json!(["no decision is waiting to be taken"]));
+}
+
+/// While the window has not answered, no control can be pressed, so a
+/// decision is not asked for twice; its answer is shown as the command
+/// would say it, the view moves to the next decision waiting, and the
+/// decision taken leaves the list when the document that follows says
+/// it was taken.
+#[test]
+fn the_window_s_answer_is_shown_and_nothing_is_asked_while_it_is_awaited() {
+    let page = on_waiting(&at("decisions"));
+    press(&page, "option-0");
+    press(&page, "confirm");
+    let s = acting(&page);
+    assert_eq!(s["acted"], "asked the window; waiting for its answer");
+    assert_eq!(s["refused"], false);
+    assert_eq!(s["controls"], json!(PICKED));
+    assert_eq!(s["disabled"], json!(PICKED));
+    // A press of one that cannot be pressed asks nothing.
+    press(&page, "confirm");
+    assert_eq!(acting(&page)["controls"], json!(PICKED));
+    assert_eq!(asked(&page).len(), 1);
+
+    answer(
+        &page,
+        0,
+        &json!({"ok": true, "said": "D-5 taken: option 0\n  ready again: I-8"}),
+    );
+    let s = acting(&page);
+    assert_eq!(s["acted"], "D-5 taken: option 0\n  ready again: I-8");
+    assert_eq!(s["refused"], false);
+    assert_eq!(s["disabled"], json!([]));
+    // The page takes the decision off no list itself: the view moves on,
+    // and D-5 is listed until the next document.
+    let s = decisions_state(&page);
+    assert_eq!(s["picked"], "D-6");
+    assert_eq!(s["tabs"], json!(["waiting (2)", "taken (3)"]));
+    let first = decisions_with_waiting();
+    hand(
+        &page,
+        "decisions",
+        &set(&first, "/waiting", json!([first["waiting"][1]])),
+    );
+    let s = decisions_state(&page);
+    assert_eq!(s["tabs"], json!(["waiting (1)", "taken (3)"]));
+    assert_eq!(s["picked"], "D-6");
+    assert_eq!(
+        acting(&page)["acted"],
+        "D-5 taken: option 0\n  ready again: I-8"
+    );
+}
+
+/// A refusal is shown as one, in the command's words; the decision
+/// stays shown and to be taken, with the pick and what was typed kept to
+/// be changed and asked again.
+#[test]
+fn a_refusal_is_shown_as_the_command_words_it() {
+    let page = on_waiting(&at("decisions"));
+    press(&page, "option-1");
+    page.act("__decisionsType('reason', 'it lasts');");
+    press(&page, "confirm");
+    let refusal = "refused: D-5 is not open";
+    answer(&page, 0, &json!({"ok": false, "said": refusal}));
+    let s = acting(&page);
+    assert_eq!(s["acted"], refusal);
+    assert_eq!(s["refused"], true);
+    assert_eq!(s["controls"], json!(PICKED));
+    assert_eq!(s["disabled"], json!([]));
+    assert_eq!(decisions_state(&page)["picked"], "D-5");
+    // Asking again clears what was said of the last, and asks the same.
+    press(&page, "confirm");
+    assert_eq!(acting(&page)["refused"], false);
+    let sent = asked(&page);
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0], sent[1]);
+}
+
+/// An option picked is the pick of the decision it was picked for: on
+/// another decision the options are offered again, and a later document
+/// drawn while one is picked keeps the pick and the focus.
+#[test]
+fn a_pick_is_kept_across_a_later_document_and_not_across_decisions() {
+    let page = on_waiting(&at("decisions"));
+    press(&page, "option-1");
+    let first = decisions_with_waiting();
+    hand(
+        &page,
+        "decisions",
+        &set(
+            &first,
+            "/waiting",
+            json!([
+                first["waiting"][0],
+                first["waiting"][1],
+                waiting("D-7", Value::Null, 58)
+            ]),
+        ),
+    );
+    let s = acting(&page);
+    assert_eq!(s["controls"], json!(PICKED));
+    assert_eq!(s["focused"], "reason");
+    page.act("__fire(__decisionsRow('D-6'), 'click');");
+    assert_eq!(acting(&page)["controls"], json!(UNPICKED));
+    page.act("__fire(__decisionsRow('D-5'), 'click');");
+    assert_eq!(acting(&page)["controls"], json!(UNPICKED));
+    assert_eq!(asked(&page), [""; 0]);
+}
+
+/// The view says who the window acts as, as the page was written, and
+/// where nothing acts for the page it offers no control: the commands
+/// are how the decision is answered. A decision taken is offered none.
+#[test]
+fn the_view_says_who_it_acts_as_and_offers_no_control_where_nothing_acts() {
+    let docs = Docs {
+        decisions: decisions_with_waiting(),
+        ..Docs::of(&progress("show the work"), &first_map())
+    };
+    let html = docs.page(View::Decisions);
+    assert_eq!(
+        html.matches(
+            "<script id=\"work-acts-as\" type=\"application/json\">{\"kind\":\"person\"}</script>"
+        )
+        .count(),
+        1
+    );
+    let page = open_as(&docs, &at("decisions"), View::Decisions, None);
+    assert_eq!(acting(&page)["controls"], json!([]));
+    let lines = shown(&decisions_state(&page));
+    assert!(
+        lines.contains(&"to answer it, in a terminal:".to_owned()),
+        "{lines:?}"
+    );
+    assert!(
+        !lines.iter().any(|l| l.starts_with("to take it here")),
+        "{lines:?}"
+    );
+
+    let page = on_waiting(&format!("{}&list=taken", at("decisions")));
+    assert_eq!(acting(&page)["controls"], json!([]));
+}
+
+/// Every script element of the page that is run carries the nonce the
+/// page was written for, which is what the window's policy lets run:
+/// the library, the two scripts that ask the window, the two the views
+/// share, the records' pane, the six views' and the shell's. The
+/// elements that hold data carry none and are not run, and no text of a
+/// document is where a nonce is written.
+#[test]
+fn each_script_that_is_run_carries_the_nonce_and_no_document_does() {
+    let marked = "/*NONCE*/ <script nonce=\"/*NONCE*/\">";
+    let html = Docs {
+        backlog: backlog(marked),
+        ..Docs::of(&progress(marked), &first_map())
+    }
+    .page(View::Progress);
+    assert_eq!(html.matches(run_tag().as_str()).count(), 13);
+    assert_eq!(html.matches("<script").count(), 13 + 8);
+    assert_eq!(
+        html.matches("<script id=").count(),
+        8,
+        "each of the others holds data"
+    );
+    assert_eq!(html.matches("type=\"application/json\">").count(), 8);
+    assert_eq!(html.matches(NONCE).count(), 13);
+    assert!(html.contains(crate::act::SCRIPT));
+}
+
 fn metrics_state(page: &Page) -> Value {
     read(page, "__metricsState()")
 }
@@ -2089,4 +2976,680 @@ fn the_page_written_for_the_metrics_view_opens_on_it() {
     let w = work(&page);
     assert_eq!(w["selected"], json!(["metrics"]));
     assert_eq!(w["address"], at("metrics"));
+}
+
+/// What a reader of the Leap view sees.
+fn leap_state(page: &Page) -> Value {
+    read(page, "__leapState()")
+}
+
+/// The page's address when it shows the Leap view on the place `n`.
+fn at_place(n: u64) -> String {
+    format!("{}&leap_place={n}", at("leap"))
+}
+
+/// The Leap view shows the first place of its document's leap: the
+/// lines the document gives for it, written as they are, the command
+/// that answers it, and its code, numbered from its first line and
+/// coloured where the document says.
+#[test]
+fn the_leap_view_draws_the_place_its_document_gives() {
+    let page = open(&progress("show the work"), &first_map(), &at("leap"));
+    let w = work(&page);
+    assert_eq!(w["selected"], json!(["leap"]));
+    assert_eq!(w["hidden"]["leap"], false);
+    assert_eq!(w["hidden"]["leap_hint"], false);
+    assert_eq!(w["hidden"]["decisions_hint"], true);
+    let doc = leap();
+    let s = leap_state(&page);
+    assert_eq!(s["line"], doc["line"]);
+    assert_eq!(s["steps_hidden"], false);
+    assert_eq!(s["count"], "place 1 of 2");
+    assert_eq!((&s["previous"], &s["next"]), (&json!(false), &json!(true)));
+    assert_eq!(s["heading"], doc["shown"][0]["heading"]);
+    assert_eq!(s["orientation"], doc["shown"][0]["orientation"]);
+    assert_eq!(
+        s["answer"],
+        json!([doc["shown"][0]["answer"], doc["shown"][0]["nothing_wrong"]])
+    );
+    assert_eq!(s["said"], json!([]));
+    assert_eq!(
+        s["rows"],
+        json!([["3", "fn one() {"], ["4", "    1"], ["5", "}"]])
+    );
+    assert_eq!(
+        s["coloured"],
+        json!([["keyword", "fn"], ["function", "one"]])
+    );
+}
+
+/// `n` and `p`, and the view's two controls, step through the places of
+/// the leap and stop at either end; the place shown is kept in the
+/// page's address, and Back and Forward show the place it then names.
+/// With another view shown the keys are not this one's.
+#[test]
+fn the_keys_and_the_controls_step_through_the_places_of_a_leap() {
+    let page = open(&progress("show the work"), &first_map(), &at("leap"));
+    let doc = leap();
+    let heading = |page: &Page| leap_state(page)["heading"].clone();
+    page.act("__key('n');");
+    let s = leap_state(&page);
+    assert_eq!(s["heading"], doc["shown"][1]["heading"]);
+    assert_eq!(
+        s["answer"],
+        json!([doc["shown"][1]["answer"], doc["shown"][1]["nothing_wrong"]])
+    );
+    assert_eq!(s["rows"], json!([["9", "fn two() {}"]]));
+    assert_eq!(s["coloured"], json!([]));
+    assert_eq!(s["count"], "place 2 of 2");
+    assert_eq!((&s["previous"], &s["next"]), (&json!(true), &json!(false)));
+    assert_eq!(work(&page)["address"], at_place(2));
+    // The last place has none after it, and the first none before.
+    page.act("__key('n');");
+    assert_eq!(heading(&page), doc["shown"][1]["heading"]);
+    page.act("__key('p'); __key('p');");
+    assert_eq!(heading(&page), doc["shown"][0]["heading"]);
+    assert_eq!(work(&page)["address"], at_place(1));
+
+    // The controls step as the keys do.
+    page.act("__fire(document.getElementById('leap-next'), 'click');");
+    assert_eq!(heading(&page), doc["shown"][1]["heading"]);
+    page.act("__fire(document.getElementById('leap-previous'), 'click');");
+    assert_eq!(heading(&page), doc["shown"][0]["heading"]);
+
+    // Back and Forward: the place the address names is drawn.
+    go(&page, &at_place(2));
+    assert_eq!(heading(&page), doc["shown"][1]["heading"]);
+
+    // Another view shown: the keys are not the Leap view's.
+    page.act("__tabClick('progress'); __key('p');");
+    assert_eq!(heading(&page), doc["shown"][1]["heading"]);
+}
+
+/// The page opens on the place its address names.
+#[test]
+fn the_page_opens_on_the_place_of_the_leap_its_address_names() {
+    let page = open(&progress("show the work"), &first_map(), &at_place(2));
+    assert_eq!(leap_state(&page)["heading"], leap()["shown"][1]["heading"]);
+    assert_eq!(work(&page)["address"], at_place(2));
+}
+
+/// A later document of the same leap keeps the place shown and where
+/// its code was read to, and says a look that failed; a later leap is
+/// shown from its first place, and the address goes with it; a document
+/// with no leap says so and shows no place.
+#[test]
+fn a_later_leap_is_shown_from_its_first_place() {
+    let page = open(&progress("show the work"), &first_map(), &at("leap"));
+    let doc = leap();
+    page.act("__key('n'); document.getElementById('leap-code').scrollTop = 40;");
+    let failed = set(&doc, "/look_error", json!("the log could not be read"));
+    hand(&page, crate::leap_view::ASKS, &failed);
+    let s = leap_state(&page);
+    assert_eq!(s["heading"], doc["shown"][1]["heading"]);
+    assert_eq!(s["code_scroll"], 40);
+    assert_eq!(s["failed"], true);
+    assert!(
+        s["built"]
+            .as_str()
+            .unwrap()
+            .contains("the latest look at the work failed: the log could not be read")
+    );
+
+    let later = set(&doc, "/leap/draw", json!(9));
+    hand(&page, crate::leap_view::ASKS, &later);
+    let s = leap_state(&page);
+    assert_eq!(s["heading"], doc["shown"][0]["heading"]);
+    assert_eq!(s["code_scroll"], 0);
+    assert_eq!(work(&page)["address"], at_place(1));
+
+    hand(&page, crate::leap_view::ASKS, &no_leap());
+    let s = leap_state(&page);
+    assert_eq!(s["line"], no_leap()["line"]);
+    assert_eq!(s["steps_hidden"], true);
+    assert_eq!(s["heading"], Value::Null);
+    assert_eq!(s["rows"], json!([]));
+    assert_eq!(s["answer"], json!([]));
+    assert_eq!(s["answering"], false);
+}
+
+/// A press of the key `key` in the field `id`, where the reader is
+/// typing.
+fn key_in(page: &Page, id: &str, key: &str) {
+    page.act(&format!(
+        "__fire(document.getElementById('{id}'), 'keydown', {{ key: '{key}' }});"
+    ));
+}
+
+/// The reader types `text` in the field `id`.
+fn typed(page: &Page, id: &str, text: &str) {
+    page.act(&format!(
+        "document.getElementById('{id}').value = {};",
+        Value::String(text.to_owned())
+    ));
+}
+
+/// Where the window acts, the place shown is answered in the view: `k`
+/// asks the window to record that nothing is wrong there, and a line
+/// typed, which `w` goes to, is sent by Enter as what is wrong. Each is
+/// an act the window's process takes (`crate::act::asked`), for the
+/// leap and the place shown. While the window has not answered nothing
+/// more is asked; once it has, the view shows the next place, and says
+/// what the window said of the place answered, which is where what a
+/// spot check found there is first shown.
+#[test]
+fn a_place_is_answered_by_a_key_or_by_a_line_and_the_view_moves_to_the_next() {
+    let page = open(&progress("show the work"), &first_map(), &at("leap"));
+    let doc = leap();
+    let s = leap_state(&page);
+    assert_eq!(s["answering"], true);
+    assert_eq!(s["answering_as"], "to answer here, as the person:");
+    assert_eq!((&s["wrong"], &s["about"]), (&json!(""), &json!("")));
+    assert_eq!((&s["acted"], &s["disabled"]), (&json!(""), &json!([])));
+
+    page.act("__key('k');");
+    let sent = asked(&page);
+    assert_eq!(sent, [r#"{"act":"leap_nothing_wrong","draw":7,"place":1}"#]);
+    assert_eq!(
+        crate::act::asked(&sent[0]),
+        Ok(crate::act::Asked::LeapNothingWrong { draw: 7, place: 1 })
+    );
+    let s = leap_state(&page);
+    assert_eq!(s["acted"], "asked the window; waiting for its answer");
+    assert_eq!(s["disabled"], json!(["leap-nothing-wrong", "leap-record"]));
+    assert_eq!(s["heading"], doc["shown"][0]["heading"]);
+    // Asked again while that is awaited, by the key or by its control:
+    // nothing more is asked.
+    page.act("__key('k'); __fire(document.getElementById('leap-nothing-wrong'), 'click');");
+    assert_eq!(asked(&page).len(), 1);
+
+    let said = "recorded that nothing is wrong at place 1 of leap 7\n\
+                spot check 12 by wren found nothing here";
+    answer(&page, 0, &json!({"ok": true, "said": said}));
+    let s = leap_state(&page);
+    assert_eq!(s["heading"], doc["shown"][1]["heading"]);
+    assert_eq!(work(&page)["address"], at_place(2));
+    assert_eq!(s["acted"], format!("at place 1: {said}"));
+    assert_eq!((&s["refused"], &s["disabled"]), (&json!(false), &json!([])));
+
+    // `w` goes to the line; a letter typed there is the line's, and
+    // Enter sends the line, trimmed, with no item where none is typed.
+    page.act("__key('w');");
+    assert_eq!(leap_state(&page)["focused"], "leap-wrong");
+    page.act("__key('k'); __key('n');");
+    assert_eq!(asked(&page).len(), 1);
+    assert_eq!(leap_state(&page)["heading"], doc["shown"][1]["heading"]);
+    typed(&page, "leap-wrong", "  it reads badly ");
+    key_in(&page, "leap-wrong", "Enter");
+    let sent = asked(&page);
+    assert_eq!(
+        sent[1],
+        r#"{"act":"leap_answer","about":null,"wrong":"it reads badly","draw":7,"place":2}"#
+    );
+    assert_eq!(
+        crate::act::asked(&sent[1]),
+        Ok(crate::act::Asked::LeapAnswer {
+            draw: 7,
+            place: 2,
+            about: None,
+            wrong: "it reads badly".to_owned()
+        })
+    );
+    // The last place has none after it: the view stays, and the line
+    // sent is typed no longer.
+    let said = "added I-9 to backlog\nno spot check has drawn this place";
+    answer(&page, 1, &json!({"ok": true, "said": said}));
+    let s = leap_state(&page);
+    assert_eq!(s["heading"], doc["shown"][1]["heading"]);
+    assert_eq!(s["acted"], format!("at place 2: {said}"));
+    assert_eq!(s["wrong"], "");
+
+    // Escape leaves the line for the code.
+    key_in(&page, "leap-wrong", "Escape");
+    assert_eq!(leap_state(&page)["focused"], "leap-code");
+}
+
+/// With no line typed nothing is asked, by Enter or by the control, and
+/// the line takes the focus. Where the phase changed the place and the
+/// item that last changed it is the phase's, that item is what the
+/// answer bears on unless the reader writes another. What is typed is
+/// kept across a later document of the same leap, and a refusal is
+/// shown as one, in the command's words, with the view where it was
+/// and the line still typed.
+#[test]
+fn a_line_is_sent_with_the_item_it_bears_on_and_a_refusal_leaves_it_typed() {
+    let changed = json!({"commit": "c0", "item": "I-4", "goal": "read it", "phase": "P-2"});
+    let doc = set(
+        &set(&leap(), "/leap/places/0/changed", json!(true)),
+        "/leap/places/0/last_changed",
+        changed,
+    );
+    let docs = Docs {
+        leap: doc.clone(),
+        ..Docs::of(&progress("show the work"), &first_map())
+    };
+    let page = open_all(&docs, &at("leap"), View::Leap);
+    assert_eq!(leap_state(&page)["about"], "I-4");
+
+    key_in(&page, "leap-about", "Enter");
+    page.act("__blur(); __fire(document.getElementById('leap-record'), 'click');");
+    assert_eq!(asked(&page), [""; 0]);
+    assert_eq!(leap_state(&page)["focused"], "leap-wrong");
+
+    typed(&page, "leap-wrong", "it reads badly");
+    hand(&page, crate::leap_view::ASKS, &doc);
+    let s = leap_state(&page);
+    assert_eq!(
+        (&s["wrong"], &s["about"]),
+        (&json!("it reads badly"), &json!("I-4"))
+    );
+    page.act("__fire(document.getElementById('leap-record'), 'click');");
+    let sent = asked(&page);
+    assert_eq!(
+        sent,
+        [r#"{"act":"leap_answer","about":"I-4","wrong":"it reads badly","draw":7,"place":1}"#]
+    );
+    assert_eq!(
+        crate::act::asked(&sent[0]),
+        Ok(crate::act::Asked::LeapAnswer {
+            draw: 7,
+            place: 1,
+            about: Some(ris_core::ids::ItemId(4)),
+            wrong: "it reads badly".to_owned()
+        })
+    );
+    let refusal = "refused: I-4 is not in the open phase";
+    answer(&page, 0, &json!({"ok": false, "said": refusal}));
+    let s = leap_state(&page);
+    assert_eq!(s["acted"], format!("at place 1: {refusal}"));
+    assert_eq!(s["refused"], true);
+    assert_eq!(s["heading"], doc["shown"][0]["heading"]);
+    assert_eq!(s["wrong"], "it reads badly");
+
+    // The item written over is the one sent; a place the phase did not
+    // change starts with none.
+    typed(&page, "leap-about", " I-6 ");
+    key_in(&page, "leap-about", "Enter");
+    assert!(asked(&page)[1].contains(r#""about":"I-6""#));
+    answer(
+        &page,
+        1,
+        &json!({"ok": true, "said": "added I-9 to P-2, about I-6"}),
+    );
+    let s = leap_state(&page);
+    assert_eq!(s["heading"], doc["shown"][1]["heading"]);
+    assert_eq!((&s["wrong"], &s["about"]), (&json!(""), &json!("")));
+}
+
+/// A reader who has moved to another place before the window answers
+/// stays there. What was answered at a place is drawn there from the
+/// document that follows, in the document's words. Where nothing acts
+/// for the page it offers no control and takes no key for one: the
+/// commands are how a place is answered.
+#[test]
+fn the_view_follows_the_reader_and_the_document_and_asks_nothing_where_nothing_acts() {
+    let page = open(&progress("show the work"), &first_map(), &at_place(2));
+    let doc = leap();
+    page.act("__key('k'); __key('p');");
+    assert_eq!(asked(&page).len(), 1);
+    answer(&page, 0, &json!({"ok": true, "said": "recorded"}));
+    let s = leap_state(&page);
+    assert_eq!(s["heading"], doc["shown"][0]["heading"]);
+    assert_eq!(s["acted"], "at place 2: recorded");
+    assert_eq!(s["said"], json!([]));
+
+    let lines = json!([
+        "you said nothing is wrong here",
+        "no spot check has drawn this place"
+    ]);
+    hand(
+        &page,
+        crate::leap_view::ASKS,
+        &set(&doc, "/shown/1/answered", lines.clone()),
+    );
+    assert_eq!(leap_state(&page)["said"], json!([]));
+    page.act("__key('n');");
+    assert_eq!(leap_state(&page)["said"], lines);
+
+    let docs = Docs::of(&progress("show the work"), &first_map());
+    let page = open_as(&docs, &at("leap"), View::Leap, None);
+    let s = leap_state(&page);
+    assert_eq!(s["answering"], false);
+    assert_eq!(
+        s["answer"],
+        json!([doc["shown"][0]["answer"], doc["shown"][0]["nothing_wrong"]])
+    );
+    page.act("__key('k'); __key('w');");
+    let s = leap_state(&page);
+    assert_eq!((&s["acted"], &s["focused"]), (&json!(""), &Value::Null));
+}
+
+/// The evidence of the failed run of a check in [`records`], and what it
+/// holds.
+const EVIDENCE: &[u8] = b"error: it failed\n";
+
+/// The records of a log with one of each kind of id: the phase P-1, its
+/// item I-1, a decision about I-1, an action that blocks it, a message
+/// about it, and the evidence of a failed run of its check, as the
+/// window holds them for the person, read at the time `AT`.
+fn held_records() -> crate::records::Held {
+    use crate::written::{add, agent, claim, loaded, open, raise, raise_action, send};
+    use ris_core::command::{Command, Tag};
+    use ris_core::ids::{CheckId, EvidenceId, Hash};
+    let l = loaded([
+        open("show the work"),
+        add("The work.", Tag::Open),
+        claim(1, "finch"),
+        Command::CheckRan {
+            item: ItemId(1),
+            check: CheckId("build".into()),
+            passed: false,
+            evidence: EvidenceId(Hash::ZERO),
+        },
+        raise(
+            agent("finch"),
+            Some(1),
+            ris_core::primitives::DecisionClass::Mechanical,
+            "Which way?",
+            &["this", "that"],
+        ),
+        raise_action("grant access", "the seat can read it", &[1], &[]),
+        send(agent("finch"), "wren", Some(1), "over to you"),
+    ]);
+    let evidence = vec![(EvidenceId(Hash::ZERO), EVIDENCE.to_vec())];
+    crate::records::held(std::sync::Arc::new(l), evidence, Actor::Person, AT)
+}
+
+/// What the page follows of [`held_records`].
+fn records() -> Value {
+    serde_json::to_value(held_records()).unwrap()
+}
+
+/// What the window answers when the page asks for the record `asked`
+/// names in [`held_records`].
+fn record_answer(asked: &str) -> Value {
+    serde_json::to_value(crate::records::answer(&held_records(), asked)).unwrap()
+}
+
+/// The web view's stand-in for the page's requests for a record: it
+/// notes each address asked for, and answers one under
+/// `crate::records::ONE` from `__recordAnswers`, by the word asked for,
+/// as the window would; a word it holds no answer for has no record. A
+/// request elsewhere fails.
+fn record_stand_in() -> String {
+    format!(
+        "var __recordAsks = [], __recordAnswers = {{}};\n\
+         function fetch(url, options) {{\n\
+           __recordAsks.push(url);\n\
+           var under = {under:?};\n\
+           if (url.indexOf(under) !== 0) {{ return Promise.reject(new Error('not asked here')); }}\n\
+           var word = url.slice(under.length);\n\
+           var a = __recordAnswers[word];\n\
+           var text = a === undefined ? JSON.stringify({{ asked: word, record: null }}) : a;\n\
+           return Promise.resolve({{ ok: true, text: function () {{ return Promise.resolve(text); }} }});\n\
+         }}\n",
+        under = format!("{}/", crate::records::ONE)
+    )
+}
+
+/// The window holds, for each of `asked`, the answer [`record_answer`]
+/// gives.
+fn answering(page: &Page, asked: &[&str]) {
+    for word in asked {
+        page.act(&format!(
+            "__recordAnswers[{word:?}] = {};",
+            Value::String(record_answer(word).to_string())
+        ));
+    }
+}
+
+/// The whole id of the evidence in [`records`].
+fn evidence_id() -> String {
+    ris_core::ids::EvidenceId(ris_core::ids::Hash::ZERO).to_string()
+}
+
+/// The page with the records of [`records`], and views that write their
+/// ids: the progress of P-1 with the decision D-1 about I-1 and a failed
+/// run of a check on I-1, whose evidence it writes the start of; and the
+/// backlog, one of whose goals writes M-1 and A-1. The window answers
+/// for each of them, and for the start of the evidence id the progress
+/// writes, from [`held_records`]; for any other word, with no record.
+fn open_naming() -> Page {
+    let named = set(&progress("show the work"), "/phase/id", json!("P-1"));
+    let named = set(
+        &named,
+        "/decisions",
+        json!([{"id": "D-1", "class": "mechanical", "by": "finch", "about": "I-1",
+                "question": "Which way?", "options": ["this", "that"], "recommended": 0,
+                "state": "open", "explained": false}]),
+    );
+    let named = set(
+        &named,
+        "/failed_checks",
+        json!([{"item": "I-1", "check": "build", "evidence": evidence_id(), "at": AT,
+                "passed_since": false}]),
+    );
+    let docs = Docs {
+        backlog: backlog("Later, after M-1 and A-1."),
+        ..Docs::of(&named, &first_map())
+    };
+    let page = open_all(&docs, "", View::Progress);
+    answering(
+        &page,
+        &["P-1", "I-1", "D-1", "M-1", "A-1", &evidence_start()],
+    );
+    page
+}
+
+/// The start of the evidence id the progress of [`open_naming`] writes:
+/// its kind and eight digits.
+fn evidence_start() -> String {
+    evidence_id().chars().take(10).collect()
+}
+
+/// The elements the Progress view is drawn in: its title and its page.
+const PROGRESS_DRAWN: &[&str] = &["title", "page"];
+
+/// The element the Backlog view draws its items in.
+const BACKLOG_DRAWN: &[&str] = &["backlog"];
+
+/// The reader puts the pointer on `word` where the elements `ids` write
+/// it, and `kind` is fired there. Panics where they write it nowhere.
+fn point(page: &Page, ids: &[&str], word: &str, kind: &str) {
+    let found = page
+        .eval(&format!(
+            "String(__pointWord({}, {word:?}, {kind:?}))",
+            json!(ids)
+        ))
+        .unwrap();
+    assert_eq!(found, "true", "{ids:?} write {word}");
+}
+
+fn record(page: &Page) -> Value {
+    read(page, "__record()")
+}
+
+/// The addresses the page has asked the window for records at.
+fn record_asks(page: &Page) -> Value {
+    read(page, "JSON.stringify(__recordAsks)")
+}
+
+/// Each kind of id, where a view writes it, opens the record it names
+/// beside the view, as `ris show` prints it for the person: the page asks
+/// the window for the word clicked, under `crate::records::ONE`, and
+/// shows what the window answers, which is what `ris show --json`
+/// carries (`render/tests/records.rs`). The start of an evidence id, as
+/// the progress writes it, opens the evidence it is the start of, by its
+/// whole id.
+#[test]
+fn a_click_on_an_id_on_any_view_opens_its_record_beside_it() {
+    let page = open_naming();
+    assert_eq!(record(&page)["hidden"], true);
+    assert_eq!(record_asks(&page), json!([]), "nothing is asked unclicked");
+    let start = evidence_start();
+    let progress_writes = [
+        ("P-1", "P-1".to_owned()),
+        ("I-1", "I-1".to_owned()),
+        ("D-1", "D-1".to_owned()),
+        (start.as_str(), evidence_id()),
+    ];
+    for (word, id) in &progress_writes {
+        point(&page, PROGRESS_DRAWN, word, "click");
+        let r = record(&page);
+        assert_eq!(r["hidden"], false, "{word}");
+        assert_eq!(r["id"], json!(id), "{word}");
+        assert_eq!(r["text"], record_answer(word)["record"]["text"], "{word}");
+        assert!(r["built"].as_str().unwrap().starts_with("built "), "{r}");
+    }
+    assert_eq!(record(&page)["text"], "error: it failed");
+    let under = crate::records::ONE;
+    assert_eq!(
+        record_asks(&page),
+        json!(progress_writes.map(|(word, _)| format!("{under}/{word}"))),
+        "one request for each click, at the word clicked"
+    );
+    page.act("__tabClick('backlog');");
+    for id in ["M-1", "A-1"] {
+        point(&page, BACKLOG_DRAWN, id, "click");
+        let r = record(&page);
+        assert_eq!(r["id"], id);
+        assert_eq!(r["text"], record_answer(id)["record"]["text"]);
+    }
+    let text = record(&page)["text"].as_str().unwrap().to_owned();
+    assert!(text.starts_with("A-1"), "{text}");
+}
+
+/// The pointer passing over an id opens nothing; a word with the form
+/// of an id that names no record opens nothing, and leaves a record
+/// open as it was.
+#[test]
+fn only_a_click_on_an_id_with_a_record_opens_one() {
+    let page = open_naming();
+    point(&page, PROGRESS_DRAWN, "D-1", "mousemove");
+    point(&page, PROGRESS_DRAWN, "D-1", "mouseover");
+    assert_eq!(record(&page)["hidden"], true);
+    page.act("__tabClick('backlog');");
+    point(&page, BACKLOG_DRAWN, "I-5", "click");
+    assert_eq!(record(&page)["hidden"], true);
+    point(&page, BACKLOG_DRAWN, "M-1", "click");
+    point(&page, BACKLOG_DRAWN, "I-6", "click");
+    let r = record(&page);
+    assert_eq!(r["hidden"], false);
+    assert_eq!(r["id"], "M-1");
+}
+
+/// Escape and the pane's button close it, and a click on another id
+/// shows that record in its place. Escape with the pane closed is left
+/// to what listens below it.
+#[test]
+fn the_record_closes_by_a_key_or_its_button_and_another_id_swaps_it() {
+    let page = open_naming();
+    point(&page, PROGRESS_DRAWN, "D-1", "click");
+    point(&page, PROGRESS_DRAWN, "P-1", "click");
+    assert_eq!(record(&page)["id"], "P-1");
+    page.act("__key('Escape');");
+    assert_eq!(record(&page)["hidden"], true);
+
+    point(&page, PROGRESS_DRAWN, "D-1", "click");
+    page.act("__fire(document.getElementById('record-close'), 'click');");
+    assert_eq!(record(&page)["hidden"], true);
+
+    // With the pane closed, Escape reaches what listens below it.
+    page.act(
+        "var __escaped = false; \
+         window.addEventListener('keydown', function (e) { \
+           if (e.key === 'Escape') { __escaped = true; } });",
+    );
+    page.act("__key('Escape');");
+    assert_eq!(page.eval("String(__escaped)").unwrap(), "true");
+    // With it open, Escape closes it and goes no further.
+    point(&page, PROGRESS_DRAWN, "D-1", "click");
+    page.act("__escaped = false; __key('Escape');");
+    assert_eq!(page.eval("String(__escaped)").unwrap(), "false");
+    assert_eq!(record(&page)["hidden"], true);
+}
+
+/// A click on an id in a row that opens shows the id's record and
+/// leaves the row as it was, open or closed; a click on the row away
+/// from its id still opens it, and closes it again.
+#[test]
+fn a_click_on_an_id_in_a_row_that_opens_leaves_the_row_as_it_was() {
+    let page = open_naming();
+    let in_row = |word: Option<&str>| -> String {
+        let key = read(
+            &page,
+            &format!("JSON.stringify(__clickInRow('page', {}))", json!(word)),
+        );
+        key.as_str()
+            .expect("the page has a row that opens and it writes the id")
+            .to_owned()
+    };
+    let open = |key: &str| {
+        read(
+            &page,
+            &format!("JSON.stringify(__rowOpen('page', {key:?}))"),
+        )
+    };
+    let key = in_row(Some("I-1"));
+    assert_eq!(record(&page)["id"], "I-1");
+    assert_eq!(
+        open(&key),
+        json!(false),
+        "the click on its id leaves the row closed"
+    );
+    page.act("__key('Escape');");
+
+    assert_eq!(in_row(None), key);
+    assert_eq!(open(&key), json!(true), "a click on the row opens it");
+    assert_eq!(record(&page)["hidden"], true, "and opens no record");
+    assert_eq!(in_row(Some("I-1")), key);
+    assert_eq!(record(&page)["id"], "I-1");
+    assert_eq!(
+        open(&key),
+        json!(true),
+        "the click on its id leaves the row open"
+    );
+    assert_eq!(in_row(None), key);
+    assert_eq!(open(&key), json!(false));
+}
+
+/// When the window has read the records again, the page asks again for
+/// the record the open pane shows and shows what the window holds now,
+/// and a record it no longer holds is said to be gone. With the pane
+/// closed, nothing is asked.
+#[test]
+fn the_open_record_is_asked_for_again_when_the_records_are_read_again() {
+    let page = open_naming();
+    point(&page, PROGRESS_DRAWN, "D-1", "click");
+    let taken = set(&record_answer("D-1"), "/record/text", json!("D-1 taken"));
+    page.act(&format!(
+        "__recordAnswers['D-1'] = {};",
+        Value::String(taken.to_string())
+    ));
+    let later = set(&records(), "/built_at", json!(AT + 1000));
+    hand(&page, crate::records::ASKS, &later);
+    assert_eq!(record(&page)["text"], "D-1 taken");
+    page.act("delete __recordAnswers['D-1'];");
+    hand(&page, crate::records::ASKS, &later);
+    assert_eq!(record(&page)["id"], "D-1");
+    assert_eq!(record(&page)["text"], "the log holds no record D-1");
+    let asked = record_asks(&page).as_array().unwrap().len();
+    assert_eq!(asked, 3, "the click and one for each reading");
+    page.act("__key('Escape');");
+    hand(&page, crate::records::ASKS, &later);
+    assert_eq!(record_asks(&page).as_array().unwrap().len(), asked);
+}
+
+/// An answer the window gives for another word than the one asked, or
+/// that is not its answer, opens nothing.
+#[test]
+fn an_answer_for_another_word_opens_nothing() {
+    let page = open_naming();
+    page.act(&format!(
+        "__recordAnswers['P-1'] = {}; __recordAnswers['I-1'] = 'not the window';",
+        Value::String(record_answer("D-1").to_string())
+    ));
+    point(&page, PROGRESS_DRAWN, "P-1", "click");
+    point(&page, PROGRESS_DRAWN, "I-1", "click");
+    assert_eq!(record(&page)["hidden"], true);
 }

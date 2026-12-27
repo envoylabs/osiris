@@ -1,10 +1,12 @@
 //! The shell of osiris: the `ris` binary's library. Hosts the pure core,
 //! owns the filesystem, the store and the clock, and renders output.
 
+pub mod act;
 pub mod adapter;
 pub mod after_merge;
 pub mod awake;
 pub mod backlog;
+pub mod blame;
 pub mod check_clock;
 pub mod checkout;
 pub mod checkpoint;
@@ -23,11 +25,14 @@ pub mod follow;
 pub mod git;
 pub mod graph;
 pub mod hand;
+pub mod held;
 pub mod hold_back;
 pub mod home;
 pub mod hook;
 pub mod import;
 pub mod install;
+pub mod leap;
+pub mod leap_view;
 pub mod lock;
 pub mod log_follower;
 pub mod log_wait;
@@ -44,6 +49,8 @@ pub mod process;
 pub mod progress;
 pub mod project;
 pub mod push;
+pub mod random;
+pub mod records;
 pub mod render;
 pub mod repeat;
 pub mod review;
