@@ -138,8 +138,8 @@ pub struct Showing<'a> {
 /// window serves it for `showing`. In the window each view then asks for
 /// its own later documents (`crate::follow`), at
 /// `crate::progress::ASKS`, `crate::map_live::ASKS`,
-/// `crate::backlog::ASKS`, `crate::decisions::ASKS` and
-/// `crate::metrics_view::ASKS`, the records an id opens at
+/// `crate::leap_view::ASKS`, `crate::backlog::ASKS`,
+/// `crate::decisions::ASKS` and `crate::metrics_view::ASKS`, the records an id opens at
 /// `crate::records::ASKS`, and may ask the window to act
 /// (`crate::act`).
 pub fn work_page(firsts: &Firsts, view: View, showing: &Showing) -> String {
@@ -169,7 +169,7 @@ pub(super) struct Docs {
     pub records: Value,
 }
 
-/// The page with the five documents and who the window acts as written
+/// The page with each document of `Docs` and who the window acts as written
 /// in, each in a script element that holds data (`super::in_script`),
 /// and the nonce written on each script element that is run. The nonce
 /// is written where the shell has its place and nowhere else, so no
