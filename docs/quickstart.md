@@ -1009,7 +1009,16 @@ The sixth view, Metrics, shows what the work cost and how it went, as
 `ris metrics` gives it. It lists every phase, the newest first, and
 opens on the open phase, or on the last closed one where none is open.
 Click a phase in the list, or press `n` and `p` for the next and the
-previous one, to show it. For the phase shown it gives its sums first:
+previous one, to show it. For the phase shown it opens, as `ris metrics
+P-n` does in the terminal, with what the phase cost, each figure with
+that of the phase before beside it: its spend, the spend, the runs and
+the agent time for each merged item, whose spend it was by model and by
+seat, the share of its tokens that were cache reads, and how many of
+its runs ended on a usage limit, by seat. A figure that some runs do
+not record is given for the rest, with how many it leaves out; a run
+that ended before `ris` recorded whether a run ended on its usage limit
+is left out of that count unless its stop recorded when the limit
+resets. Then it gives its sums:
 tokens and spend by model and by seat, the runs and their sizes, the
 times to ship summed over its items, failed checks, refused merges and
 findings, rework within the phase and after it, decisions raised and

@@ -355,6 +355,12 @@ pub enum Structure {
     /// could not reach its service, as the tool's adapter read the run's
     /// result; left out where it did not, and read as not so on events
     /// written before it existed, which keep their hash.
+    /// `usage_limit` says whether the run ended on its agent tool's usage
+    /// limit, as the tool's adapter read the run's result: true where it
+    /// did, with or without a time in `resets_at`, and false where the
+    /// result was read and says otherwise; absent where how the run ended
+    /// was not read, and on events written before it existed, which keep
+    /// their hash.
     RunStopped {
         seat: AgentName,
         status: Option<i32>,
@@ -366,6 +372,8 @@ pub enum Structure {
         held_back_until: Option<u64>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         unreachable: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        usage_limit: Option<bool>,
     },
     /// `seat` began to hold back near its usage limit: a run of it
     /// started or stopped holding back where the log had it holding back

@@ -91,6 +91,7 @@ fn run_stop_as(p: &Project, seat: &str, resets_at: Option<u64>, unreachable: boo
             ended_at: None,
             held_back_until: None,
             unreachable,
+            usage_limit: None,
         },
     )
     .unwrap();
@@ -552,6 +553,7 @@ fn a_run_stopped_while_its_seat_held_back_is_started_again_when_the_hold_ends() 
             ended_at: None,
             held_back_until: Some(until),
             unreachable: false,
+            usage_limit: None,
         },
     )
     .unwrap();

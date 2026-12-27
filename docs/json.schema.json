@@ -1789,6 +1789,124 @@
         }
       ]
     },
+    "Cost": {
+      "description": "What a phase cost, in the few figures its measurements open with,\nover the runs started while it was open.",
+      "properties": {
+        "agent_ms_per_merged": {
+          "$ref": "#/$defs/Measure",
+          "description": "The time the writing seats had a run going while the phase was\nopen (each seat's `running_ms` in `waiting_to_merge`, summed), for\neach of `merged`, in milliseconds; not known where nothing merged."
+        },
+        "cache_read_share": {
+          "$ref": "#/$defs/Measure2",
+          "description": "Cache reads as a share of the tokens of every kind (input,\noutput, cache read and cache write, added up as the tool counts\neach), a fraction to a thousandth; not known where no run reported\nevery kind. Whether a tool counts its cache reads within its\ninput as well is the tool's, and where it does the sum counts\nthem twice."
+        },
+        "ended_on_limit": {
+          "additionalProperties": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": "The runs that ended on their agent tool's usage limit, by seat: a\nstop recorded as one (`usage_limit` on `run_stopped`), or one that\nrecords when its limit resets (`resets_at`). A seat with none is\nabsent.",
+          "type": "object"
+        },
+        "merged": {
+          "description": "The merges made while the phase was open, as its tally counts\nthem: what each figure \"for each merged item\" divides by.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "runs_per_merged": {
+          "$ref": "#/$defs/Measure2",
+          "description": "The phase's runs, every one, for each of `merged`, to a\nhundredth; not known where nothing merged."
+        },
+        "spend_by_model": {
+          "description": "Each model's share of `spend_nano_usd`, the largest first: a\nfraction to a thousandth. Empty where no spend is known.",
+          "items": {
+            "$ref": "#/$defs/ModelShare"
+          },
+          "type": "array"
+        },
+        "spend_by_seat": {
+          "additionalProperties": {
+            "format": "double",
+            "type": "number"
+          },
+          "description": "Each seat's share of `spend_nano_usd`, the same way.",
+          "type": "object"
+        },
+        "spend_nano_usd": {
+          "$ref": "#/$defs/Measure",
+          "description": "The spend of the runs that reported one, summed; not known where\nnone did."
+        },
+        "spend_per_merged_nano_usd": {
+          "$ref": "#/$defs/Measure",
+          "description": "`spend_nano_usd` for each of `merged`; not known where the spend\nis not, or nothing merged."
+        },
+        "spend_runs": {
+          "$ref": "#/$defs/Covered",
+          "description": "The runs `spend_nano_usd` is over, and those it leaves out: a run\nwith no usage report, or one a model of which reported no spend."
+        },
+        "stops": {
+          "$ref": "#/$defs/Covered",
+          "description": "The stops `ended_on_limit` is counted over, and those it leaves\nout, which do not record how the run ended."
+        },
+        "token_runs": {
+          "$ref": "#/$defs/Covered",
+          "description": "The runs `cache_read_share` is over, and those it leaves out: a\nrun with no usage report, or with no closing count of its output."
+        }
+      },
+      "required": [
+        "merged",
+        "spend_nano_usd",
+        "spend_runs",
+        "spend_per_merged_nano_usd",
+        "runs_per_merged",
+        "agent_ms_per_merged",
+        "spend_by_model",
+        "spend_by_seat",
+        "cache_read_share",
+        "token_runs",
+        "ended_on_limit",
+        "stops"
+      ],
+      "type": "object"
+    },
+    "CostBefore": {
+      "description": "The cost of the phase before another.",
+      "properties": {
+        "cost": {
+          "$ref": "#/$defs/Cost"
+        },
+        "phase": {
+          "$ref": "#/$defs/PhaseId"
+        }
+      },
+      "required": [
+        "phase",
+        "cost"
+      ],
+      "type": "object"
+    },
+    "Covered": {
+      "description": "How many of a phase's runs a figure is over, and how many it leaves\nout because they do not record what it needs.",
+      "properties": {
+        "left_out": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "runs": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "runs",
+        "left_out"
+      ],
+      "type": "object"
+    },
     "Covers": {
       "description": "What a phase's total of its items' times to a point covers.",
       "properties": {
@@ -5093,6 +5211,27 @@
         }
       ]
     },
+    "ModelShare": {
+      "description": "One model's share of a phase's spend.",
+      "properties": {
+        "model": {
+          "description": "The model as the run's usage report names it; null where it names\nnone.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "share": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "model",
+        "share"
+      ],
+      "type": "object"
+    },
     "ModelTokens": {
       "additionalProperties": false,
       "description": "The tokens one model used in a run, by kind, as the tool names\nthem. What each kind includes is the tool's, and each adapter's notes\nsay what is known of it.",
@@ -5570,6 +5709,21 @@
           "$ref": "#/$defs/Measure",
           "description": "From the phase's close to its push, where one is recorded."
         },
+        "cost": {
+          "$ref": "#/$defs/Cost",
+          "description": "What the phase cost."
+        },
+        "cost_before": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CostBefore"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the phase before it cost: the phase with the next lower\nnumber. Null for the first phase."
+        },
         "decisions_raised": {
           "format": "uint",
           "minimum": 0,
@@ -5612,6 +5766,13 @@
         "leaps": {
           "$ref": "#/$defs/LeapTotals",
           "description": "The person's leaps in the phase, and the items their answers\nadded."
+        },
+        "opening": {
+          "description": "The lines `ris metrics` and the Metrics view open with: what the\nphase cost (`cost`), each figure with that of the phase before\n(`cost_before`) beside it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "phase": {
           "$ref": "#/$defs/PhaseId"
@@ -5692,6 +5853,9 @@
       },
       "required": [
         "phase",
+        "opening",
+        "cost",
+        "cost_before",
         "growth",
         "reviews",
         "spot_check_review",
@@ -10523,7 +10687,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "The seat's agent stopped, with its exit status when it had one.\n`resets_at` is when the agent tool's usage limit resets, in\nmilliseconds since the Unix epoch, for a run that stopped on that\nlimit where the tool gave a time that names one instant; absent\notherwise, and on events written before it existed, which keep\ntheir hash. `ended_at` is when the run ended, in milliseconds\nsince the Unix epoch, for a stop recorded after the run's process\nwas gone, where the event's own time is when it was recorded;\nabsent for a stop recorded as the run ended, whose event's time is\nits end, and on events written before it existed, which keep their\nhash. `held_back_until` is, for a run that stopped while its\nseat held back near its usage limit (a share of a usage window at\nthe threshold the person set for the seat), when the last window\nthat held it resets, in the same unit; absent otherwise, and on\nevents written before it existed, which keep their hash.\n`unreachable` says that the run ended because its agent tool\ncould not reach its service, as the tool's adapter read the run's\nresult; left out where it did not, and read as not so on events\nwritten before it existed, which keep their hash.",
+          "description": "The seat's agent stopped, with its exit status when it had one.\n`resets_at` is when the agent tool's usage limit resets, in\nmilliseconds since the Unix epoch, for a run that stopped on that\nlimit where the tool gave a time that names one instant; absent\notherwise, and on events written before it existed, which keep\ntheir hash. `ended_at` is when the run ended, in milliseconds\nsince the Unix epoch, for a stop recorded after the run's process\nwas gone, where the event's own time is when it was recorded;\nabsent for a stop recorded as the run ended, whose event's time is\nits end, and on events written before it existed, which keep their\nhash. `held_back_until` is, for a run that stopped while its\nseat held back near its usage limit (a share of a usage window at\nthe threshold the person set for the seat), when the last window\nthat held it resets, in the same unit; absent otherwise, and on\nevents written before it existed, which keep their hash.\n`unreachable` says that the run ended because its agent tool\ncould not reach its service, as the tool's adapter read the run's\nresult; left out where it did not, and read as not so on events\nwritten before it existed, which keep their hash.\n`usage_limit` says whether the run ended on its agent tool's usage\nlimit, as the tool's adapter read the run's result: true where it\ndid, with or without a time in `resets_at`, and false where the\nresult was read and says otherwise; absent where how the run ended\nwas not read, and on events written before it existed, which keep\ntheir hash.",
           "properties": {
             "ended_at": {
               "format": "uint64",
@@ -10565,6 +10729,12 @@
             },
             "unreachable": {
               "type": "boolean"
+            },
+            "usage_limit": {
+              "type": [
+                "boolean",
+                "null"
+              ]
             }
           },
           "required": [

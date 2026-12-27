@@ -13,6 +13,9 @@ use serde_json::Value;
 #[path = "tests/metrics.rs"]
 pub(super) mod tests;
 
+#[path = "cost.rs"]
+mod cost;
+
 #[path = "usage_limits.rs"]
 mod usage_limits;
 
@@ -30,7 +33,25 @@ pub fn item(l: &Loaded, i: &Item) -> Output {
 
 pub fn phase(l: &Loaded, phase: PhaseId) -> Output {
     let data = phase_metrics(l, phase);
-    Output::of(measurements_text(&data), &data)
+    Output::of(phase_text(&data), &data)
+}
+
+/// A phase's measurements as text: the lines they open with, then every
+/// field but `opening` itself and `cost_before`, which those lines say.
+fn phase_text(data: &PhaseMetrics) -> String {
+    let rest: serde_json::Map<String, Value> = serde_json::to_value(data)
+        .expect("metric record serializes")
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(key, _)| !["opening", "cost_before"].contains(&key.as_str()))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    data.opening
+        .iter()
+        .cloned()
+        .chain(fields(&Value::Object(rest), ""))
+        .join("\n")
 }
 
 fn measurements_text(record: &impl Serialize) -> String {
@@ -471,8 +492,31 @@ fn phase_metrics(l: &Loaded, phase: PhaseId) -> PhaseMetrics {
     let counts = crate::steps::count(&l.log)
         .remove(&phase)
         .unwrap_or_default();
-    let growth = super::growth::growth(l, phase, super::report::tally(l, phase));
-    phase_of_items(l, phase, &items_of(l, phase), counts, growth)
+    let tallies = super::report::tallies(l);
+    let tally = |phase: PhaseId| tallies.get(&phase).copied().unwrap_or_default();
+    let growth = super::growth::growth(l, phase, tally(phase));
+    let cost_before = before(l, phase).map(|before| CostBefore {
+        phase: before,
+        cost: cost::of(l, before, tally(before).merged),
+    });
+    phase_of_items(l, phase, &items_of(l, phase), counts, growth, cost_before)
+}
+
+/// The phase before `phase`: the one with the next lower number.
+fn before(l: &Loaded, phase: PhaseId) -> Option<PhaseId> {
+    l.state.phases.keys().filter(|p| **p < phase).max().copied()
+}
+
+/// The runs started among `during`, a phase's events, each by the place
+/// in the log of its start, with its seat.
+fn runs_of(during: &[&Event]) -> BTreeMap<u64, AgentName> {
+    during
+        .iter()
+        .filter_map(|e| match &e.structure {
+            Structure::RunStarted { seat, .. } => Some((e.seq, seat.clone())),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The measurements of each item tagged for `phase`, in id order.
@@ -495,25 +539,41 @@ fn items_of(l: &Loaded, phase: PhaseId) -> Vec<ItemMetrics> {
 pub fn view(l: &Loaded, built_at: u64) -> schema::MetricsView {
     let steps = crate::steps::count(&l.log);
     let growth = super::growth::every(l);
+    // Built the oldest first, so that each phase takes the cost of the
+    // phase before it from what is built already, then turned round.
     let phases: Vec<schema::PhaseMeasures> = l
         .state
         .phases
         .values()
+        .filter_map(|p| Some((p, growth.get(&p.id)?.clone())))
+        .fold(
+            Vec::new(),
+            |built: Vec<schema::PhaseMeasures>, (p, growth)| {
+                let items = items_of(l, p.id);
+                let cost_before = before(l, p.id).and_then(|before| {
+                    let built = built.iter().find(|b| b.metrics.phase == before)?;
+                    Some(CostBefore {
+                        phase: before,
+                        cost: built.metrics.cost.clone(),
+                    })
+                });
+                let measures = schema::PhaseMeasures {
+                    phase: super::phase_head(l, p),
+                    metrics: phase_of_items(
+                        l,
+                        p.id,
+                        &items,
+                        steps.get(&p.id).cloned().unwrap_or_default(),
+                        growth,
+                        cost_before,
+                    ),
+                    items,
+                };
+                built.into_iter().chain([measures]).collect()
+            },
+        )
+        .into_iter()
         .rev()
-        .filter_map(|p| {
-            let items = items_of(l, p.id);
-            Some(schema::PhaseMeasures {
-                phase: super::phase_head(l, p),
-                metrics: phase_of_items(
-                    l,
-                    p.id,
-                    &items,
-                    steps.get(&p.id).cloned().unwrap_or_default(),
-                    growth.get(&p.id)?.clone(),
-                ),
-                items,
-            })
-        })
         .collect();
     schema::MetricsView {
         line: view_line(phases.len()),
@@ -536,15 +596,17 @@ fn view_line(phases: usize) -> String {
 }
 
 /// The measurements of `phase`, whose items measure `items`, whose
-/// steps of the person's and answers `counts` counts, and which grew as
-/// `growth` says.
+/// steps of the person's and answers `counts` counts, which grew as
+/// `growth` says, and the phase before which cost `cost_before`.
 fn phase_of_items(
     l: &Loaded,
     phase: PhaseId,
     items: &[ItemMetrics],
     counts: crate::steps::Counts,
     growth: Growth,
+    cost_before: Option<CostBefore>,
 ) -> PhaseMetrics {
+    let cost = cost::of(l, phase, growth.tally.merged);
     let ((to_done_ms, to_done_covers), (to_merge_ms, to_merge_covers)) =
         to_done_and_merge(l, items);
     let totals = Totals {
@@ -562,13 +624,7 @@ fn phase_of_items(
         rework_after_phase: items.iter().map(|i| i.rework.after_phase.len()).sum(),
     };
     let during: Vec<&Event> = during(&l.log, phase).collect();
-    let runs: BTreeMap<u64, AgentName> = during
-        .iter()
-        .filter_map(|e| match &e.structure {
-            Structure::RunStarted { seat, .. } => Some((e.seq, seat.clone())),
-            _ => None,
-        })
-        .collect();
+    let runs = runs_of(&during);
     let decisions_raised = during
         .iter()
         .filter(|e| matches!(e.structure, Structure::DecisionRaised { .. }))
@@ -614,6 +670,9 @@ fn phase_of_items(
         by_seats_running: seats.by_seats_running,
         waiting_to_merge: seats.waiting_to_merge,
         phase,
+        opening: cost::opening(phase, &cost, cost_before.as_ref()),
+        cost,
+        cost_before,
         growth,
         reviews: crate::reviews::standing(l, phase),
         spot_check_review: crate::reviews::spot_check(l, phase),

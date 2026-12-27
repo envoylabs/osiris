@@ -49,6 +49,7 @@ fn stopped(name: &str, ended_at: Option<u64>) -> Structure {
         ended_at: ended_at.map(|hours| hours * HOUR),
         held_back_until: None,
         unreachable: false,
+        usage_limit: None,
     }
 }
 

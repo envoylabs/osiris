@@ -2644,6 +2644,16 @@ fn the_metrics_view_draws_the_phase_it_opens_on() {
         s["heading"].as_str().unwrap().starts_with("P-2  open"),
         "{s}"
     );
+    // The sums open with the lines `ris metrics P-2` opens with: what
+    // the phase cost, the phase before beside it.
+    let lines: Vec<String> = serde_json::from_value(s["sums"].clone()).unwrap();
+    assert_eq!(lines[0], "what P-2 cost, with P-1 beside it:");
+    assert_eq!(
+        lines[1],
+        "spend: not known (no run of the phase reported a spend), over 0 run(s); P-1: not known \
+         (no run of the phase reported a spend), over 0 run(s)"
+    );
+    assert_eq!(lines[9], "tokens and spend");
     // The sums, as `ris metrics P-2 --json` gives them.
     assert_eq!(sum_line(&s, "runs"), "runs: 0");
     assert_eq!(sum_line(&s, "failed checks"), "failed checks: 0");

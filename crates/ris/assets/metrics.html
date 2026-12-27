@@ -309,6 +309,12 @@
 
   // The phase's sums, in the order the view gives them.
   var drawSums = function (box, m) {
+    // What the phase cost, each figure with the phase before beside it:
+    // the lines `ris metrics` opens with, as the document gives them,
+    // the first of them the heading.
+    m.opening.forEach(function (line, n) {
+      add(box, el(n ? "div" : "h3", n ? "sum" : "", line.trim())).setAttribute("data-part", "opening");
+    });
     drawTokens(box, m);
     add(box, el("h3", "", "runs"));
     sum(box, "runs", m.run_count, "count");

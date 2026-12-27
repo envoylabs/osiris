@@ -430,7 +430,8 @@ pub enum Command {
     /// the run stopped; the stop records the hold's beginning or end
     /// where it changes it (`HoldBegan`, `HoldEnded`). `unreachable` says
     /// that the run ended because its agent tool could not reach its
-    /// service.
+    /// service. `usage_limit` says whether the run ended on its tool's
+    /// usage limit: `None` where how it ended was not read.
     RunStop {
         seat: AgentName,
         actor: Actor,
@@ -440,6 +441,7 @@ pub enum Command {
         ended_at: Option<u64>,
         held_back_until: Option<u64>,
         unreachable: bool,
+        usage_limit: Option<bool>,
     },
     /// A seat reports a fault in its setup (a path it cannot write, a
     /// host it cannot reach, a command it may not run). Not a decision:
@@ -1243,6 +1245,7 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             ended_at,
             held_back_until,
             unreachable,
+            usage_limit,
         } => run_stop(
             state,
             seat,
@@ -1255,6 +1258,7 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
                 ended_at: *ended_at,
                 held_back_until: *held_back_until,
                 unreachable: *unreachable,
+                usage_limit: *usage_limit,
             },
             *held_back_until,
         ),

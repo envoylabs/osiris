@@ -1,0 +1,267 @@
+use ris_core::event::{Structure, TextPart, key};
+use ris_core::ids::{AgentName, CommitHash, Hash, ItemId, PhaseId};
+use ris_core::primitives::{ModelTokens, RunUsage};
+use serde_json::json;
+
+use super::super::tests::{added, claimed, loaded, loaded_with_text};
+use super::super::{phase, phase_metrics};
+use crate::project::Loaded;
+use crate::schema::metrics::Measure;
+
+fn seat(name: &str) -> AgentName {
+    AgentName(name.into())
+}
+
+fn started(name: &str) -> (Structure, TextPart) {
+    let start = Structure::RunStarted {
+        seat: seat(name),
+        by: None,
+        holding: vec![],
+        process: None,
+        at_reset: false,
+    };
+    (start, TextPart::new())
+}
+
+/// The stop of a run of `name`, recording whether it ended on a usage
+/// limit as `usage_limit` and when its limit resets as `resets_at`.
+fn stopped(name: &str, usage_limit: Option<bool>, resets_at: Option<u64>) -> (Structure, TextPart) {
+    let stop = Structure::RunStopped {
+        seat: seat(name),
+        status: Some(0),
+        resets_at,
+        ended_at: None,
+        held_back_until: None,
+        unreachable: false,
+        usage_limit,
+    };
+    (stop, TextPart::new())
+}
+
+/// What one model used: its name, its spend in whole dollars where it
+/// reported one, and its input, output, cache read and cache write
+/// tokens, the output where it has a closing count.
+type Used = (&'static str, Option<u64>, [u64; 2], Option<u64>, u64);
+
+/// The usage report of `name`'s run started at event `run`, for the
+/// models `used`, each named in the event's text.
+fn used(name: &str, run: u64, used: &[Used]) -> (Structure, TextPart) {
+    let models = used
+        .iter()
+        .map(
+            |(_, usd, [input, cache_write], output, cache_read)| ModelTokens {
+                input: *input,
+                output: *output,
+                cache_read: *cache_read,
+                cache_write: *cache_write,
+                reasoning_output: None,
+                spend_nano_usd: usd.map(|usd| usd * 1_000_000_000),
+            },
+        )
+        .collect();
+    let text = used
+        .iter()
+        .enumerate()
+        .map(|(n, (model, ..))| (key::model(n), crate::written::text(model)))
+        .collect();
+    let report = Structure::RunUsed {
+        seat: seat(name),
+        run,
+        left_out: vec![],
+        usage: RunUsage {
+            models,
+            ..Default::default()
+        },
+    };
+    (report, text)
+}
+
+fn merged(item: u32) -> (Structure, TextPart) {
+    let merge = Structure::ItemMerged {
+        item: ItemId(item),
+        commit: CommitHash("abc".into()),
+    };
+    (merge, TextPart::new())
+}
+
+/// Two phases, each event at its sequence number times 100 ms. P-1,
+/// closed: finch's one run, on the model alpha, spends 4 dollars and
+/// merges I-1. P-2, open: finch's run, on alpha and beta, spends 6 and 2
+/// dollars and ends on its usage limit; rook's, on beta, spends 2 and
+/// ends at a stop that records only when its limit resets; I-2 and I-3
+/// merge; and a second run of rook's reports no spend and no closing
+/// count of its output, and its stop does not record how it ended.
+fn two_phases() -> Loaded {
+    let plain = |s: Structure| (s, TextPart::new());
+    loaded_with_text(vec![
+        plain(Structure::PhaseOpened { phase: PhaseId(1) }),
+        plain(added(1, 1, None)),
+        // 3: finch's run in P-1, 300 ms long.
+        started("finch"),
+        plain(claimed(1, "finch")),
+        used("finch", 3, &[("alpha", Some(4), [10, 0], Some(10), 80)]),
+        stopped("finch", Some(false), None),
+        merged(1),
+        plain(Structure::PhaseClosed {
+            phase: PhaseId(1),
+            report: Hash::ZERO,
+        }),
+        plain(Structure::PhaseOpened { phase: PhaseId(2) }),
+        plain(added(2, 2, None)),
+        plain(added(3, 2, None)),
+        // 12 to 17: finch's run, 500 ms long.
+        started("finch"),
+        plain(claimed(2, "finch")),
+        // 14 to 19: rook's first run, 500 ms long.
+        started("rook"),
+        plain(claimed(3, "rook")),
+        used(
+            "finch",
+            12,
+            &[
+                ("alpha", Some(6), [100, 100], Some(100), 700),
+                ("beta", Some(2), [0, 0], Some(0), 0),
+            ],
+        ),
+        stopped("finch", Some(true), None),
+        used("rook", 14, &[("beta", Some(2), [50, 0], Some(50), 900)]),
+        stopped("rook", None, Some(5_000)),
+        merged(2),
+        merged(3),
+        // 22 to 24: rook's second run, 200 ms long.
+        started("rook"),
+        used("rook", 22, &[("alpha", None, [5, 0], None, 0)]),
+        stopped("rook", None, None),
+    ])
+}
+
+/// A phase with two models and two seats opens with each line, the phase
+/// before beside it: a figure some runs do not record is given for the
+/// rest, with how many it leaves out.
+#[test]
+fn a_phase_opens_with_what_it_cost_and_the_phase_before_beside_it() {
+    let shown = phase(&two_phases(), PhaseId(2));
+    let opening = [
+        "what P-2 cost, with P-1 beside it:",
+        "  spend: $10.00, over 2 run(s), and 1 more reported no spend; P-1: $4.00, over 1 run(s)",
+        "  spend for each merged item: $5.00; P-1: $4.00",
+        "  runs for each merged item: 1.50; P-1: 1.00",
+        "  agent time for each merged item: 0.00 h; P-1: 0.00 h",
+        "  spend by model: alpha 60%, beta 40%; P-1: alpha 100%",
+        "  spend by seat: finch 80%, rook 20%; P-1: finch 100%",
+        "  tokens that are cache reads: 80.0%, over 2 run(s), and 1 more reported no count of \
+         every kind; P-1: 80.0%, over 1 run(s)",
+        "  runs ended on a usage limit: 2 (finch 1, rook 1), over 2 stop(s), and 1 more did not \
+         record how its run ended; P-1: 0, over 1 stop(s)",
+    ];
+    assert_eq!(shown.json["opening"], json!(opening));
+    // The text opens with those lines, and does not give them again
+    // among its fields, nor the phase before's figures.
+    let lines: Vec<&str> = shown.text.lines().collect();
+    assert_eq!(lines[..opening.len()], opening);
+    assert!(!shown.text.contains("\nopening"));
+    assert!(!shown.text.contains("\ncost before"));
+    assert!(shown.text.contains("\ncost\n"));
+}
+
+/// The figures behind the lines: the spend and what it is over, the
+/// figures for each merge, the shares, and the stops on a usage limit.
+#[test]
+fn a_phase_s_cost_is_counted_from_its_runs_reports_and_stops() {
+    let l = two_phases();
+    let shown = phase(&l, PhaseId(2)).json;
+    assert_eq!(
+        shown["cost"],
+        json!({
+            "merged": 2,
+            "spend_nano_usd": 10_000_000_000u64,
+            "spend_runs": {"runs": 2, "left_out": 1},
+            "spend_per_merged_nano_usd": 5_000_000_000u64,
+            "runs_per_merged": 1.5,
+            // The seats' runs went on for 500, 500 and 200 ms.
+            "agent_ms_per_merged": 600,
+            "spend_by_model": [
+                {"model": "alpha", "share": 0.6},
+                {"model": "beta", "share": 0.4},
+            ],
+            "spend_by_seat": {"finch": 0.8, "rook": 0.2},
+            "cache_read_share": 0.8,
+            "token_runs": {"runs": 2, "left_out": 1},
+            "ended_on_limit": {"finch": 1, "rook": 1},
+            "stops": {"runs": 2, "left_out": 1},
+        })
+    );
+    // The phase before is the one with the next lower number, and its
+    // cost is what its own measurements give.
+    assert_eq!(shown["cost_before"]["phase"], "P-1");
+    assert_eq!(
+        shown["cost_before"]["cost"],
+        phase(&l, PhaseId(1)).json["cost"]
+    );
+}
+
+/// The first phase has no phase before it, and says so.
+#[test]
+fn the_first_phase_opens_with_its_own_cost_alone() {
+    let shown = phase(&two_phases(), PhaseId(1)).json;
+    assert_eq!(shown["cost_before"], json!(null));
+    assert_eq!(
+        shown["opening"][0],
+        "what P-1 cost; no phase came before it:"
+    );
+    assert_eq!(shown["opening"][1], "  spend: $4.00, over 1 run(s)");
+}
+
+/// A phase whose one run reported no spend, and in which nothing merged,
+/// says of each figure that it is not known and why, never nought.
+#[test]
+fn a_phase_whose_run_reported_no_spend_says_its_spend_is_not_known() {
+    let plain = |s: Structure| (s, TextPart::new());
+    let l = loaded_with_text(vec![
+        plain(Structure::PhaseOpened { phase: PhaseId(1) }),
+        started("finch"),
+        used("finch", 2, &[("alpha", None, [5, 0], Some(1), 0)]),
+    ]);
+    let cost = phase_metrics(&l, PhaseId(1)).cost;
+    let none = Measure::unknown("no run of the phase reported a spend");
+    assert_eq!(cost.spend_nano_usd, none);
+    assert_eq!(cost.spend_per_merged_nano_usd, none);
+    assert_eq!(
+        cost.runs_per_merged,
+        Measure::unknown("nothing merged while the phase was open")
+    );
+    assert!(cost.spend_by_model.is_empty());
+    assert!(cost.spend_by_seat.is_empty());
+    assert_eq!(cost.cache_read_share, Measure::Known(0.0));
+    let opening = phase(&l, PhaseId(1)).json["opening"].clone();
+    assert_eq!(
+        opening[1],
+        "  spend: not known (no run of the phase reported a spend), over 0 run(s), and 1 more \
+         reported no spend"
+    );
+    assert_eq!(
+        opening[5],
+        "  spend by model: not known (no spend is known)"
+    );
+}
+
+/// A phase with no run at all has nothing to give a share of.
+#[test]
+fn a_phase_with_no_run_says_its_cache_reads_are_not_known() {
+    let l = loaded(vec![Structure::PhaseOpened { phase: PhaseId(1) }]);
+    assert_eq!(
+        phase_metrics(&l, PhaseId(1)).cost.cache_read_share,
+        Measure::unknown("no run of the phase reported its tokens of every kind")
+    );
+}
+
+/// A spend is written to the cent, and one under a cent to two
+/// significant digits, so that a measured spend never reads as nothing.
+#[test]
+fn a_spend_under_a_cent_is_written_to_two_significant_digits() {
+    assert_eq!(super::usd(0), "$0.00");
+    assert_eq!(super::usd(12_340_000_000), "$12.34");
+    assert_eq!(super::usd(10_000_000), "$0.01");
+    assert_eq!(super::usd(1_234_000), "$0.0012");
+    assert_eq!(super::usd(5_000), "$0.000005");
+}

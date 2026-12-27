@@ -929,9 +929,13 @@ is `plugins and MCP servers: not named in this tool's output`.
   recorded as the run ended, whose event's time is its end; with
   `held_back_until`, for a run that stopped while its seat held back
   near its usage limit, when the last window that held it resets, in
-  the same unit; left out otherwise; and with `unreachable`, true for a
+  the same unit; left out otherwise; with `unreachable`, true for a
   run that ended because its agent tool could not reach its service,
-  and left out otherwise; each followed by `hold_began` or `hold_ended`
+  and left out otherwise; and with `usage_limit`, true for a run that
+  ended on its tool's usage limit, whether or not the tool gave a time
+  for `resets_at`, false for one whose result was read and says
+  otherwise, and left out where how the run ended was not read; each
+  followed by `hold_began` or `hold_ended`
   where it changes whether the seat holds back, as under how seats
   held back, counted), before
   the `run_stopped` of a run that ended on its tool's usage limit
@@ -1281,6 +1285,48 @@ its openings, so an open phase is measured to the last thing recorded.
   `merge_refused`, `item_ready`, `item_blocked`, `item_claimed`, another
   `item_done`, `item_superseded`, `items_retired`), and its wait is that
   of the seat whose `item_claimed` came before the `item_done`.
+
+`cost` is what the phase cost, in the few figures a phase's
+measurements open with, over the runs started while it was open;
+`cost_before` is the same for the phase before it, as `phase` and
+`cost`, the phase with the next lower number, and null for the first
+phase; and `opening` is the lines `ris metrics P-n` prints first and the
+Metrics view draws first, each figure of `cost` with that of
+`cost_before` beside it. The text of `ris metrics P-n` gives `opening`
+as its first lines and leaves `opening` and `cost_before` out of the
+fields under them. In `cost`:
+
+- `merged` is the merges made while the phase was open, as the phase's
+  tally counts them (`growth.tally.merged`): what each figure for each
+  merged item divides by.
+- `spend_nano_usd` is the spend of the runs that reported one, summed,
+  unknown where none did, and `spend_runs` says what it is over: `runs`,
+  the runs summed, and `left_out`, the runs with no usage report or with
+  a model that reported no spend. `spend_per_merged_nano_usd` is that
+  spend for each of `merged`.
+- `runs_per_merged` is the phase's runs, every one, for each of
+  `merged`, to a hundredth, and `agent_ms_per_merged` the time the
+  writing seats had a run going (each seat's `running_ms` in
+  `waiting_to_merge`, summed) for each of `merged`. Each is unknown
+  where nothing merged.
+- `spend_by_model` lists each model's `share` of `spend_nano_usd`, the
+  largest first, with `model` as the run's usage report names it, null
+  where it names none; `spend_by_seat` gives each seat's share by seat.
+  A share is a fraction to a thousandth; both are empty where no spend
+  is known.
+- `cache_read_share` is the cache reads as a share of the tokens of
+  every kind (input, output, cache read and cache write added up as the
+  tool counts each), a fraction to a thousandth, and `token_runs` what
+  it is over, as `spend_runs`: a run with no usage report, or with no
+  closing count of its output, is left out. Whether a tool counts its
+  cache reads within its input as well is the tool's; where it does,
+  the sum counts them twice.
+- `ended_on_limit` counts, by seat, the runs that ended on their agent
+  tool's usage limit: a `run_stopped` whose `usage_limit` is true, or
+  one that has `resets_at`, as a stop written before `usage_limit`
+  existed does. `stops` says what that is counted over: `runs`, the
+  stops that record how their run ended, and `left_out`, those that
+  record neither key.
 
 ## The schema
 

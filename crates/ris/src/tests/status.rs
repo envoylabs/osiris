@@ -378,6 +378,7 @@ fn a_run_s_stop_time_is_its_latest_stop_after_its_latest_start() {
         ended_at: None,
         held_back_until: None,
         unreachable: false,
+        usage_limit: None,
     };
     let never = loaded([open("limits")]);
     assert_eq!(stopped_at(&never, &seat("rook")), None);
@@ -422,6 +423,7 @@ fn a_stop_recorded_late_is_dated_at_its_run_s_end() {
         ended_at: Some(ended),
         held_back_until: None,
         unreachable: false,
+        usage_limit: None,
     };
     let l = after(loaded([open("limits")]), [start, late]);
     let recorded = crate::supervise::latest_stop(&l.log, &seat("rook"))
@@ -1474,6 +1476,7 @@ fn a_held_seat_restarts_when_its_hold_ends_where_the_supervisor_would_start_it()
         ended_at: None,
         held_back_until: None,
         unreachable: false,
+        usage_limit: None,
     };
     let up = || Command::Up {
         seats: vec![seat("rook")],
@@ -2073,6 +2076,7 @@ fn a_seat_s_latest_run_has_its_times_and_its_whole_closing_message() {
         ended_at: None,
         held_back_until: None,
         unreachable: false,
+        usage_limit: None,
     };
     let cfg = crate::config::AgentConfig {
         role: Role::Builder,

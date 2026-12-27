@@ -683,8 +683,17 @@ fn a_seat_stopped_on_its_limit_shows_when_the_supervisor_starts_it_again() {
     );
     assert!(matches!(
         stop,
-        Command::RunStop { resets_at, unreachable: false, .. }
+        Command::RunStop { resets_at, unreachable: false, usage_limit: Some(true), .. }
             if resets_at == Some(reset_seconds * 1000)
+    ));
+    // A stop whose run's output was not read does not say how it ended.
+    let unread = super::stop(heron.clone(), &Actor::Person, None, None, None, None, None);
+    assert!(matches!(
+        unread,
+        Command::RunStop {
+            usage_limit: None,
+            ..
+        }
     ));
     own::run(&p, &stop);
     let heron_now = |p: &ris::project::Project| {
@@ -766,6 +775,7 @@ fn a_run_that_reached_no_service_is_recorded_so_and_shown_with_its_next_start() 
         stop.structure,
         Structure::RunStopped {
             unreachable: true,
+            usage_limit: Some(false),
             resets_at: None,
             ..
         }

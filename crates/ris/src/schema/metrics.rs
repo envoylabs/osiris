@@ -120,9 +120,90 @@ pub struct Growth {
     pub added_unlinked: usize,
 }
 
+/// What a phase cost, in the few figures its measurements open with,
+/// over the runs started while it was open.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+pub struct Cost {
+    /// The merges made while the phase was open, as its tally counts
+    /// them: what each figure "for each merged item" divides by.
+    pub merged: usize,
+    /// The spend of the runs that reported one, summed; not known where
+    /// none did.
+    pub spend_nano_usd: Measure<u64>,
+    /// The runs `spend_nano_usd` is over, and those it leaves out: a run
+    /// with no usage report, or one a model of which reported no spend.
+    pub spend_runs: Covered,
+    /// `spend_nano_usd` for each of `merged`; not known where the spend
+    /// is not, or nothing merged.
+    pub spend_per_merged_nano_usd: Measure<u64>,
+    /// The phase's runs, every one, for each of `merged`, to a
+    /// hundredth; not known where nothing merged.
+    pub runs_per_merged: Measure<f64>,
+    /// The time the writing seats had a run going while the phase was
+    /// open (each seat's `running_ms` in `waiting_to_merge`, summed), for
+    /// each of `merged`, in milliseconds; not known where nothing merged.
+    pub agent_ms_per_merged: Measure<u64>,
+    /// Each model's share of `spend_nano_usd`, the largest first: a
+    /// fraction to a thousandth. Empty where no spend is known.
+    pub spend_by_model: Vec<ModelShare>,
+    /// Each seat's share of `spend_nano_usd`, the same way.
+    pub spend_by_seat: BTreeMap<AgentName, f64>,
+    /// Cache reads as a share of the tokens of every kind (input,
+    /// output, cache read and cache write, added up as the tool counts
+    /// each), a fraction to a thousandth; not known where no run reported
+    /// every kind. Whether a tool counts its cache reads within its
+    /// input as well is the tool's, and where it does the sum counts
+    /// them twice.
+    pub cache_read_share: Measure<f64>,
+    /// The runs `cache_read_share` is over, and those it leaves out: a
+    /// run with no usage report, or with no closing count of its output.
+    pub token_runs: Covered,
+    /// The runs that ended on their agent tool's usage limit, by seat: a
+    /// stop recorded as one (`usage_limit` on `run_stopped`), or one that
+    /// records when its limit resets (`resets_at`). A seat with none is
+    /// absent.
+    pub ended_on_limit: BTreeMap<AgentName, usize>,
+    /// The stops `ended_on_limit` is counted over, and those it leaves
+    /// out, which do not record how the run ended.
+    pub stops: Covered,
+}
+
+/// How many of a phase's runs a figure is over, and how many it leaves
+/// out because they do not record what it needs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct Covered {
+    pub runs: usize,
+    pub left_out: usize,
+}
+
+/// One model's share of a phase's spend.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+pub struct ModelShare {
+    /// The model as the run's usage report names it; null where it names
+    /// none.
+    pub model: Option<String>,
+    pub share: f64,
+}
+
+/// The cost of the phase before another.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+pub struct CostBefore {
+    pub phase: PhaseId,
+    pub cost: Cost,
+}
+
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct PhaseMetrics {
     pub phase: PhaseId,
+    /// The lines `ris metrics` and the Metrics view open with: what the
+    /// phase cost (`cost`), each figure with that of the phase before
+    /// (`cost_before`) beside it.
+    pub opening: Vec<String>,
+    /// What the phase cost.
+    pub cost: Cost,
+    /// What the phase before it cost: the phase with the next lower
+    /// number. Null for the first phase.
+    pub cost_before: Option<CostBefore>,
     /// How the phase grew against how it merged.
     pub growth: Growth,
     pub reviews: Vec<KindReview>,

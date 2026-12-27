@@ -100,6 +100,7 @@ fn a_run_s_stop_writes_unreachable_only_where_it_holds() {
         ended_at: None,
         held_back_until: None,
         unreachable,
+        usage_limit: None,
     };
     let before = serde_json::json!({"event": "run_stopped", "seat": "heron", "status": 1});
     assert_eq!(serde_json::to_value(stop(false)).unwrap(), before);
@@ -113,6 +114,37 @@ fn a_run_s_stop_writes_unreachable_only_where_it_holds() {
         serde_json::from_value::<Structure>(unreachable).unwrap(),
         stop(true)
     );
+}
+
+/// A stop that does not say whether its run ended on a usage limit is
+/// written as it was before `usage_limit` existed, so such an event keeps
+/// its hash, and one written then is read as not saying; a stop that
+/// says, either way, writes the key.
+#[test]
+fn a_run_s_stop_writes_usage_limit_only_where_it_is_known() {
+    let stop = |usage_limit| Structure::RunStopped {
+        seat: AgentName("heron".into()),
+        status: Some(1),
+        resets_at: None,
+        ended_at: None,
+        held_back_until: None,
+        unreachable: false,
+        usage_limit,
+    };
+    let before = serde_json::json!({"event": "run_stopped", "seat": "heron", "status": 1});
+    assert_eq!(serde_json::to_value(stop(None)).unwrap(), before);
+    assert_eq!(
+        serde_json::from_value::<Structure>(before).unwrap(),
+        stop(None)
+    );
+    for known in [true, false] {
+        let written = serde_json::to_value(stop(Some(known))).unwrap();
+        assert_eq!(written["usage_limit"], known);
+        assert_eq!(
+            serde_json::from_value::<Structure>(written).unwrap(),
+            stop(Some(known))
+        );
+    }
 }
 
 /// A run ends at its stop's `ended_at` where the stop records one, and
@@ -132,6 +164,7 @@ fn a_run_ends_at_its_stops_ended_at_or_else_at_the_stop() {
                 ended_at,
                 held_back_until: None,
                 unreachable: false,
+                usage_limit: None,
             },
             text(&[]),
             salt(1),

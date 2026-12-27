@@ -886,9 +886,10 @@ fn gone_stop(
 
 /// The command that records the stop of `seat`'s run, which ended with
 /// `status`, used `usage` and ended as `end` says ([`run_end`]): the one
-/// place that says what a stop records of how its run ended, the reset
-/// of a usage limit ([`resets`]) and that the tool could not reach its
-/// service. `ended_at` and `held_back_until` are as `Command::RunStop`
+/// place that says what a stop records of how its run ended: the reset
+/// of a usage limit ([`resets`]), that the tool could not reach its
+/// service, and whether the run ended on its usage limit, which is not
+/// known where `end` is none. `ended_at` and `held_back_until` are as `Command::RunStop`
 /// takes them.
 fn stop(
     seat: AgentName,
@@ -908,6 +909,7 @@ fn stop(
         ended_at,
         held_back_until,
         unreachable: matches!(end, Some(RunEnd::Unreachable)),
+        usage_limit: end.map(|end| matches!(end, RunEnd::UsageLimit { .. })),
     }
 }
 

@@ -1,5 +1,5 @@
 use super::*;
-use ris_core::event::{Event, Salt};
+use ris_core::event::{Event, Salt, TextPart};
 use ris_core::ids::{Actor, AgentName, CheckId, CommitHash, EvidenceId, Hash, ItemId};
 use ris_core::primitives::{MergeReason, RunUsage, Share};
 use ris_core::state::State;
@@ -24,19 +24,18 @@ fn adding(id: u32, phase: u32, reworks: Option<ItemId>, by: Option<Actor>) -> St
 
 /// A log of `events`, each at its sequence number times 100 ms.
 pub(in crate::render) fn loaded(events: Vec<Structure>) -> Loaded {
+    loaded_with_text(events.into_iter().map(|s| (s, TextPart::new())).collect())
+}
+
+/// A log of `events`, each with its text part, at its sequence number
+/// times 100 ms.
+pub(in crate::render) fn loaded_with_text(events: Vec<(Structure, TextPart)>) -> Loaded {
     let log = events
         .into_iter()
-        .fold(Vec::new(), |log: Vec<Event>, structure| {
+        .fold(Vec::new(), |log: Vec<Event>, (structure, text)| {
             let seq = log.len() as u64 + 1;
             let prev = log.last().map_or(Hash::ZERO, |event| event.hash);
-            let event = Event::new(
-                seq,
-                prev,
-                seq * 100,
-                structure,
-                Default::default(),
-                Salt([0; 16]),
-            );
+            let event = Event::new(seq, prev, seq * 100, structure, text, Salt([0; 16]));
             log.into_iter().chain([event]).collect()
         });
     let state = State::fold(&log).unwrap();
@@ -131,9 +130,12 @@ fn a_phase_counts_its_added_items_by_who_added_them() {
             {"by": null, "items": 1, "reworks": 0},
         ])
     );
+    // The fields follow the lines the text opens with, the first of them
+    // this one.
+    let opening = out.json["opening"].as_array().unwrap().len();
+    let fields = out.text.lines().skip(opening).join("\n");
     assert!(
-        out.text
-            .starts_with("added by\n  by\n    kind: person\n  items: 0\n  reworks: 1\n"),
+        fields.starts_with("added by\n  by\n    kind: person\n  items: 0\n  reworks: 1\n"),
         "{}",
         out.text
     );
@@ -608,6 +610,7 @@ fn stop(name: &str, held_back_until: Option<u64>) -> ris_core::command::Command 
         ended_at: None,
         held_back_until,
         unreachable: false,
+        usage_limit: None,
     }
 }
 
@@ -734,6 +737,7 @@ fn run_stopped(seat: &str, resets_at: Option<u64>, held_back_until: Option<u64>)
         ended_at: None,
         held_back_until,
         unreachable: false,
+        usage_limit: None,
     }
 }
 
