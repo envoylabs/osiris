@@ -1,7 +1,9 @@
 //! Drives the built `ris` binary through a scripted phase: two agents,
 //! three items, one mechanical and one substantive decision, a message,
 //! a merging and a close. Output is compared to a golden file with
-//! hashes normalised. Set `UPDATE_GOLDEN=1` to rewrite the golden file.
+//! hashes normalised. `sh tools/write-golden.sh`, which a seat runs as
+//! `ris tool write-golden`, rewrites the golden file: it runs the test
+//! with [`UPDATE_GOLDEN`] set.
 
 use crate::common;
 use common::Run as _;
@@ -181,8 +183,14 @@ fn golden_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/scripted_phase.txt")
 }
 
+/// The variable of the environment that, where it is set, has the test
+/// below write its transcript over the golden file.
+pub(crate) const UPDATE_GOLDEN: &str = "UPDATE_GOLDEN";
+
+/// Visible to `write_tools.rs`, which holds `tools/write-golden.sh` to
+/// this test's name.
 #[test]
-fn scripted_phase_matches_the_golden_transcript() {
+pub(crate) fn scripted_phase_matches_the_golden_transcript() {
     let (record, transcript) = channel();
     let sb = Sandbox::new(record);
     let heron = Some("heron");
@@ -546,7 +554,7 @@ fn scripted_phase_matches_the_golden_transcript() {
         "golden is clean"
     );
     let golden = golden_path();
-    if std::env::var_os("UPDATE_GOLDEN").is_some() || !golden.exists() {
+    if std::env::var_os(UPDATE_GOLDEN).is_some() || !golden.exists() {
         fs::create_dir_all(golden.parent().unwrap()).unwrap();
         fs::write(&golden, &got).unwrap();
     }

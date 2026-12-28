@@ -287,28 +287,56 @@ are kept under `tools/`:
   the tree's build scripts, so only a lead or a builder runs it, in its
   own worktree, and an auditor or an advisor, which has no worktree and
   would build in the checkout it runs from, is refused it.
+- `write-schema`: `sh tools/write-schema.sh`, which writes the schema
+  the worktree's code generates (`cargo run -p ris -- schema`) over
+  `docs/json.schema.json`. Run it after changing an output type, read
+  the file's diff, and commit it with the change. A tree that does not
+  compile leaves the file as it was.
+- `write-golden`: `sh tools/write-golden.sh`, which runs the scripted
+  phase's test (`crates/ris/tests/scripted_phase.rs`) with
+  `UPDATE_GOLDEN` set, so that the test writes its transcript over
+  `crates/ris/tests/golden/scripted_phase.txt`. Run it after changing
+  what a command of the phase prints, read the file's diff, and commit
+  it with the change. Where an assertion of the test fails before the
+  transcript is whole, the file is left as it was.
 
-The lines that declare it:
+Neither of the two is declared `reads_only`, for the reason
+`test-starts` is not: each builds, and each writes a file of the
+worktree. Writing a file with a tool does not make its change a
+mechanical one: a key removed, renamed or reshaped in the schema is
+still a new format, and the diff is where that is seen.
+
+The lines that declare them:
 
 ```toml
 [tools.test-starts]
 command = "bash tools/test-starts.sh"
 about = "times each test program's first and second start; arguments go to cargo test --no-run"
 runs = ["tools/test-starts.sh"]
+
+[tools.write-schema]
+command = "sh tools/write-schema.sh"
+about = "writes the schema the worktree's code generates over docs/json.schema.json"
+runs = ["tools/write-schema.sh"]
+
+[tools.write-golden]
+command = "sh tools/write-golden.sh"
+about = "runs the scripted phase and writes its transcript over crates/ris/tests/golden/scripted_phase.txt"
+runs = ["tools/write-golden.sh"]
 ```
 
-The `runs` line gives the script, so a seat is refused the tool while
-its worktree holds `tools/test-starts.sh` other than the phase branch
-does: a change to the script, committed or not, runs through `ris tool`
-once it has merged, and not before. Without the line, ris checks
-nothing, and a seat that changed the script in its worktree would run
-its own copy.
+A `runs` line gives the tool's script, so a seat is refused the tool
+while its worktree holds that script other than the phase branch does:
+a change to the script, committed or not, runs through `ris tool` once
+it has merged, and not before. Without the line, ris checks nothing,
+and a seat that changed the script in its worktree would run its own
+copy.
 
-It reads no process list. Whether a seat's sandbox shows one was not
+`test-starts` reads no process list. Whether a seat's sandbox shows one was not
 checked by running a command: a seat's allow list refuses `ps` and a
 script alike. The description of its sandbox that Claude Code gives a
 seat's session says (read 2026-12-20, on macOS): "a sandboxed command
 can look into and signal only the processes that it started itself, not
 those of an earlier command or of the user".
 `crates/ris/tests/test_starts.rs` runs the script against a stand-in
-for cargo.
+for cargo, and `crates/ris/tests/write_tools.rs` the other two.

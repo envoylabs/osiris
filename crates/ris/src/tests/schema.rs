@@ -57,7 +57,7 @@ fn the_committed_schema_is_the_generated_one() {
     assert!(
         committed == generated,
         "{PATH} is not what the output types generate{}\n  \
-             next: `cargo run -p ris -- schema > {PATH}`, read the diff, and commit it; \
+             next: `sh tools/write-schema.sh` (a seat: `ris tool write-schema`), read the diff, and commit it; \
              a key removed, renamed or reshaped there is a new format, not format {JSON_FORMAT}",
         first_difference(&committed, &generated)
     );

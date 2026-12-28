@@ -18,6 +18,7 @@ mod scratch;
 mod seat;
 mod sources;
 mod stand_in;
+mod tool_script;
 // As for dead code above: each test file uses its own part.
 #[allow(unused_imports)]
 pub use built::Build;
@@ -47,6 +48,8 @@ pub use sources::{
 pub use stand_in::{AGENT_PROGRAM, stand_in, stop_file, until_ready};
 #[allow(unused_imports)]
 pub(crate) use stand_in::{stop_file_before_seat, until_stopped};
+#[allow(unused_imports)]
+pub use tool_script::{tool_scratch, tool_script};
 
 /// The tests' one wait and its deadline, from the file the library's
 /// unit tests use too, so that both are stated once.
