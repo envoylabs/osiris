@@ -20,13 +20,37 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 /// Records the arguments it was run with, one to a line, beside itself:
-/// the last run's in `handed`, and every run's in `handed-all`, each
-/// ended by an empty line, since more than one process can be handed
-/// over at once (a seat's, and the supervisor's). Then says it ran.
+/// the last run's in `handed`, and every run's in a directory of its own
+/// under [`RUNS`], since more than one process can be handed over at once
+/// (a seat's, and the supervisor's). Then says it ran.
+///
+/// A test reads these while a run may still be writing, so each is
+/// written under another name and renamed into place: a reader finds all
+/// of a run's arguments or none. A run's directory is made by `mktemp -d`
+/// and stays, so no later run is given its name.
 const INSTALLED: &str = "\
-    printf '%s\\n' \"$@\" > \"$(dirname \"$0\")/handed\"\n\
-    printf '%s\\n' \"$@\" '' >> \"$(dirname \"$0\")/handed-all\"\n\
+    d=$(dirname \"$0\")\n\
+    run=$(mktemp -d \"$d/runs/XXXXXX\")\n\
+    printf '%s\\n' \"$@\" > \"$run/.part\"\n\
+    cp \"$run/.part\" \"$d/.handed-${run##*/}\"\n\
+    mv \"$d/.handed-${run##*/}\" \"$d/handed\"\n\
+    mv \"$run/.part\" \"$run/args\"\n\
     echo 'the installed ris ran'\n";
+
+/// The directory beside the stand-in for the installed program that
+/// holds a directory for each of its runs ([`INSTALLED`]).
+const RUNS: &str = "runs";
+
+/// The arguments of each run under `runs` whose record is whole, in no
+/// order: a run whose `args` is not yet in place is left out.
+fn whole_runs(runs: &Path) -> Vec<Vec<String>> {
+    fs::read_dir(runs)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| fs::read_to_string(entry.ok()?.path().join("args")).ok())
+        .map(|args| args.lines().map(str::to_owned).collect())
+        .collect()
+}
 
 /// Runs until the test writes its stop file, then finishes normally.
 const AGENT: &str = concat!(
@@ -83,7 +107,7 @@ impl Rig {
         let base = common::scratch(&format!("newer-{name}"));
         let repo = PROJECT.copy_to(&base.join("repo"));
         let bin = base.join("bin");
-        fs::create_dir_all(&bin).unwrap();
+        fs::create_dir_all(bin.join(RUNS)).unwrap();
         for (file, body) in [(AGENT_PROGRAM, AGENT), ("installed-ris", INSTALLED)] {
             common::stand_in(&bin.join(file), body);
         }
@@ -190,15 +214,10 @@ impl Rig {
             .map(|t| t.lines().map(str::to_owned).collect())
     }
 
-    /// The arguments of every command handed over so far, in the order
-    /// they were.
+    /// The arguments of every command handed over so far whose record is
+    /// whole ([`whole_runs`]).
     fn handovers(&self) -> Vec<Vec<String>> {
-        fs::read_to_string(self.bin.join("handed-all"))
-            .unwrap_or_default()
-            .split("\n\n")
-            .filter(|run| !run.trim().is_empty())
-            .map(|run| run.lines().map(str::to_owned).collect())
-            .collect()
+        whole_runs(&self.bin.join(RUNS))
     }
 
     /// The handed-over command whose arguments begin, after the flag,
@@ -229,6 +248,23 @@ impl Drop for Rig {
     fn drop(&mut self) {
         let _ = fs::write(common::stop_file(&self.repo, "rook"), "");
     }
+}
+
+/// A run still writing its arguments is not read as handed over: only
+/// the runs whose record is whole are given, each with all its arguments.
+#[test]
+fn a_run_part_way_through_its_record_is_not_read_as_handed_over() {
+    let runs = common::scratch("newer-whole-runs").join(RUNS);
+    let whole = runs.join("whole");
+    let part = runs.join("part");
+    fs::create_dir_all(&whole).unwrap();
+    fs::create_dir_all(&part).unwrap();
+    fs::write(whole.join("args"), "--handed-over\nseat\nstart\nrook\n").unwrap();
+    fs::write(part.join(".part"), "--handed-over\nseat\nstart\n").unwrap();
+    assert_eq!(
+        whole_runs(&runs),
+        vec![vec!["--handed-over", "seat", "start", "rook"]]
+    );
 }
 
 /// rook's I-1 committed in its worktree `tree`, with its trailers, with
