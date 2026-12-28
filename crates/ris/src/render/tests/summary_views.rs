@@ -252,6 +252,7 @@ fn summary_opens_with_the_phases_state_in_one_line() {
         [Command::SetupFault {
             seat: seat("heron"),
             what: crate::written::text("cannot reach the registry"),
+            about: None,
         }],
     );
     let (line, v) = state(&l);

@@ -7954,6 +7954,31 @@
         },
         {
           "additionalProperties": false,
+          "description": "A setup fault is about an item only where the seat that reports it\nhas the item in hand.",
+          "properties": {
+            "fault_about_item_not_held": {
+              "properties": {
+                "item": {
+                  "$ref": "#/$defs/ItemId"
+                },
+                "seat": {
+                  "$ref": "#/$defs/AgentName"
+                }
+              },
+              "required": [
+                "item",
+                "seat"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "fault_about_item_not_held"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "What follows from the decision is already recorded, or it was\ntaken before follow-ups were recorded and is not queued.",
           "properties": {
             "already_followed_up": {
@@ -9911,7 +9936,7 @@
           "type": "array"
         },
         "reason": {
-          "description": "`usage_limit`, `setup_fault`, `paused`, `work_ready`,\n`nothing_left`, `holding` (it finished with an item in hand: one\nit claimed, or one it finished that has not merged), `no_result`\n(its run was cut off before the agent tool reported a result:\nkilled, or the tool did not start), `unreachable` (the agent tool\ncould not reach its service), `error` (the agent tool reported an\nerror of another kind), `waiting` while the supervisor, which is\nalive, will start it again once there is more for its role, or\n`held_back` while a usage window is at the share the person set\nfor the seat (`held_back` gives the windows).",
+          "description": "`usage_limit`, `setup_fault`, `paused`, `fault_over` (each setup\nfault it reported is about an item that has merged since), `work_ready`,\n`nothing_left`, `holding` (it finished with an item in hand: one\nit claimed, or one it finished that has not merged), `no_result`\n(its run was cut off before the agent tool reported a result:\nkilled, or the tool did not start), `unreachable` (the agent tool\ncould not reach its service), `error` (the agent tool reported an\nerror of another kind), `waiting` while the supervisor, which is\nalive, will start it again once there is more for its role, or\n`held_back` while a usage window is at the share the person set\nfor the seat (`held_back` gives the windows).",
           "type": "string"
         },
         "resets": {
@@ -10914,8 +10939,18 @@
         },
         {
           "additionalProperties": false,
-          "description": "A seat reported a fault in its setup: something its sandbox or\npermissions do not let it do, for the person to fix in the\nconfiguration. The text part carries `what`. The seat's next run\nstart clears it.",
+          "description": "A seat reported a fault in its setup: something its sandbox or\npermissions do not let it do, for the person to fix in the\nconfiguration. The text part carries `what`. The seat's next run\nstart clears it. `about` is the item the seat held and was working\nwhen it met the fault; a fault whose item merges after it is over\n(`ris`'s supervisor starts the seat again). It is left out where\nthe seat gave none, as an event written before the key existed\nhas none.",
           "properties": {
+            "about": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ItemId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "event": {
               "const": "setup_fault",
               "type": "string"

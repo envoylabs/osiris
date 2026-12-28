@@ -4389,3 +4389,50 @@ fn a_refused_raise_is_recorded_and_raises_nothing() {
     assert_eq!(refused.state.decisions, h.state.decisions);
     assert_eq!(State::fold(&refused.log).unwrap(), refused.state);
 }
+
+/// A setup fault records the item it is about only where the seat that
+/// reports it has that item in hand, and records none where it gives
+/// none.
+#[test]
+fn a_setup_fault_is_about_an_item_only_its_seat_holds() {
+    let h = item_in(ItemStateKind::Claimed);
+    let fault = |seat: &str, about: Option<u32>| Command::SetupFault {
+        seat: agent(seat),
+        what: t("cannot reach the mirror"),
+        about: about.map(ItemId),
+    };
+    let recorded = |h: &Harness| h.log.last().unwrap().structure.clone();
+    assert_eq!(
+        recorded(&h.must(fault("heron", Some(1)))),
+        Structure::SetupFault {
+            seat: agent("heron"),
+            about: Some(ItemId(1)),
+        }
+    );
+    assert_eq!(
+        recorded(&h.must(fault("finch", None))),
+        Structure::SetupFault {
+            seat: agent("finch"),
+            about: None,
+        }
+    );
+    // Another seat's item, an item no one holds, and one there is not.
+    assert_eq!(
+        h.answer(&fault("finch", Some(1))),
+        Err(Refusal::FaultAboutItemNotHeld {
+            item: ItemId(1),
+            seat: agent("finch"),
+        })
+    );
+    assert_eq!(
+        h.answer(&fault("heron", Some(2))),
+        Err(Refusal::FaultAboutItemNotHeld {
+            item: ItemId(2),
+            seat: agent("heron"),
+        })
+    );
+    assert_eq!(
+        h.answer(&fault("heron", Some(9))),
+        Err(Refusal::UnknownItem(ItemId(9)))
+    );
+}

@@ -661,7 +661,11 @@ needs none of it (vendored dependencies, say).
 A seat that meets a missing permission while it works reports it with
 `ris seat fault "..."`, and takes another item. That is a fault in the
 setup, not a decision: `ris status` shows it under the seat until its
-next run, and you fix the configuration and run `ris up <seat>`.
+next run, and you fix the configuration and run `ris up <seat>`. A
+seat gives the item it was working with `--about I-n`; once that item
+merges, the fault no longer holds the seat back, and the supervisor
+starts it again when there is more for it, as for a fault that passed
+by itself (a check that failed once and passed on the next try).
 
 `ris up` compares the file with what exists and does only the
 difference: a worktree for each builder that has none, each idle

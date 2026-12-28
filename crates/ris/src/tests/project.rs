@@ -346,6 +346,7 @@ fn appended_one(seq: u64) -> Appended {
         at: 0,
         structure: ris_core::event::Structure::SetupFault {
             seat: ris_core::ids::AgentName("heron".into()),
+            about: None,
         },
         text_hash: hash,
         salt: None,

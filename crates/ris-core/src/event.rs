@@ -421,9 +421,15 @@ pub enum Structure {
     /// A seat reported a fault in its setup: something its sandbox or
     /// permissions do not let it do, for the person to fix in the
     /// configuration. The text part carries `what`. The seat's next run
-    /// start clears it.
+    /// start clears it. `about` is the item the seat held and was working
+    /// when it met the fault; a fault whose item merges after it is over
+    /// (`ris`'s supervisor starts the seat again). It is left out where
+    /// the seat gave none, as an event written before the key existed
+    /// has none.
     SetupFault {
         seat: AgentName,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        about: Option<ItemId>,
     },
     /// ris kept the work `seat` left unfinished when its run ended on its
     /// agent tool's usage limit while it held `item`: `commit`, which ris

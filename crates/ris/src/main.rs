@@ -926,6 +926,11 @@ enum SeatCmd {
     Fault {
         /// What is missing, and the command or path that needed it.
         what: String,
+        /// The item you hold and were working when you met the fault;
+        /// give it whenever you hold one. Once it merges, the fault no
+        /// longer keeps your seat from being started again.
+        #[arg(long)]
+        about: Option<ItemId>,
     },
     /// Answer an agent tool's hook: read one tool call as JSON from
     /// standard input and refuse it when it is outside the limits. Run
@@ -1822,7 +1827,7 @@ fn seat(p: &Project, actor: &Actor, json: bool, action: &SeatCmd) -> Result<Outp
         SeatCmd::Stopped { seat } => cmd::seat::stopped(p, actor, seat),
         SeatCmd::Pause(set) => cmd::seat::set_paused(p, actor, set.seat.as_deref(), true),
         SeatCmd::Resume(set) => cmd::seat::set_paused(p, actor, set.seat.as_deref(), false),
-        SeatCmd::Fault { what } => cmd::seat::fault(p, actor, what),
+        SeatCmd::Fault { what, about } => cmd::seat::fault(p, actor, what, *about),
         SeatCmd::Hook { .. } => unreachable!("the hook is answered above, with no project"),
     }
 }

@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
+use crate::fault::Fault;
 use crate::written::running_test;
 
 /// A paused seat that is not running says it is paused on its line,
@@ -161,6 +162,7 @@ fn a_stop_s_reason_is_written_in_json_as_its_word() {
     for (reason, word) in [
         (StopReason::UsageLimit, "usage_limit"),
         (StopReason::SetupFault, "setup_fault"),
+        (StopReason::FaultOver, "fault_over"),
         (StopReason::Paused, "paused"),
         (StopReason::WorkReady, "work_ready"),
         (StopReason::NothingLeft, "nothing_left"),
@@ -193,6 +195,7 @@ fn each_stop_reason_has_words_of_its_own() {
         StopReason::NoResult,
         StopReason::Error,
         StopReason::Waiting,
+        StopReason::FaultOver,
     ];
     let words: Vec<String> = reasons
         .iter()
@@ -274,7 +277,7 @@ fn a_stop_read_from_its_run_file_has_its_reason_and_last_line() {
         ),
     ] {
         std::fs::write(dir.join("rook-1.jsonl"), format!("{output}\n")).unwrap();
-        let st = stop_of(&dir, "rook", reads, false, false, holds, Vec::new()).unwrap();
+        let st = stop_of(&dir, "rook", reads, Fault::Clear, false, holds, Vec::new()).unwrap();
         assert_eq!(st.reason, reason, "{output}");
         assert_eq!(
             st.words,
@@ -291,7 +294,7 @@ fn a_stop_read_from_its_run_file_has_its_reason_and_last_line() {
     }
     // A run that said and did nothing has no last line.
     std::fs::write(dir.join("rook-1.jsonl"), "").unwrap();
-    let st = stop_of(&dir, "rook", claude, false, false, false, Vec::new()).unwrap();
+    let st = stop_of(&dir, "rook", claude, Fault::Clear, false, false, Vec::new()).unwrap();
     assert_eq!((st.reason, st.last), (StopReason::NoResult, None));
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -442,88 +445,99 @@ fn a_stop_s_reason_is_the_first_that_holds() {
         resets_at: Some(1_794_540_000_000),
     };
     let work = || vec!["I-3".to_owned(), "I-5".to_owned()];
-    let reason = |end, faulted, paused, holds| stopped(end, faulted, paused, holds, work()).reason;
-    let idle =
-        |end, faulted, paused, holds| stopped(end, faulted, paused, holds, Vec::new()).reason;
+    let reason = |end, fault, paused, holds| stopped(end, fault, paused, holds, work()).reason;
+    let idle = |end, fault, paused, holds| stopped(end, fault, paused, holds, Vec::new()).reason;
+    let (clear, stands, over) = (Fault::Clear, Fault::Stands, Fault::Over);
     // The limit is the run's own ending, whatever else holds.
-    assert_eq!(reason(limit(), true, true, true), StopReason::UsageLimit);
+    assert_eq!(reason(limit(), stands, true, true), StopReason::UsageLimit);
     assert_eq!(
-        reason(RunEnd::Finished, true, true, false),
+        reason(RunEnd::Finished, stands, true, false),
         StopReason::SetupFault
     );
-    assert_eq!(reason(RunEnd::Error, false, true, true), StopReason::Paused);
+    assert_eq!(reason(RunEnd::Error, clear, true, true), StopReason::Paused);
+    // A fault that is over comes after a pause, and before how the run
+    // ended.
+    assert_eq!(
+        reason(RunEnd::Finished, over, true, false),
+        StopReason::Paused
+    );
+    assert_eq!(
+        reason(RunEnd::NoResult, over, false, true),
+        StopReason::FaultOver
+    );
+    assert_eq!(reason(limit(), over, false, false), StopReason::UsageLimit);
     // Finished holding nothing: with work it could claim, and with none.
     assert_eq!(
-        reason(RunEnd::Finished, false, false, false),
+        reason(RunEnd::Finished, clear, false, false),
         StopReason::WorkReady
     );
     assert_eq!(
-        idle(RunEnd::Finished, false, false, false),
+        idle(RunEnd::Finished, clear, false, false),
         StopReason::NothingLeft
     );
     // Finished with an item in hand: holding, whatever is ready.
     assert_eq!(
-        reason(RunEnd::Finished, false, false, true),
+        reason(RunEnd::Finished, clear, false, true),
         StopReason::Holding
     );
     assert_eq!(
-        idle(RunEnd::Finished, false, false, true),
+        idle(RunEnd::Finished, clear, false, true),
         StopReason::Holding
     );
     assert!(
-        stopped(RunEnd::Finished, false, false, true, work())
+        stopped(RunEnd::Finished, clear, false, true, work())
             .ready
             .is_empty()
     );
     // Cut off, and failed: each its own reason, held item or not.
     assert_eq!(
-        reason(RunEnd::NoResult, false, false, true),
+        reason(RunEnd::NoResult, clear, false, true),
         StopReason::NoResult
     );
     assert_eq!(
-        reason(RunEnd::NoResult, false, false, false),
+        reason(RunEnd::NoResult, clear, false, false),
         StopReason::NoResult
     );
-    assert_eq!(reason(RunEnd::Error, false, false, true), StopReason::Error);
+    assert_eq!(reason(RunEnd::Error, clear, false, true), StopReason::Error);
     assert_eq!(
-        reason(RunEnd::Error, false, false, false),
+        reason(RunEnd::Error, clear, false, false),
         StopReason::Error
     );
     // A service not reached is told apart from an error, held item or
     // not; a setup fault or a pause still comes first.
     assert_eq!(
-        reason(RunEnd::Unreachable, false, false, true),
+        reason(RunEnd::Unreachable, clear, false, true),
         StopReason::Unreachable
     );
     assert_eq!(
-        reason(RunEnd::Unreachable, false, false, false),
+        reason(RunEnd::Unreachable, clear, false, false),
         StopReason::Unreachable
     );
     assert_eq!(
-        reason(RunEnd::Unreachable, false, true, false),
+        reason(RunEnd::Unreachable, clear, true, false),
         StopReason::Paused
     );
     // Only the limit carries a reset time.
     assert_eq!(
-        stopped(limit(), false, false, false, work())
+        stopped(limit(), clear, false, false, work())
             .resets
             .as_deref(),
         Some("3:20am (UTC)")
     );
     assert_eq!(
-        stopped(RunEnd::Finished, true, false, false, work()).resets,
+        stopped(RunEnd::Finished, stands, false, false, work()).resets,
         None
     );
     // Only a stop with work ready gives the work.
     assert_eq!(
-        stopped(RunEnd::Finished, false, false, false, work()).ready,
+        stopped(RunEnd::Finished, clear, false, false, work()).ready,
         work()
     );
     for end in [limit(), RunEnd::Error, RunEnd::NoResult] {
-        assert!(stopped(end, false, false, false, work()).ready.is_empty());
+        assert!(stopped(end, clear, false, false, work()).ready.is_empty());
     }
     assert!(
-        stopped(RunEnd::Finished, false, true, false, work())
+        stopped(RunEnd::Finished, clear, true, false, work())
             .ready
             .is_empty()
     );

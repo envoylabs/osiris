@@ -265,7 +265,8 @@ pub fn run_use(l: &Loaded, seat: &str, run: u64) -> Option<RunUse> {
 /// run ended and from the log.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct Stopped {
-    /// `usage_limit`, `setup_fault`, `paused`, `work_ready`,
+    /// `usage_limit`, `setup_fault`, `paused`, `fault_over` (each setup
+    /// fault it reported is about an item that has merged since), `work_ready`,
     /// `nothing_left`, `holding` (it finished with an item in hand: one
     /// it claimed, or one it finished that has not merged), `no_result`
     /// (its run was cut off before the agent tool reported a result:
@@ -389,6 +390,10 @@ pub enum StopReason {
     UsageLimit,
     /// The seat reported a setup fault in its run.
     SetupFault,
+    /// The seat reported setup faults in its run, each about an item it
+    /// held that has merged since (`crate::fault`): it is treated as a
+    /// seat whose run stopped for want of work.
+    FaultOver,
     /// The person paused the seat.
     Paused,
     /// It finished holding no item, with items it could claim.
@@ -414,7 +419,8 @@ pub enum StopReason {
 
 /// Why a seat stopped, the first that holds: the agent tool's usage
 /// limit, which its last result says; a setup fault the seat reported
-/// in that run; a pause by the person; a run that finished normally
+/// in that run (`fault`), which stands; a pause by the person; faults
+/// the seat reported in that run each of which is over; a run that finished normally
 /// holding no item while the open phase has items it could claim
 /// (`claimable`), which is `work_ready`, since a seat is to stop for
 /// want of work only when there is none; the same with none, which is
@@ -427,16 +433,18 @@ pub enum StopReason {
 /// [`stop_of`] gives it one from the run's file.
 pub fn stopped(
     end: crate::runner::RunEnd,
-    faulted: bool,
+    fault: crate::fault::Fault,
     paused: bool,
     holds: bool,
     claimable: Vec<String>,
 ) -> Stopped {
+    use crate::fault::Fault;
     use crate::runner::RunEnd;
     let (reason, resets) = match end {
         RunEnd::UsageLimit { resets, .. } => (StopReason::UsageLimit, resets),
-        _ if faulted => (StopReason::SetupFault, None),
+        _ if fault == Fault::Stands => (StopReason::SetupFault, None),
         _ if paused => (StopReason::Paused, None),
+        _ if fault == Fault::Over => (StopReason::FaultOver, None),
         RunEnd::Finished if holds => (StopReason::Holding, None),
         RunEnd::Finished if !claimable.is_empty() => (StopReason::WorkReady, None),
         RunEnd::Finished => (StopReason::NothingLeft, None),
@@ -481,6 +489,9 @@ fn reason_words(
     match reason {
         StopReason::UsageLimit => limit_words(resets, said_at),
         StopReason::SetupFault => "setup fault".into(),
+        StopReason::FaultOver => {
+            "its setup fault was raised over an item that has since merged".into()
+        }
         StopReason::Paused => "paused by the person".into(),
         StopReason::WorkReady => format!("work ready for it: {}", ready.join(", ")),
         StopReason::NothingLeft => "nothing left to claim".into(),
@@ -514,7 +525,7 @@ fn stop_of(
     runs: &Path,
     seat: &str,
     reads: &dyn Adapter,
-    faulted: bool,
+    fault: crate::fault::Fault,
     paused: bool,
     holds: bool,
     claimable: Vec<String>,
@@ -523,7 +534,7 @@ fn stop_of(
     let text = std::fs::read_to_string(path).ok()?;
     Some(Stopped {
         last: crate::runner::last_line(reads, &text, ACTIVITY_WIDTH),
-        ..stopped(reads.run_end(&text), faulted, paused, holds, claimable)
+        ..stopped(reads.run_end(&text), fault, paused, holds, claimable)
     })
 }
 
@@ -1560,7 +1571,7 @@ fn run_stop(
         runs,
         seat,
         reads_latest(l, runs, seat, cfg),
-        l.state.faults.get(&name).is_some_and(|f| !f.is_empty()),
+        crate::fault::of(l, &name),
         l.state.paused.contains(&name),
         l.state.in_hand(&name).next().is_some(),
         claimable(l, cfg.role),
@@ -1874,7 +1885,9 @@ fn next_said(seat: &str, st: &Stopped, next: &str) -> String {
             format!("`ris status` says what is missing: allow it in [runner], then `{next}`")
         }
         (StopReason::WorkReady, _) => work_ready_next(seat, next),
-        (StopReason::NothingLeft, _) => format!("`{next}` once there is more for it"),
+        (StopReason::NothingLeft | StopReason::FaultOver, _) => {
+            format!("`{next}` once there is more for it")
+        }
         (StopReason::Holding, _) => format!("`{next}` starts it again to finish what it holds"),
         (StopReason::NoResult, _) => {
             format!("`ris logs {seat}` shows where it was cut off, `{next}` starts it again")

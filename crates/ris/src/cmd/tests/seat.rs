@@ -534,13 +534,14 @@ fn a_setup_fault_is_a_seat_s_and_stands_until_its_next_run() {
             .faults
     };
     assert!(
-        super::fault(&p, &Actor::Person, "x").is_err(),
+        super::fault(&p, &Actor::Person, "x", None).is_err(),
         "a seat's only"
     );
     let said = super::fault(
         &p,
         &Actor::Agent(heron.clone()),
         "the build cannot reach the mirror host",
+        None,
     )
     .unwrap();
     assert!(said.text.contains("setup fault recorded"), "{}", said.text);

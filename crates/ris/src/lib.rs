@@ -21,6 +21,7 @@ pub mod drill;
 pub mod evidence;
 pub mod exits;
 pub mod export;
+pub mod fault;
 pub mod follow;
 pub mod git;
 pub mod graph;

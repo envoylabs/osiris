@@ -699,7 +699,7 @@ fn start_seen(l: &Loaded, from: u64, seat: &str) -> (Outcome, String) {
             Structure::RunStopped { seat: s, .. } if s.0 == seat => {
                 (Outcome::Stopped, String::new())
             }
-            Structure::SetupFault { seat: s } if s.0 == seat => {
+            Structure::SetupFault { seat: s, .. } if s.0 == seat => {
                 (Outcome::Failed, l.text(e.seq, "what").to_owned())
             }
             _ => seen,

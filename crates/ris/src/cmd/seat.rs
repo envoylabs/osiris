@@ -387,13 +387,20 @@ pub(crate) fn set_paused(
     ))
 }
 
-/// `ris seat fault`: a seat reports what its setup does not let it do.
-pub(crate) fn fault(p: &Project, actor: &Actor, what: &str) -> Result<Output, CliError> {
+/// `ris seat fault`: a seat reports what its setup does not let it do,
+/// and the item it holds that it was working, where it gives one.
+pub(crate) fn fault(
+    p: &Project,
+    actor: &Actor,
+    what: &str,
+    about: Option<ItemId>,
+) -> Result<Output, CliError> {
     let seat = agent_only(actor)?;
     let what = p.text("what", what)?;
     p.run(&Command::SetupFault {
         seat: seat.clone(),
         what,
+        about,
     })?;
     Ok(Output::of(
         format!(

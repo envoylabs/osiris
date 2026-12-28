@@ -449,10 +449,12 @@ pub enum Command {
     /// A seat reports a fault in its setup (a path it cannot write, a
     /// host it cannot reach, a command it may not run). Not a decision:
     /// nothing is chosen; the person fixes the configuration. Any
-    /// seat's, about itself only.
+    /// seat's, about itself only. `about` is the item the seat holds and
+    /// was working when it met the fault, where it holds one.
     SetupFault {
         seat: AgentName,
         what: Text,
+        about: Option<ItemId>,
     },
     /// Recording what became of the work `seat` left unfinished on
     /// `item` when its run ended on a usage limit: the checkpoint ris
@@ -1272,9 +1274,16 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             *held_back_until,
         ),
 
-        Command::SetupFault { seat, what } => Ok(vec![
-            Effect::new(Structure::SetupFault { seat: seat.clone() }).with("what", what),
-        ]),
+        Command::SetupFault { seat, what, about } => {
+            about.map_or(Ok(()), |item| fault_about(state, seat, item))?;
+            Ok(vec![
+                Effect::new(Structure::SetupFault {
+                    seat: seat.clone(),
+                    about: *about,
+                })
+                .with("what", what),
+            ])
+        }
 
         Command::Checkpoint {
             item,
@@ -1925,6 +1934,24 @@ fn worded(effect: Effect, question: &Text, options: &[Text]) -> Effect {
         .fold(effect.with("question", question), |e, (n, o)| {
             e.with(&key::option(n), o)
         })
+}
+
+/// A setup fault of `seat` may be about `item` only where the item is
+/// one the seat has in hand (`State::in_hand`): its merge is what ends
+/// the fault, so an item another seat carries would end it on that
+/// seat's work.
+fn fault_about(state: &State, seat: &AgentName, item: ItemId) -> Result<(), Refusal> {
+    if !state.items.contains_key(&item) {
+        return Err(Refusal::UnknownItem(item));
+    }
+    if state.in_hand(seat).any(|i| i.id == item) {
+        Ok(())
+    } else {
+        Err(Refusal::FaultAboutItemNotHeld {
+            item,
+            seat: seat.clone(),
+        })
+    }
 }
 
 /// The points of the standard that a question and its options fail.

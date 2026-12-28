@@ -219,6 +219,7 @@ fn a_seat_brought_up_is_started_until_its_run_starts_or_its_start_fails() {
         &Command::SetupFault {
             seat: name("rook"),
             what,
+            about: None,
         },
     )
     .unwrap();
@@ -738,6 +739,7 @@ fn a_pause_or_a_failed_start_after_the_limit_ends_its_wait() {
         &Command::SetupFault {
             seat: name("rook"),
             what,
+            about: None,
         },
     )
     .unwrap();
@@ -1875,6 +1877,7 @@ fn start_failed(p: &Project, seat: &str) {
         &Command::SetupFault {
             seat: name(seat),
             what,
+            about: None,
         },
     )
     .unwrap();
@@ -1927,4 +1930,136 @@ fn a_start_that_failed_after_an_auditor_s_run_ends_its_start_for_a_failure() {
         after_plan(&p, &wren, AfterMerge::NONE).acts,
         vec![Act::Start(name("wren"), Rule::CheckFailed)]
     );
+}
+
+/// A project where rook claimed I-1 in a run, handed it over, reported a
+/// setup fault in that run, about I-1 where `about` is set, and its
+/// session ended, with I-2 beside it in its queue.
+fn faulted_holding(project_name: &str, about: bool) -> Project {
+    let p = project(project_name);
+    add_item(&p, "the work");
+    add_item(&p, "more work");
+    run_start(&p, "rook");
+    claim(&p);
+    hand_over(&p);
+    let what = p
+        .text("what", "built test programs would not start")
+        .unwrap();
+    run(
+        &p,
+        &Command::SetupFault {
+            seat: name("rook"),
+            what,
+            about: about.then_some(ItemId(1)),
+        },
+    )
+    .unwrap();
+    run_stop(&p, "rook");
+    p
+}
+
+/// I-1, which rook holds, merges.
+fn merge_one(p: &Project) {
+    own::finish(p, ItemId(1), name("rook"));
+    run(
+        p,
+        &Command::Merge {
+            item: ItemId(1),
+            commit: CommitHash("abc".to_owned()),
+            lines: None,
+        },
+    )
+    .unwrap();
+}
+
+/// The plan for a log that moved, rook's work not running, and its
+/// latest run stopped on a setup fault, as the log stood at its stop
+/// says: the fault stood then, whatever came after.
+fn plan_faulted(p: &Project) -> Plan {
+    plan(
+        &p.load().unwrap(),
+        &rook(),
+        true,
+        SpotScope::Off,
+        Happened::Log,
+        &Looks {
+            stopped: &|_, _| Some(StopReason::SetupFault),
+            ..QUIET
+        },
+    )
+}
+
+#[test]
+fn a_seat_whose_fault_was_about_an_item_that_merged_since_is_started_for_its_queue() {
+    let p = faulted_holding("fault-over", true);
+    assert!(
+        plan_faulted(&p).acts.is_empty(),
+        "not before its item merges"
+    );
+    assert_eq!(
+        crate::fault::of(&p.load().unwrap(), &name("rook")),
+        crate::fault::Fault::Stands
+    );
+    merge_one(&p);
+    assert_eq!(plan_faulted(&p).acts, hand_start(Wake::Merged));
+    assert_eq!(
+        crate::fault::of(&p.load().unwrap(), &name("rook")),
+        crate::fault::Fault::Over
+    );
+}
+
+#[test]
+fn a_seat_whose_fault_was_about_an_item_not_merged_waits_for_ris_up() {
+    let p = faulted_holding("fault-unmerged", true);
+    // Its item's checks fail: what would start a seat with no fault.
+    check_failed(&p);
+    add_item(&p, "work new to it");
+    assert!(plan_faulted(&p).acts.is_empty());
+}
+
+#[test]
+fn a_seat_whose_fault_was_about_no_item_waits_for_ris_up_after_a_merge() {
+    let p = faulted_holding("fault-no-item", false);
+    merge_one(&p);
+    add_item(&p, "work new to it");
+    assert!(plan_faulted(&p).acts.is_empty());
+    assert_eq!(
+        crate::fault::of(&p.load().unwrap(), &name("rook")),
+        crate::fault::Fault::Stands
+    );
+    person(&p, up, "rook");
+    assert_eq!(plan_faulted(&p).acts, start(Rule::BroughtUp));
+}
+
+#[test]
+fn a_seat_paused_after_its_fault_is_not_started_when_its_item_merges() {
+    let p = faulted_holding("fault-paused", true);
+    person(&p, pause, "rook");
+    merge_one(&p);
+    assert!(plan_faulted(&p).acts.is_empty());
+    // Nor once resumed: the pause ended its wait, as it does any wait.
+    person(&p, resume, "rook");
+    add_item(&p, "work new to it");
+    assert!(plan_faulted(&p).acts.is_empty());
+}
+
+/// A seat whose faults are each over says so where it would say `setup
+/// fault`, and is shown as waiting where the supervisor waits for it.
+#[test]
+fn a_fault_over_is_said_in_place_of_a_setup_fault() {
+    use crate::fault::Fault;
+    use crate::runner::RunEnd;
+    let said = |fault| {
+        crate::status::stop_said(
+            &crate::status::stopped(RunEnd::Finished, fault, false, true, Vec::new()),
+            Role::Builder,
+        )
+    };
+    assert_eq!(said(Fault::Stands), "stopped: setup fault");
+    assert_eq!(
+        said(Fault::Over),
+        "stopped: its setup fault was raised over an item that has since merged"
+    );
+    assert!(crate::wait::waits_after(StopReason::FaultOver, true));
+    assert!(!crate::wait::waits_after(StopReason::SetupFault, true));
 }

@@ -149,8 +149,10 @@ impl State {
             },
             // A start that failed before its run is recorded as a fault:
             // the seat is not started again until the person brings it up
-            // again.
-            Structure::SetupFault { seat } => Self {
+            // again. A fault a seat reports about an item it holds stays
+            // listed here; `ris`'s supervisor treats it as over once that
+            // item merges.
+            Structure::SetupFault { seat, .. } => Self {
                 faults: appended(&self.faults, seat.clone(), seq),
                 brought_up: self.brought_up.remove(seat),
                 ..self

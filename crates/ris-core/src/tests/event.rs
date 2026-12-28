@@ -147,6 +147,29 @@ fn a_run_s_stop_writes_usage_limit_only_where_it_is_known() {
     }
 }
 
+/// A setup fault about no item is written as one was before `about`
+/// existed, so such an event keeps its hash, and one written then is
+/// read as about none; a fault about an item writes the key.
+#[test]
+fn a_setup_fault_writes_about_only_where_it_is_about_an_item() {
+    let fault = |about| Structure::SetupFault {
+        seat: AgentName("heron".into()),
+        about,
+    };
+    let before = serde_json::json!({"event": "setup_fault", "seat": "heron"});
+    assert_eq!(serde_json::to_value(fault(None)).unwrap(), before);
+    assert_eq!(
+        serde_json::from_value::<Structure>(before).unwrap(),
+        fault(None)
+    );
+    let written = serde_json::to_value(fault(Some(ItemId(7)))).unwrap();
+    assert_eq!(written["about"], "I-7");
+    assert_eq!(
+        serde_json::from_value::<Structure>(written).unwrap(),
+        fault(Some(ItemId(7)))
+    );
+}
+
 /// A merge that records no count of its lines is written byte for byte
 /// as one was before `lines_added` and `lines_removed` existed, so such
 /// an event keeps its hash, and one written then is read as recording

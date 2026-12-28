@@ -247,6 +247,12 @@ pub enum Refusal {
     /// The decision's follow-up is in the queue, held by no one, so
     /// there is nothing to give back.
     FollowUpNotHeld(DecisionId),
+    /// A setup fault is about an item only where the seat that reports it
+    /// has the item in hand.
+    FaultAboutItemNotHeld {
+        item: ItemId,
+        seat: AgentName,
+    },
     /// What follows from the decision is already recorded, or it was
     /// taken before follow-ups were recorded and is not queued.
     AlreadyFollowedUp(DecisionId),
@@ -497,6 +503,11 @@ impl Refusal {
             Self::FollowUpNotHeld(d) => {
                 format!("nothing to give back; take it with `ris decision follow {d}`")
             }
+            Self::FaultAboutItemNotHeld { .. } => {
+                "give --about the item you hold, which `ris inbox` lists, or leave it out where you \
+                 hold none"
+                    .into()
+            }
             Self::AlreadyFollowedUp(d) => format!(
                 "nothing to do; `ris show {d}` shows what follows from it, and a further item \
                  cites it with `ris item add --carries {d}`"
@@ -715,6 +726,9 @@ impl Refusal {
                 format!("{holder} holds {decision}'s follow-up")
             }
             Self::FollowUpNotHeld(d) => format!("no one holds {d}'s follow-up"),
+            Self::FaultAboutItemNotHeld { item, seat } => {
+                format!("{item} is not an item {seat} holds, so a setup fault cannot be about it")
+            }
             Self::AlreadyFollowedUp(d) => {
                 format!("{d} is already followed up")
             }

@@ -294,8 +294,12 @@ When you are blocked, raise one of three things and take another item:
 - **A setup fault**, when your sandbox or permissions do not let you do
   the work: a path you cannot write, a host you cannot reach, a command
   you may not run. `ris seat fault "what is missing, and what needed
-  it"`. It is not a decision: the person fixes the configuration, and
-  `ris status` shows it until your seat's next run. When what you
+  it"`, with `--about I-7` whenever you hold an item, the one you were
+  working when you met the fault. It is not a decision: the person
+  fixes the configuration, and `ris status` shows it until your seat's
+  next run. A fault about an item no longer keeps your seat waiting
+  for `ris up` once that item merges: ris starts you again when there
+  is more for you to take. When what you
   cannot reach is what would check a fact (a documentation host, a
   tool), state the host or the tool and the fact that needed it, take
   another item, and build nothing on the unchecked fact. A command

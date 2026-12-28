@@ -506,8 +506,10 @@ is `plugins and MCP servers: not listed in this tool's output`.
   nothing waits; and `stopped`, for a seat not running that
   has run, why it stopped (null otherwise): `reason`, the first of
   `usage_limit` (the agent tool's last result says it hit its usage
-  limit), `setup_fault` (it reported one in that run), `paused` (by the
-  person), `work_ready` (its run finished normally holding no item
+  limit), `setup_fault` (it reported one in that run, which stands),
+  `paused` (by the person), `fault_over` (it reported setup faults in
+  that run, each about an item it held that has merged since, so it is
+  treated as a seat whose run stopped for want of work), `work_ready` (its run finished normally holding no item
   while the open phase has an item it could claim: ready, with every
   dependency merged, for a lead or a builder), `nothing_left` (its run
   finished normally holding no item, with none it could claim),
@@ -518,7 +520,7 @@ is `plugins and MCP servers: not listed in this tool's output`.
   as the log's `run_stopped` of that run records), `error` (the agent
   tool reported an error of another kind) and `waiting`
   (its run finished as for `work_ready`,
-  `nothing_left` or `holding`, and the supervisor, which is alive,
+  `nothing_left`, `holding` or `fault_over`, and the supervisor, which is alive,
   starts it again once there is more for its role while the phase it
   stopped in is open, where `[runner] wait_for_work` is on, or once
   what an item it had stopped with waits for comes), and `held_back`
@@ -1017,8 +1019,11 @@ is `plugins and MCP servers: not listed in this tool's output`.
   What each count includes is the agent tool's: for `codex` whether the cache counts
   are part of `input` and `reasoning_output` part of `output` is not
   established, and the adapter (`crates/ris/src/adapter/codex/events.rs`)
-  says so; `setup_fault` (with `seat`) when a seat reports a fault in its
-  setup; `checkpoint_taken` (with `item`, `seat` and `commit`) each time
+  says so; `setup_fault` (with `seat`, and `about`, the item the seat
+  held and was working, left out where it gave none, as on events
+  written before the key existed) when a seat reports a fault in its
+  setup, which ends the seat's starts by the supervisor until `ris up`,
+  or, for one with `about`, until that item merges after it; `checkpoint_taken` (with `item`, `seat` and `commit`) each time
   the seat that holds an item puts the work of one of its checkpoints,
   `commit`, in its worktree with `ris checkpoint take`, which is how a
   checkpoint made of that worktree afterwards is known to hold that

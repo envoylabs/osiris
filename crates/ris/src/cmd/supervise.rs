@@ -398,9 +398,12 @@ fn start(p: &Project, seat: &AgentName, rule: Rule, from: u64) -> Result<String,
                         ),
                     )
                 })?;
+            // A start that failed is about no item: what failed is the
+            // seat's setup, which only the person can put right.
             p.run(&Command::SetupFault {
                 seat: seat.clone(),
                 what,
+                about: None,
             })?;
             Ok(format!("failed to start: {first}"))
         }
