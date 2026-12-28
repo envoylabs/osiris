@@ -130,7 +130,7 @@ fn resume(seats: Vec<AgentName>, actor: Actor) -> Command {
 const QUIET: Looks<'static> = Looks {
     alive: &|_| true,
     working: &|_| false,
-    stopped: &|_, _| None,
+    stopped: &|_, _, _| None,
     merging: &|_| true,
     after_merge: AfterMerge::NONE,
     now: 0,
@@ -154,7 +154,7 @@ fn plan_of(
         happened,
         &Looks {
             alive: &|_| alive,
-            stopped: &|_, _| stopped,
+            stopped: &|_, _, _| stopped,
             ..QUIET
         },
     )
@@ -288,7 +288,7 @@ fn plan_at(
         SpotScope::Off,
         happened,
         &Looks {
-            stopped: &|_, _| Some(stopped),
+            stopped: &|_, _, _| Some(stopped),
             working: &|_| working,
             now,
             ..QUIET
@@ -587,7 +587,7 @@ fn a_seat_that_holds_back_with_nothing_in_hand_is_started_by_no_rule_until_its_h
             SpotScope::Off,
             Happened::Log,
             &Looks {
-                stopped: &|_, _| Some(StopReason::NothingLeft),
+                stopped: &|_, _, _| Some(StopReason::NothingLeft),
                 now,
                 held: &|_| (now < until).then_some(until),
                 ..QUIET
@@ -616,7 +616,7 @@ fn held_plan(p: &Project, happened: Happened, now: u64, stopped: StopReason, unt
         SpotScope::Off,
         happened,
         &Looks {
-            stopped: &|_, _| Some(stopped),
+            stopped: &|_, _, _| Some(stopped),
             now,
             held: &|_| (now < until).then_some(until),
             ..QUIET
@@ -832,8 +832,9 @@ fn a_run_s_stop_reason_is_asked_as_the_log_stood_at_the_stop() {
     add_item(&p, "work new to it");
     let stop = latest_stop(&p.load().unwrap().log, &name("rook")).unwrap();
     // The answer is `nothing_left` only for the log as it was at the stop.
-    let at_stop =
-        |l: &Loaded, _: &AgentName| (l.state.len == stop).then_some(StopReason::NothingLeft);
+    let at_stop = |l: &Loaded, _: crate::fault::Fault, _: &AgentName| {
+        (l.state.len == stop).then_some(StopReason::NothingLeft)
+    };
     let plan = plan(
         &p.load().unwrap(),
         &rook(),
@@ -1066,7 +1067,7 @@ fn a_run_that_stops_while_its_seat_is_paused_waits_for_nothing_after_a_resume() 
     let stop = latest_stop(&l.log, &name("rook")).unwrap();
     let at_stop = l.as_at(stop, SpotScope::Off).unwrap();
     assert_eq!(
-        crate::status::stop_reason_in(&p)(&at_stop, &name("rook")),
+        crate::status::stop_reason_in(&p)(&at_stop, crate::fault::Fault::Clear, &name("rook")),
         Some(StopReason::Paused)
     );
     assert_eq!(status_waits(&p), (false, false));
@@ -1266,7 +1267,7 @@ fn plan_working(p: &Project, working: bool) -> Plan {
         Happened::Log,
         &Looks {
             working: &|_| working,
-            stopped: &|_, _| Some(StopReason::Holding),
+            stopped: &|_, _, _| Some(StopReason::Holding),
             // A hand-over's merge is made by its work.
             merging: &|_| working,
             ..QUIET
@@ -1396,7 +1397,7 @@ fn plan_handed(
         &Looks {
             alive: &|_| false,
             working: &|_| working,
-            stopped: &|_, _| Some(stopped),
+            stopped: &|_, _, _| Some(stopped),
             merging: &|_| merging,
             ..QUIET
         },
@@ -1942,11 +1943,18 @@ fn faulted_holding(project_name: &str, about: bool) -> Project {
     run_start(&p, "rook");
     claim(&p);
     hand_over(&p);
+    fault(&p, about);
+    run_stop(&p, "rook");
+    p
+}
+
+/// rook reports a setup fault, about I-1 where `about` is set.
+fn fault(p: &Project, about: bool) {
     let what = p
         .text("what", "built test programs would not start")
         .unwrap();
     run(
-        &p,
+        p,
         &Command::SetupFault {
             seat: name("rook"),
             what,
@@ -1954,8 +1962,6 @@ fn faulted_holding(project_name: &str, about: bool) -> Project {
         },
     )
     .unwrap();
-    run_stop(&p, "rook");
-    p
 }
 
 /// I-1, which rook holds, merges.
@@ -1973,8 +1979,8 @@ fn merge_one(p: &Project) {
 }
 
 /// The plan for a log that moved, rook's work not running, and its
-/// latest run stopped on a setup fault, as the log stood at its stop
-/// says: the fault stood then, whatever came after.
+/// latest run finished holding an item, not paused at its stop, with
+/// its faults where the supervisor finds them.
 fn plan_faulted(p: &Project) -> Plan {
     plan(
         &p.load().unwrap(),
@@ -1983,7 +1989,10 @@ fn plan_faulted(p: &Project) -> Plan {
         SpotScope::Off,
         Happened::Log,
         &Looks {
-            stopped: &|_, _| Some(StopReason::SetupFault),
+            stopped: &|_, fault, _| {
+                let end = crate::runner::RunEnd::Finished;
+                Some(crate::status::stopped(end, fault, false, true, Vec::new()).reason)
+            },
             ..QUIET
         },
     )
@@ -2041,6 +2050,33 @@ fn a_seat_paused_after_its_fault_is_not_started_when_its_item_merges() {
     person(&p, resume, "rook");
     add_item(&p, "work new to it");
     assert!(plan_faulted(&p).acts.is_empty());
+}
+
+/// A pause while the run went outranks a fault that is over: the run's
+/// stop read as paused, as it would with no fault, so the merge of the
+/// fault's item and a resume after it start nothing, and `ris status`
+/// says nothing waits.
+#[test]
+fn a_seat_paused_before_its_faulted_run_stops_is_not_started_after_its_item_merges_and_a_resume() {
+    let p = configured("fault-paused-in-run");
+    add_item(&p, "the work");
+    add_item(&p, "more work");
+    ran(&p, "rook", || {
+        claim(&p);
+        hand_over(&p);
+        fault(&p, true);
+        person(&p, pause, "rook");
+    });
+    merge_one(&p);
+    person(&p, resume, "rook");
+    add_item(&p, "work new to it");
+    assert_eq!(
+        crate::fault::of(&p.load().unwrap(), &name("rook")),
+        crate::fault::Fault::Over
+    );
+    let plan = status_plan(&p);
+    assert!(plan.acts.is_empty(), "{plan:?}");
+    assert_eq!(status_waits(&p), (false, false));
 }
 
 /// A seat whose faults are each over says so where it would say `setup

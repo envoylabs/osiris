@@ -13,7 +13,6 @@ use ris_core::event::{Event, Structure};
 use ris_core::ids::{AgentName, ItemId};
 
 use crate::project::Loaded;
-use crate::status::StopReason;
 
 /// Where a seat's setup faults since its latest run started leave it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,20 +46,10 @@ pub fn of(l: &Loaded, seat: &AgentName) -> Fault {
     }
 }
 
-/// `reason`, why `seat`'s latest run stopped as the log stood at some
-/// earlier point, with its faults as `l` has them now: a stop for a
-/// setup fault is one for a fault that is over ([`Fault::Over`]) once
-/// each of them is, as it is when its item merged after that point. Any
-/// other reason is as it is.
-pub fn reason_now(reason: StopReason, l: &Loaded, seat: &AgentName) -> StopReason {
-    match (reason, of(l, seat)) {
-        (StopReason::SetupFault, Fault::Over) => StopReason::FaultOver,
-        _ => reason,
-    }
-}
-
 /// Whether `e` is a setup fault of `seat` that stands in `log`: one that
-/// records no item, or whose item has not merged after it.
+/// records no item, or whose item has not merged after it. One recorded
+/// while the seat does not run is a start that failed before its run
+/// (`cmd::supervise::start`), which records no item and so stands.
 pub fn stands(log: &[Event], e: &Event, seat: &AgentName) -> bool {
     match &e.structure {
         Structure::SetupFault { seat: s, about } if s == seat => {

@@ -932,7 +932,8 @@ fn position(
     let stopped = if running {
         None
     } else {
-        let stop = run_stop(l, &beside.runs, name, cfg);
+        let fault = crate::fault::of(l, &AgentName(name.to_owned()));
+        let stop = run_stop(l, fault, &beside.runs, name, cfg);
         shown_stop(p, l, name, beside.supervised, stop)
     };
     Position {
@@ -1219,10 +1220,13 @@ fn wait_of(p: &Project, l: &Loaded, seat: &str) -> Option<crate::supervise::Wait
     )
 }
 
-/// Why a seat's latest run stopped, with the log as given, as the
-/// supervisor's rules ask it (`crate::supervise::Stopped`).
-pub fn stop_reason_in(p: &Project) -> impl Fn(&Loaded, &AgentName) -> Option<StopReason> + '_ {
-    move |l, seat| stop_reason(p, l, &seat.0).map(|st| st.reason)
+/// Why a seat's latest run stopped, with the log and the seat's faults
+/// as given, as the supervisor's rules ask it
+/// (`crate::supervise::Stopped`).
+pub fn stop_reason_in(
+    p: &Project,
+) -> impl Fn(&Loaded, crate::fault::Fault, &AgentName) -> Option<StopReason> + '_ {
+    move |l, fault, seat| stop_reason(p, l, fault, &seat.0).map(|st| st.reason)
 }
 
 /// Where the project's supervisor stands.
@@ -1552,16 +1556,24 @@ pub fn waiting_stop(w: &crate::supervise::Waiting, seat: &AgentName) -> Stopped 
 }
 
 /// Why `seat`'s latest run stopped, as its run file and the log `l` say,
-/// before any wait is shown in its place: `None` where it has not run.
-pub fn stop_reason(p: &Project, l: &Loaded, seat: &str) -> Option<Stopped> {
+/// with its setup faults where `fault` leaves them, before any wait is
+/// shown in its place: `None` where it has not run.
+pub fn stop_reason(
+    p: &Project,
+    l: &Loaded,
+    fault: crate::fault::Fault,
+    seat: &str,
+) -> Option<Stopped> {
     let cfg = p.config.agents.get(seat)?;
-    run_stop(l, &p.runs_dir(), seat, cfg)
+    run_stop(l, fault, &p.runs_dir(), seat, cfg)
 }
 
-/// A seat's stop from its latest run in `runs` and the log `l`, its
-/// configuration `cfg` giving its role and the tool that reads it.
+/// A seat's stop from its latest run in `runs` and the log `l`, with its
+/// setup faults where `fault` leaves them, its configuration `cfg`
+/// giving its role and the tool that reads it.
 fn run_stop(
     l: &Loaded,
+    fault: crate::fault::Fault,
     runs: &Path,
     seat: &str,
     cfg: &crate::config::AgentConfig,
@@ -1571,7 +1583,7 @@ fn run_stop(
         runs,
         seat,
         reads_latest(l, runs, seat, cfg),
-        crate::fault::of(l, &name),
+        fault,
         l.state.paused.contains(&name),
         l.state.in_hand(&name).next().is_some(),
         claimable(l, cfg.role),

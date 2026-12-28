@@ -270,8 +270,13 @@ pub struct Looks<'a> {
 }
 
 /// Why `seat`'s latest run stopped, with the log as the [`Loaded`] given
-/// held it.
-pub type Stopped<'a> = dyn Fn(&Loaded, &AgentName) -> Option<crate::status::StopReason> + 'a;
+/// held it and the seat's setup faults where the [`Fault`] given leaves
+/// them (`crate::status::stopped`, which ranks a fault that stands, a
+/// pause and a fault that is over in that order).
+///
+/// [`Fault`]: crate::fault::Fault
+pub type Stopped<'a> =
+    dyn Fn(&Loaded, crate::fault::Fault, &AgentName) -> Option<crate::status::StopReason> + 'a;
 
 /// What the supervisor does, with the log as `l` holds it, for `seats`
 /// after `happened`: for each seat the first of its rules that gives an
@@ -490,7 +495,7 @@ fn check_failed(l: &Loaded, seat: &Seat) -> Option<Act> {
     (seat.role == Role::Auditor
         && idle(l, &seat.name)
         && !recorded_after(&l.log, latest_stop(&l.log, &seat.name), |e| {
-            faulted(&l.log, e, &seat.name)
+            crate::fault::stands(&l.log, e, &seat.name)
         })
         && !crate::after_merge::failed_after(
             l,
@@ -533,7 +538,7 @@ pub fn restart(l: &Loaded, seat: &AgentName, wait_for_work: bool) -> Option<Rest
         phase.at <= stop.at
             && idle(l, seat)
             && !recorded_after(&l.log, Some(stop.seq), |e| {
-                paused(e, seat) || faulted(&l.log, e, seat)
+                paused(e, seat) || crate::fault::stands(&l.log, e, seat)
             })
     })
 }
@@ -671,18 +676,21 @@ pub struct Waiting {
 /// or after that stop it was paused or a start of it failed (a setup
 /// fault that stands, `crate::fault`), either of which ends the wait
 /// until `ris up` starts it again. A fault the seat reported in its run
-/// ends the wait through `stopped`, which says `setup_fault` while it
-/// stands and `fault_over` once it is over. Reading the stop as it
-/// stood then means that work
-/// that came while the stop was recorded, or while no supervisor lived,
-/// still starts it, and that a resume does not undo a pause's end of it.
+/// ends the wait through `stopped`, which is given the seat's faults as
+/// `l` holds them now (`crate::fault::of`), since a fault is over once
+/// its item merges, whenever that is: it says `setup_fault` while one
+/// stands and `fault_over` once each is over, and a pause at the stop
+/// comes before a fault that is over. Reading the rest of the stop as
+/// it stood then means that work that came while the stop was
+/// recorded, or while no supervisor lived, still starts it, and that a
+/// resume does not undo a pause's end of it.
 pub fn waiting(l: &Loaded, seat: &Seat, scope: SpotScope, stopped: &Stopped) -> Option<Waiting> {
     if !idle(l, &seat.name) {
         return None;
     }
     let stop = latest_stop(&l.log, &seat.name)?;
     if recorded_after(&l.log, Some(stop), |e| {
-        paused(e, &seat.name) || faulted(&l.log, e, &seat.name)
+        paused(e, &seat.name) || crate::fault::stands(&l.log, e, &seat.name)
     }) {
         return None;
     }
@@ -690,9 +698,8 @@ pub fn waiting(l: &Loaded, seat: &Seat, scope: SpotScope, stopped: &Stopped) -> 
     let since: Since = crate::wait::since(&at, &seat.name, seat.role)?;
     let next = crate::wait::next(l, &seat.name, seat.role, &since);
     let waits = !matches!(next, Next::End(_))
-        && stopped(&at, &seat.name).is_some_and(|reason| {
-            crate::wait::waits_after(crate::fault::reason_now(reason, l, &seat.name), true)
-        });
+        && stopped(&at, crate::fault::of(l, &seat.name), &seat.name)
+            .is_some_and(|reason| crate::wait::waits_after(reason, true));
     waits.then_some(Waiting { stop, at, next })
 }
 
@@ -721,14 +728,6 @@ fn recorded_after(log: &[Event], since: Option<u64>, is: impl Fn(&Event) -> bool
 /// Whether `e` is a pause of `seat`.
 fn paused(e: &Event, seat: &AgentName) -> bool {
     matches!(&e.structure, Structure::SeatPaused { seat: s, .. } if s == seat)
-}
-
-/// Whether `e` is a setup fault of `seat` that stands in `log`
-/// (`crate::fault::stands`). One recorded while the seat does not run is
-/// a start that failed before its run (`cmd::supervise::start`), which
-/// records no item and leaves the seat to the person.
-fn faulted(log: &[Event], e: &Event, seat: &AgentName) -> bool {
-    crate::fault::stands(log, e, seat)
 }
 
 /// The number of `seat`'s latest `RunStarted` in `log`.
