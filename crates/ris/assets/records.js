@@ -15,11 +15,11 @@
 // and does nothing else where it falls.
 //
 // Which id was clicked, or is under the pointer, is read from where the
-// pointer is in the text
-// the browser gives for that point (`caretRangeFromPoint`, or
-// `caretPositionFromPoint` where that is what it has), so a line that
-// writes several ids opens the one under the pointer. A word that has
-// the form of an id and names no record opens nothing.
+// pointer is in the text the browser gives for that point
+// (`caretRangeFromPoint`, or `caretPositionFromPoint` where that is what
+// it has), so a line that writes several ids opens the one under the
+// pointer. A word that has the form of an id and names no record opens
+// nothing.
 
 // The word in `text` that stands at `offset`, or that ends there, where
 // it has the form of an id: a letter, a dash, then digits or the
@@ -116,17 +116,14 @@ function idAt(text, offset) {
     ask(word, function (held) { if (held !== null) { show(held.id, held); } });
   }, true);
 
-  // The element the hand is shown on, while the pointer is over an id it
-  // writes, or null. The hand is the element's own cursor, so it shows
-  // over the whole element; each move works out again whether the point
-  // is on an id, and puts the element back as it was where it is not.
-  var pointing = null;
+  // Each move sets the cursor of the element the pointer is on from that
+  // move alone: the hand where the point is on an id, the element's own
+  // cursor where it is not. An element left with the hand is set again
+  // by the next move onto it, so the hand shows only where a click opens.
   document.addEventListener("mousemove", function (event) {
-    var over = idUnder(event) === null ? null : event.target;
-    if (over === pointing) { return; }
-    if (pointing !== null) { pointing.style.cursor = ""; }
-    if (over !== null) { over.style.cursor = "pointer"; }
-    pointing = over;
+    // Mutable by interface: `CSSStyleDeclaration.cursor` is where a page
+    // sets the pointer's cursor, and it is set only on an element.
+    event.target.style.cursor = idUnder(event) === null ? "" : "pointer";
   }, true);
   byId("record-close").addEventListener("click", function () { asks += 1; show(null, null); });
   // Escape closes the pane before anything below it takes the key, so
