@@ -1089,13 +1089,17 @@ cache_write = 1.25
 The numbers above are an example and no model's prices; put in what
 your provider charges. With prices given, the line has the form `cost
 of the tokens by kind: input A%, output B%, cache read C%, cache write
-D% of $X priced by [prices], not of the spend reported`, with a figure
-in place of each letter: the shares are of `$X`, what the phase's
-tokens cost at your prices, which need not be the spend the tool
-reported. With no table, or where a model that used tokens has no
-table, the line says that the figure is not known and which model lacks
-a price; a table that leaves a kind out is refused as the configuration
-is read. A provider may charge a cache write by how long it is kept,
+D% of $X priced by [prices], not of the spend reported, over N
+run(s)`, with a figure in place of each letter: the shares are of `$X`,
+what the phase's tokens cost at your prices, which need not be the
+spend the tool reported, and `N` is how many of the phase's runs
+reported a count of every kind of token. A run that did not is left out
+of the shares and of `$X`, and the line then goes on `, and M more
+reported no count of every kind`. With no table, or where a model that
+used tokens has no table, the line says that the figure is not known
+and which model lacks a price, and ends with the runs in the same way;
+a table that leaves a kind out is refused as the configuration is read.
+A provider may charge a cache write by how long it is kept,
 and the usage report gives one count of cache writes, so one price
 stands for all of them. For Anthropic's models, the prompt caching
 reference bundled with the agent tool (cached 2026-11-03, section
