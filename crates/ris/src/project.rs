@@ -468,28 +468,17 @@ impl Loaded {
         }
     }
 
-    /// The same log and state, for a project that asks for `reviews`.
-    pub fn wanting(self, reviews: Vec<ris_core::primitives::ReviewKind>) -> Self {
-        Self { reviews, ..self }
-    }
-
-    /// The same log and state, for a project whose configuration gives
-    /// `prices` for its models' tokens.
-    pub fn priced(self, prices: crate::prices::Prices) -> Self {
-        Self { prices, ..self }
-    }
-
     /// The log as it stood when event `seq` was its last, folded again;
-    /// the whole log where it has no such event. `scope` is the
-    /// project's spot-check scope, as [`Project::load`] uses it.
-    pub fn as_at(&self, seq: u64, scope: crate::config::SpotScope) -> Result<Self, StoreError> {
+    /// the whole log where it has no such event. The configuration is
+    /// this one's.
+    pub fn as_at(&self, seq: u64) -> Result<Self, StoreError> {
         let end = self.by_seq.get(&seq).map_or(self.log.len(), |i| i + 1);
         let log = self.log[..end].to_vec();
         let state = State::fold(&log).map_err(StoreError::Inconsistent)?;
         Ok(Self::configured(
             log,
             state,
-            scope,
+            self.spot_scope,
             self.reviews.clone(),
             self.prices.clone(),
         ))
@@ -938,7 +927,7 @@ impl Project {
         match self.load_after(appended) {
             Err(CliError::Interrupted { seq, unknown, .. }) => {
                 eprintln!("{}", crate::newer::appended_unread(&unknown, seq));
-                with_own(before, events, self.config.spot_check.scope)
+                with_own(before, events)
             }
             after => after,
         }
@@ -966,21 +955,19 @@ fn unread(appended: &Appended, e: StoreError) -> CliError {
 }
 
 /// The log `before` with a command's own `events` after it, folded: the
-/// state just after the command, as this build reads it.
-pub(crate) fn with_own(
-    before: Loaded,
-    events: &[Event],
-    scope: crate::config::SpotScope,
-) -> Result<Loaded, CliError> {
+/// state just after the command, as this build reads it, under
+/// `before`'s configuration.
+pub(crate) fn with_own(before: Loaded, events: &[Event]) -> Result<Loaded, CliError> {
     let Loaded {
         log,
+        spot_scope,
         reviews,
         prices,
         ..
     } = before;
     let log: Vec<Event> = log.into_iter().chain(events.iter().cloned()).collect();
     let state = State::fold(&log).map_err(StoreError::Inconsistent)?;
-    Ok(Loaded::configured(log, state, scope, reviews, prices))
+    Ok(Loaded::configured(log, state, spot_scope, reviews, prices))
 }
 
 /// Who is acting in the project at `root`, configured by `config`:

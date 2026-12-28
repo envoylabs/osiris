@@ -286,7 +286,6 @@ fn plan_of(look: &Look) -> Plan {
         &look.l,
         &ris::status::supervised(p),
         p.config.runner.wait_for_work,
-        p.config.spot_check.scope,
         look.happened,
         &Looks {
             alive: &alive,

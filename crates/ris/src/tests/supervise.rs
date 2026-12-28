@@ -150,7 +150,6 @@ fn plan_of(
         &p.load().unwrap(),
         &rook(),
         wait_for_work,
-        SpotScope::Off,
         happened,
         &Looks {
             alive: &|_| alive,
@@ -285,7 +284,6 @@ fn plan_at(
         &p.load().unwrap(),
         &rook(),
         wait_for_work,
-        SpotScope::Off,
         happened,
         &Looks {
             stopped: &|_, _, _| Some(stopped),
@@ -584,7 +582,6 @@ fn a_seat_that_holds_back_with_nothing_in_hand_is_started_by_no_rule_until_its_h
             &p.load().unwrap(),
             &rook(),
             true,
-            SpotScope::Off,
             Happened::Log,
             &Looks {
                 stopped: &|_, _, _| Some(StopReason::NothingLeft),
@@ -613,7 +610,6 @@ fn held_plan(p: &Project, happened: Happened, now: u64, stopped: StopReason, unt
         &p.load().unwrap(),
         &rook(),
         true,
-        SpotScope::Off,
         happened,
         &Looks {
             stopped: &|_, _, _| Some(stopped),
@@ -839,7 +835,6 @@ fn a_run_s_stop_reason_is_asked_as_the_log_stood_at_the_stop() {
         &p.load().unwrap(),
         &rook(),
         true,
-        SpotScope::Off,
         Happened::Log,
         &Looks {
             stopped: &at_stop,
@@ -1024,7 +1019,6 @@ fn status_plan(p: &Project) -> Plan {
         &p.load().unwrap(),
         &rook(),
         true,
-        SpotScope::Off,
         Happened::Log,
         &Looks {
             stopped: &crate::status::stop_reason_in(p),
@@ -1065,7 +1059,7 @@ fn a_run_that_stops_while_its_seat_is_paused_waits_for_nothing_after_a_resume() 
     add_item(&p, "work new to it");
     let l = p.load().unwrap();
     let stop = latest_stop(&l.log, &name("rook")).unwrap();
-    let at_stop = l.as_at(stop, SpotScope::Off).unwrap();
+    let at_stop = l.as_at(stop).unwrap();
     assert_eq!(
         crate::status::stop_reason_in(&p)(&at_stop, crate::fault::Fault::Clear, &name("rook")),
         Some(StopReason::Paused)
@@ -1110,7 +1104,6 @@ fn acts_ending(p: &Project, alive: bool, working: bool) -> Vec<Act> {
         &p.load().unwrap(),
         &rook(),
         true,
-        SpotScope::Off,
         Happened::Time,
         &Looks {
             alive: &|_| alive,
@@ -1149,7 +1142,6 @@ fn a_seat_brought_down_at_once_is_ended_by_no_act_and_its_gone_run_is_recorded()
             &p.load().unwrap(),
             &rook(),
             true,
-            SpotScope::Off,
             Happened::Log,
             &Looks {
                 alive: &|_| false,
@@ -1263,7 +1255,6 @@ fn plan_working(p: &Project, working: bool) -> Plan {
         &p.load().unwrap(),
         &rook(),
         true,
-        SpotScope::Off,
         Happened::Log,
         &Looks {
             working: &|_| working,
@@ -1392,7 +1383,6 @@ fn plan_handed(
         &p.load().unwrap(),
         &rook(),
         true,
-        SpotScope::Off,
         happened,
         &Looks {
             alive: &|_| false,
@@ -1707,14 +1697,7 @@ fn ris_status_names_what_a_waiting_seat_s_items_wait_for() {
     });
     let l = p.load().unwrap();
     let rook = &rook()[0];
-    let w = waits(
-        &l,
-        rook,
-        true,
-        SpotScope::Off,
-        &crate::status::stop_reason_in(&p),
-    )
-    .expect("it waits");
+    let w = waits(&l, rook, true, &crate::status::stop_reason_in(&p)).expect("it waits");
     let shown = crate::status::waiting_stop(&w, &rook.name);
     assert_eq!(
         shown.waits_on,
@@ -1734,7 +1717,6 @@ fn plan_merging(p: &Project, happened: Happened, merging: bool) -> Plan {
         &p.load().unwrap(),
         &rook(),
         true,
-        SpotScope::Off,
         happened,
         &Looks {
             merging: &|_| merging,
@@ -1794,7 +1776,6 @@ fn after_plan(p: &Project, seats: &[Seat], after_merge: AfterMerge) -> Plan {
         &p.load().unwrap(),
         seats,
         false,
-        SpotScope::Off,
         Happened::Log,
         &Looks {
             after_merge,
@@ -2004,7 +1985,6 @@ fn plan_faulted_ended(
         &p.load().unwrap(),
         &rook(),
         true,
-        SpotScope::Off,
         happened,
         &Looks {
             stopped: &|_, fault, _| {

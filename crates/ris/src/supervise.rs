@@ -93,7 +93,7 @@ use std::time::Duration;
 use ris_core::event::{Event, Structure};
 use ris_core::ids::{AgentName, CommitHash, ItemId};
 
-use crate::config::{Role, SpotScope};
+use crate::config::Role;
 use crate::hand::{Hand, Wake};
 use crate::project::Loaded;
 use crate::wait::{Next, Since};
@@ -290,13 +290,10 @@ pub type Stopped<'a> =
 /// [`RUN_LOOK`], where something keeps it, and the first time a seat
 /// waits to be started again at ([`restart`]), or [`RESET_LOOK`] where
 /// that is sooner.
-/// `scope` is the project's spot-check scope, which the log as at a
-/// stop is read with.
 pub fn plan(
     l: &Loaded,
     seats: &[Seat],
     wait_for_work: bool,
-    scope: SpotScope,
     happened: Happened,
     looks: &Looks,
 ) -> Plan {
@@ -324,7 +321,7 @@ pub fn plan(
         .into_iter()
         .map(|r| {
             let wait = (read_waits && !r.reads_no_wait())
-                .then(|| waits(l, r.seat, wait_for_work, scope, looks.stopped))
+                .then(|| waits(l, r.seat, wait_for_work, looks.stopped))
                 .flatten();
             Reading { wait, ..r }
         })
@@ -686,7 +683,7 @@ pub struct Waiting {
 /// it stood then means that work that came while the stop was
 /// recorded, or while no supervisor lived, still starts it, and that a
 /// resume does not undo a pause's end of it.
-pub fn waiting(l: &Loaded, seat: &Seat, scope: SpotScope, stopped: &Stopped) -> Option<Waiting> {
+pub fn waiting(l: &Loaded, seat: &Seat, stopped: &Stopped) -> Option<Waiting> {
     if !idle(l, &seat.name) {
         return None;
     }
@@ -696,7 +693,7 @@ pub fn waiting(l: &Loaded, seat: &Seat, scope: SpotScope, stopped: &Stopped) -> 
     }) {
         return None;
     }
-    let at = l.as_at(stop, scope).ok()?;
+    let at = l.as_at(stop).ok()?;
     let since: Since = crate::wait::since(&at, &seat.name, seat.role)?;
     let next = crate::wait::next(l, &seat.name, seat.role, &since);
     let waits = !matches!(next, Next::End(_))
@@ -708,16 +705,8 @@ pub fn waiting(l: &Loaded, seat: &Seat, scope: SpotScope, stopped: &Stopped) -> 
 /// `seat`'s wait for the supervisor to start it again, with the log as
 /// `l` holds it: where `wait_for_work` is on and it waits
 /// ([`waiting`]); `None` otherwise.
-pub fn waits(
-    l: &Loaded,
-    seat: &Seat,
-    wait_for_work: bool,
-    scope: SpotScope,
-    stopped: &Stopped,
-) -> Option<Waiting> {
-    wait_for_work
-        .then(|| waiting(l, seat, scope, stopped))
-        .flatten()
+pub fn waits(l: &Loaded, seat: &Seat, wait_for_work: bool, stopped: &Stopped) -> Option<Waiting> {
+    wait_for_work.then(|| waiting(l, seat, stopped)).flatten()
 }
 
 /// Whether `log` records an event that `is` holds of after event

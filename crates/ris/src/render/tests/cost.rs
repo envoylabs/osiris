@@ -8,6 +8,7 @@ use super::super::{phase, phase_metrics};
 use crate::prices::{KindPrices, Price};
 use crate::project::Loaded;
 use crate::schema::metrics::Measure;
+use crate::written::priced;
 
 fn seat(name: &str) -> AgentName {
     AgentName(name.into())
@@ -473,7 +474,8 @@ fn a_phase_with_every_model_priced_splits_its_tokens_cost_by_kind() {
     // alpha: input 1 x $1, output 2 x $5, cache read 10 x $1, cache
     // write 1 x $2. beta: input 2 x $1, output 1 x $1, and its cache
     // prices meet no token.
-    let l = two_models().priced(
+    let l = priced(
+        two_models(),
         [
             prices_of("alpha", [1, 5, 1, 2]),
             prices_of("beta", [1, 1, 9, 9]),
@@ -507,7 +509,7 @@ fn a_phase_with_every_model_priced_splits_its_tokens_cost_by_kind() {
 /// out for want of a count is not among them.
 #[test]
 fn a_phase_with_a_model_that_has_no_price_says_which_model_lacks_one() {
-    let l = two_models().priced([prices_of("alpha", [1, 5, 1, 2])].into());
+    let l = priced(two_models(), [prices_of("alpha", [1, 5, 1, 2])].into());
     let unknown = "[prices] in the configuration gives no price for beta";
     assert_eq!(
         phase_metrics(&l, PhaseId(1)).cost.spend_by_kind,
@@ -530,8 +532,10 @@ fn a_configuration_with_no_prices_says_the_split_is_not_known() {
         phase_metrics(&two_models(), PhaseId(1)).cost.spend_by_kind,
         Measure::unknown("the configuration gives no price under [prices]")
     );
-    let no_run = loaded(vec![Structure::PhaseOpened { phase: PhaseId(1) }])
-        .priced([prices_of("alpha", [1, 5, 1, 2])].into());
+    let no_run = priced(
+        loaded(vec![Structure::PhaseOpened { phase: PhaseId(1) }]),
+        [prices_of("alpha", [1, 5, 1, 2])].into(),
+    );
     assert_eq!(
         phase_metrics(&no_run, PhaseId(1)).cost.spend_by_kind,
         Measure::unknown("no run of the phase reported its tokens of every kind")
@@ -555,9 +559,9 @@ fn a_model_that_used_nothing_needs_no_price_and_a_cost_of_nothing_has_no_shares(
             ],
         ),
     ]);
-    let priced = l.priced([prices_of("alpha", [3, 1, 0, 0])].into());
+    let paid = priced(l, [prices_of("alpha", [3, 1, 0, 0])].into());
     assert_eq!(
-        serde_json::to_value(&phase_metrics(&priced, PhaseId(1)).cost.spend_by_kind).unwrap(),
+        serde_json::to_value(&phase_metrics(&paid, PhaseId(1)).cost.spend_by_kind).unwrap(),
         json!({
             "priced_nano_usd": 400_000,
             "input": 0.75,
@@ -566,7 +570,7 @@ fn a_model_that_used_nothing_needs_no_price_and_a_cost_of_nothing_has_no_shares(
             "cache_write": 0.0,
         })
     );
-    let free = priced.priced([prices_of("alpha", [0, 0, 0, 0])].into());
+    let free = priced(paid, [prices_of("alpha", [0, 0, 0, 0])].into());
     assert_eq!(
         phase_metrics(&free, PhaseId(1)).cost.spend_by_kind,
         Measure::unknown("the tokens cost nothing at the prices under [prices]")

@@ -1,8 +1,28 @@
 use super::*;
 use crate::config::Role;
 use crate::written::agent;
-use crate::written::{add, claim, loaded, open, seat};
+use crate::written::{add, claim, loaded, loaded_with, open, seat};
 use ris_core::command::Tag;
+
+/// A Loaded folded again, as at a point of its log or with a command's
+/// own events after it, keeps the spot-check scope it was loaded with,
+/// and so whether the open phase's spot check is due: under `off` it is
+/// not, under `codebase` it is.
+#[test]
+fn a_log_folded_again_keeps_its_spot_check_scope() {
+    use crate::config::SpotScope;
+    for (scope, due) in [
+        (SpotScope::Off, None),
+        (SpotScope::Codebase, Some(ris_core::ids::PhaseId(1))),
+    ] {
+        let l = loaded_with(scope, [open("spot it")]);
+        let seq = l.log.last().expect("written").seq;
+        let at = l.as_at(seq).expect("folds");
+        assert_eq!((at.spot_scope, at.spot_check_due), (scope, due));
+        let own = crate::written::after(l, [add("more", Tag::Open)]);
+        assert_eq!((own.spot_scope, own.spot_check_due), (scope, due));
+    }
+}
 
 /// A line is added to an exclude file once, after a newline the file
 /// lacked, and not at all where the file holds it already.

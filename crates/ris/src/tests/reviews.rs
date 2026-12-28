@@ -4,7 +4,7 @@ use ris_core::primitives::ReviewKind;
 
 use super::*;
 use crate::config::SpotScope;
-use crate::written::{add, after, claim, done, loaded_with, open, seat};
+use crate::written::{add, after, claim, done, loaded_with, open, seat, wanting};
 
 /// heron claims I-<item> and its hand-over lands at the commit `at`.
 fn merged(item: u32, at: &str) -> [Command; 3] {
@@ -254,7 +254,7 @@ fn a_project_that_sets_no_reviews_asks_for_all_three() {
 #[test]
 fn a_kind_the_configuration_turns_off_is_neither_due_nor_asked_and_the_others_are() {
     let wanted = vec![ReviewKind::Code, ReviewKind::Security];
-    let l = phase_with(SpotScope::Off, 1).wanting(wanted.clone());
+    let l = wanting(phase_with(SpotScope::Off, 1), wanted.clone());
     assert_eq!(missing(&l, P1), wanted);
     assert_eq!(due(&l), wanted);
 
@@ -312,12 +312,9 @@ fn a_kind_the_configuration_turns_off_is_neither_due_nor_asked_and_the_others_ar
 
 #[test]
 fn a_log_folded_again_keeps_the_reviews_its_project_asks_for() {
-    let l = phase_with(SpotScope::Off, 1).wanting(vec![ReviewKind::Code]);
+    let l = wanting(phase_with(SpotScope::Off, 1), vec![ReviewKind::Code]);
     let seq = l.log.last().expect("written").seq;
-    assert_eq!(
-        l.as_at(seq, SpotScope::Off).unwrap().reviews,
-        vec![ReviewKind::Code]
-    );
+    assert_eq!(l.as_at(seq).unwrap().reviews, vec![ReviewKind::Code]);
     assert_eq!(
         after(l, [add("more", Tag::Open)]).reviews,
         vec![ReviewKind::Code]
@@ -344,9 +341,14 @@ fn closed(l: Loaded, skip: &[ReviewKind]) -> Loaded {
 /// spot check with `scope`.
 fn read_with(l: &Loaded, scope: SpotScope, reviews: &[ReviewKind]) -> Loaded {
     let seq = l.log.last().expect("written").seq;
-    l.as_at(seq, scope)
-        .expect("folds")
-        .wanting(reviews.to_vec())
+    let again = l.as_at(seq).expect("folds");
+    Loaded::configured(
+        again.log,
+        again.state,
+        scope,
+        reviews.to_vec(),
+        again.prices,
+    )
 }
 
 fn offs(standing: &[schema::KindReview]) -> Vec<(ReviewKind, bool, schema::OffFrom)> {
@@ -364,7 +366,10 @@ fn a_closed_phase_is_read_by_the_reviews_its_close_was_asked_for_and_not_by_a_la
 
     // P-1 closes while the configuration leaves out the code review and
     // turns the spot check off; it goes without the other two.
-    let at_close = phase_with(SpotScope::Off, 1).wanting(simplify_and_security.to_vec());
+    let at_close = wanting(
+        phase_with(SpotScope::Off, 1),
+        simplify_and_security.to_vec(),
+    );
     assert_eq!(
         asked_by_configuration(&at_close),
         simplify_and_security.to_vec()
@@ -404,7 +409,7 @@ fn a_closed_phase_is_read_by_the_reviews_its_close_was_asked_for_and_not_by_a_la
 fn a_phase_whose_close_recorded_no_kinds_is_read_by_the_configuration_of_today_and_says_so() {
     use schema::OffFrom::{Configuration, ConfigurationAfterClose};
     // Open, the reading is the configuration's, as the close will record.
-    let open = phase_with(SpotScope::Off, 1).wanting(vec![ReviewKind::Security]);
+    let open = wanting(phase_with(SpotScope::Off, 1), vec![ReviewKind::Security]);
     assert_eq!(
         offs(&standing(&open, P1)),
         vec![

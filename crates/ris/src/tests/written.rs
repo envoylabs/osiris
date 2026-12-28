@@ -8,7 +8,7 @@
 use ris_core::command::{Choice, Command, Tag, apply, seal};
 use ris_core::event::{Event, Salt};
 use ris_core::ids::{ActionId, Actor, AgentName, DecisionId, EvidenceId, Hash, ItemId};
-use ris_core::primitives::{DecisionClass, MessageKind};
+use ris_core::primitives::{DecisionClass, MessageKind, ReviewKind};
 use ris_core::state::State;
 use ris_core::text::{Policy, Text};
 
@@ -459,8 +459,19 @@ fn written(l: Loaded, command: &Command, kept: impl Fn(Event) -> Event) -> Loade
         .into_iter()
         .map(kept)
         .collect();
-    let scope = l.spot_scope;
-    with_own(l, &events, scope).expect("the log folds")
+    with_own(l, &events).expect("the log folds")
+}
+
+/// `l`'s log, loaded for a project whose configuration asks for
+/// `reviews` and is otherwise `l`'s.
+pub(crate) fn wanting(l: Loaded, reviews: Vec<ReviewKind>) -> Loaded {
+    Loaded::configured(l.log, l.state, l.spot_scope, reviews, l.prices)
+}
+
+/// `l`'s log, loaded for a project whose configuration gives `prices`
+/// for its models' tokens and is otherwise `l`'s.
+pub(crate) fn priced(l: Loaded, prices: crate::prices::Prices) -> Loaded {
+    Loaded::configured(l.log, l.state, l.spot_scope, l.reviews, prices)
 }
 
 /// `ris item phase` as the person.

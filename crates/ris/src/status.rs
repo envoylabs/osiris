@@ -1217,13 +1217,7 @@ pub fn waits(p: &Project, l: &Loaded, seat: &str) -> bool {
 /// configuration.
 fn wait_of(p: &Project, l: &Loaded, seat: &str) -> Option<crate::supervise::Waiting> {
     let seat = supervised_seat(p, seat)?;
-    crate::supervise::waits(
-        l,
-        &seat,
-        p.config.runner.wait_for_work,
-        p.config.spot_check.scope,
-        &stop_reason_in(p),
-    )
+    crate::supervise::waits(l, &seat, p.config.runner.wait_for_work, &stop_reason_in(p))
 }
 
 /// Why a seat's latest run stopped, with the log and the seat's faults
