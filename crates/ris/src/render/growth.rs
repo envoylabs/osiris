@@ -59,7 +59,7 @@ pub fn growth(l: &Loaded, phase: PhaseId, tally: Tally) -> Growth {
 
 /// `count` for each of `of`; not known, for the reason `none`, where
 /// `of` is zero.
-fn for_each(count: usize, of: usize, none: &str) -> Measure<f64> {
+pub(super) fn for_each(count: usize, of: usize, none: &str) -> Measure<f64> {
     match of {
         0 => Measure::unknown(none),
         _ => Measure::Known(count as f64 / of as f64),

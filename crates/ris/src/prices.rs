@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 mod tests;
 
 /// The billionths of a US dollar in one.
-const NANO: f64 = 1e9;
+pub(crate) const NANO: f64 = 1e9;
 
 /// The tokens a price is for.
 const MILLION: u128 = 1_000_000;

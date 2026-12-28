@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use itertools::Itertools;
 use ris_core::event::{Event, Structure};
 use ris_core::ids::{Actor, AgentName, ItemId, PhaseId};
-use ris_core::primitives::{Item, ItemState, MessageKind, ModelTokens, RunUsage, ShareTo};
+use ris_core::primitives::{Item, ItemState, MessageKind, ModelTokens, Phase, RunUsage, ShareTo};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -528,16 +528,27 @@ fn phase_metrics(l: &Loaded, phase: PhaseId) -> PhaseMetrics {
     let tallies = super::report::tallies(l);
     let tally = |phase: PhaseId| tallies.get(&phase).copied().unwrap_or_default();
     let growth = super::growth::growth(l, phase, tally(phase));
+    let reports = usage_reports(l);
     let cost_before = before(l, phase).map(|before| CostBefore {
         phase: before,
-        cost: cost::of(
-            l,
-            before,
-            tally(before).merged,
-            crate::seats_running::of(&l.log, before).running_ms(),
-        ),
+        cost: cost_of(l, before, &reports, tally(before).merged),
     });
-    phase_of_items(l, phase, &items_of(l, phase), counts, growth, cost_before)
+    let items = items_of(l, phase);
+    phase_of_items(l, phase, &items, counts, growth, cost_before, &reports)
+}
+
+/// What `phase` cost, `reports` being every run's usage report and
+/// `merged` the merges its tally counts.
+fn cost_of(l: &Loaded, phase: PhaseId, reports: &Reports<'_>, merged: usize) -> Cost {
+    let during: Vec<&Event> = during(&l.log, phase).collect();
+    cost::of(
+        l,
+        &during,
+        &runs_of(&during),
+        reports,
+        merged,
+        crate::seats_running::of(&l.log, phase).running_ms(),
+    )
 }
 
 /// The phase before `phase`: the one with the next lower number.
@@ -577,42 +588,44 @@ fn items_of(l: &Loaded, phase: PhaseId) -> Vec<ItemMetrics> {
 pub fn view(l: &Loaded, built_at: u64) -> schema::MetricsView {
     let steps = crate::steps::count(&l.log);
     let growth = super::growth::every(l);
-    // Built the oldest first, so that each phase takes the cost of the
-    // phase before it from what is built already, then turned round.
-    let phases: Vec<schema::PhaseMeasures> = l
-        .state
-        .phases
-        .values()
-        .map(|p| (p, grown(l, &growth, p.id)))
-        .fold(
-            Vec::new(),
-            |built: Vec<schema::PhaseMeasures>, (p, growth)| {
-                let items = items_of(l, p.id);
-                let cost_before = before(l, p.id).and_then(|before| {
-                    let built = built.iter().find(|b| b.metrics.phase == before)?;
-                    Some(CostBefore {
-                        phase: before,
-                        cost: built.metrics.cost.clone(),
-                    })
-                });
-                let measures = schema::PhaseMeasures {
-                    phase: super::phase_head(l, p),
-                    metrics: phase_of_items(
-                        l,
-                        p.id,
-                        &items,
-                        steps.get(&p.id).cloned().unwrap_or_default(),
-                        growth,
-                        cost_before,
-                    ),
-                    items,
-                };
-                built.into_iter().chain([measures]).collect()
-            },
-        )
-        .into_iter()
-        .rev()
-        .collect();
+    let reports = usage_reports(l);
+    // A phase's measurements, beside those of the phase `before` it,
+    // whose cost they take.
+    let measures = |p: &Phase, before: Option<&schema::PhaseMeasures>| {
+        let items = items_of(l, p.id);
+        schema::PhaseMeasures {
+            phase: super::phase_head(l, p),
+            metrics: phase_of_items(
+                l,
+                p.id,
+                &items,
+                steps.get(&p.id).cloned().unwrap_or_default(),
+                grown(l, &growth, p.id),
+                before.map(|b| CostBefore {
+                    phase: b.metrics.phase,
+                    cost: b.metrics.cost.clone(),
+                }),
+                &reports,
+            ),
+            items,
+        }
+    };
+    // Built the oldest first, each phase from the one built before it,
+    // which stands one place earlier among `oldest_first`, then turned
+    // round.
+    let oldest_first: Vec<&Phase> = l.state.phases.values().collect();
+    let phases: Vec<schema::PhaseMeasures> = std::iter::successors(
+        oldest_first.first().map(|p| (1, measures(p, None))),
+        |(next, built)| {
+            let p = oldest_first.get(*next)?;
+            Some((next + 1, measures(p, Some(built))))
+        },
+    )
+    .map(|(_, built)| built)
+    .collect::<Vec<_>>()
+    .into_iter()
+    .rev()
+    .collect();
     schema::MetricsView {
         line: view_line(phases.len()),
         opens_on: phases.first().map(|p| p.phase.id),
@@ -645,7 +658,9 @@ fn view_line(phases: usize) -> String {
 
 /// The measurements of `phase`, whose items measure `items`, whose
 /// steps of the person's and answers `counts` counts, which grew as
-/// `growth` says, and the phase before which cost `cost_before`.
+/// `growth` says, and the phase before which cost `cost_before`;
+/// `reports` being every run's usage report, as [`usage_reports`] gives
+/// them.
 fn phase_of_items(
     l: &Loaded,
     phase: PhaseId,
@@ -653,9 +668,19 @@ fn phase_of_items(
     counts: crate::steps::Counts,
     growth: Growth,
     cost_before: Option<CostBefore>,
+    reports: &Reports<'_>,
 ) -> PhaseMetrics {
     let seats = crate::seats_running::of(&l.log, phase);
-    let cost = cost::of(l, phase, growth.tally.merged, seats.running_ms());
+    let during: Vec<&Event> = during(&l.log, phase).collect();
+    let runs = runs_of(&during);
+    let cost = cost::of(
+        l,
+        &during,
+        &runs,
+        reports,
+        growth.tally.merged,
+        seats.running_ms(),
+    );
     let ((to_done_ms, to_done_covers), (to_merge_ms, to_merge_covers)) =
         to_done_and_merge(l, items);
     let totals = Totals {
@@ -672,8 +697,6 @@ fn phase_of_items(
         rework_within_phase: items.iter().map(|i| i.rework.within_phase.len()).sum(),
         rework_after_phase: items.iter().map(|i| i.rework.after_phase.len()).sum(),
     };
-    let during: Vec<&Event> = during(&l.log, phase).collect();
-    let runs = runs_of(&during);
     let decisions_raised = during
         .iter()
         .filter(|e| matches!(e.structure, Structure::DecisionRaised { .. }))
@@ -705,7 +728,6 @@ fn phase_of_items(
         })
         .collect();
     let items_added: Vec<ItemId> = added.iter().map(|(item, ..)| *item).collect();
-    let reports = usage_reports(l);
     let turns = runs
         .keys()
         .map(|run| reports.get(run).and_then(|(_, u)| u.turns))
@@ -737,18 +759,18 @@ fn phase_of_items(
         runs: runs.keys().copied().collect(),
         turns: sizes(turns),
         largest_prompt: sizes(prompts),
-        by_seat: by_seat(&runs, &reports)
+        by_seat: by_seat(&runs, reports)
             .into_iter()
             .map(|(seat, usage)| (seat, usage.map(Into::into)))
             .collect(),
-        by_model: by_model(l, &runs, &reports)
+        by_model: by_model(l, &runs, reports)
             .into_iter()
             .map(|(model, tokens)| ModelUsage {
                 model,
                 tokens: tokens.into(),
             })
             .collect(),
-        usage_notes: usage_notes(&runs, &reports),
+        usage_notes: usage_notes(&runs, reports),
         items_added,
         added_by: added_by(&added),
         decisions_raised,
@@ -806,9 +828,11 @@ pub fn decisions_written(l: &Loaded, phase: PhaseId) -> DecisionsWritten {
 }
 
 /// Each run's usage report, by the run's seq: the seq of the report's
-/// event, where its text gives the models, and the report. Where a run
-/// has more than one, the last.
-fn usage_reports(l: &Loaded) -> BTreeMap<u64, (u64, &RunUsage)> {
+/// event, where its text gives the models, and the report.
+type Reports<'a> = BTreeMap<u64, (u64, &'a RunUsage)>;
+
+/// Every run's usage report. Where a run has more than one, the last.
+fn usage_reports(l: &Loaded) -> Reports<'_> {
     l.log
         .iter()
         .filter_map(|e| match &e.structure {
@@ -820,10 +844,7 @@ fn usage_reports(l: &Loaded) -> BTreeMap<u64, (u64, &RunUsage)> {
 
 /// A run's report where it gives any model: one that gives none says
 /// nothing of the run's use.
-fn reported<'a>(
-    reports: &'a BTreeMap<u64, (u64, &'a RunUsage)>,
-    run: &u64,
-) -> Option<&'a (u64, &'a RunUsage)> {
+fn reported<'a>(reports: &'a Reports<'a>, run: &u64) -> Option<&'a (u64, &'a RunUsage)> {
     reports.get(run).filter(|(_, u)| !u.models.is_empty())
 }
 
@@ -831,7 +852,7 @@ fn reported<'a>(
 /// known for a seat any of whose runs has no report.
 fn by_seat(
     runs: &BTreeMap<u64, AgentName>,
-    reports: &BTreeMap<u64, (u64, &RunUsage)>,
+    reports: &Reports<'_>,
 ) -> BTreeMap<AgentName, Measure<ModelTokens>> {
     runs.iter()
         .map(|(run, seat)| (seat.clone(), reported(reports, run)))
@@ -861,7 +882,7 @@ fn by_seat(
 fn by_model(
     l: &Loaded,
     runs: &BTreeMap<u64, AgentName>,
-    reports: &BTreeMap<u64, (u64, &RunUsage)>,
+    reports: &Reports<'_>,
 ) -> BTreeMap<Option<String>, ModelTokens> {
     runs.keys()
         .filter_map(|run| reported(reports, run))
@@ -884,10 +905,7 @@ fn by_model(
 
 /// What is not known of `runs`' use: a run with no report, and one
 /// whose report has no closing count.
-fn usage_notes(
-    runs: &BTreeMap<u64, AgentName>,
-    reports: &BTreeMap<u64, (u64, &RunUsage)>,
-) -> Vec<String> {
+fn usage_notes(runs: &BTreeMap<u64, AgentName>, reports: &Reports<'_>) -> Vec<String> {
     runs.keys()
         .filter_map(|run| match reported(reports, run) {
             None => Some(format!(

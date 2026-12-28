@@ -15,11 +15,12 @@ use std::collections::BTreeMap;
 use itertools::Itertools;
 use ris_core::event::Event;
 use ris_core::ids::{AgentName, PhaseId};
-use ris_core::primitives::{MergedLines, RunUsage};
+use ris_core::primitives::MergedLines;
 
-use super::{reported, runs_of, usage_reports};
-use crate::prices::{Kinds, Prices};
-use crate::project::{Loaded, during};
+use super::super::growth::for_each;
+use super::{Reports, reported};
+use crate::prices::{Kinds, NANO, Prices};
+use crate::project::Loaded;
 use crate::schema::metrics::{
     Cost, CostBefore, Covered, CoveredMerges, KindSpend, Measure, ModelShare,
 };
@@ -48,9 +49,6 @@ const NO_MODEL: &str = "a model its run did not record";
 /// the run's usage report gives it.
 type Used<'a> = (Option<&'a str>, Kinds);
 
-/// Each run's usage report, by the run, as [`usage_reports`] gives them.
-type Reports<'a> = BTreeMap<u64, (u64, &'a RunUsage)>;
-
 /// What a run spent on each of its models, each with the model as the
 /// run's usage report gives it.
 type Spent<'a> = Vec<(Option<&'a str>, u64)>;
@@ -59,16 +57,22 @@ type Spent<'a> = Vec<(Option<&'a str>, u64)>;
 /// it says of a cost.
 type Figure = (&'static str, fn(&Cost) -> String);
 
-/// What `phase` cost, `merged` being the merges its tally counts and
-/// `running_ms` the time its writing seats had a run going
+/// What a phase cost: `during` being its events, `runs` the runs started
+/// among them, each with its seat, `reports` every run's usage report,
+/// `merged` the merges its tally counts and `running_ms` the time its
+/// writing seats had a run going
 /// (`crate::seats_running::Figures::running_ms`).
-pub(super) fn of(l: &Loaded, phase: PhaseId, merged: usize, running_ms: u64) -> Cost {
-    let during: Vec<&Event> = during(&l.log, phase).collect();
-    let runs = runs_of(&during);
-    let reports = usage_reports(l);
+pub(super) fn of(
+    l: &Loaded,
+    during: &[&Event],
+    runs: &BTreeMap<u64, AgentName>,
+    reports: &Reports<'_>,
+    merged: usize,
+    running_ms: u64,
+) -> Cost {
     let spends: Vec<(&AgentName, Spent)> = runs
         .iter()
-        .filter_map(|(run, seat)| Some((seat, spend_of(l, &reports, run)?)))
+        .filter_map(|(run, seat)| Some((seat, spend_of(l, reports, run)?)))
         .collect();
     let total: u64 = spends.iter().flat_map(|(_, m)| m).map(|(_, n)| n).sum();
     let spend = if spends.is_empty() {
@@ -78,7 +82,7 @@ pub(super) fn of(l: &Loaded, phase: PhaseId, merged: usize, running_ms: u64) -> 
     };
     let (tokens, not_apart): (Vec<(u64, Vec<Used>)>, Vec<_>) = runs
         .keys()
-        .filter_map(|run| Some((*run, tokens_of(l, &reports, run)?)))
+        .filter_map(|run| Some((*run, tokens_of(l, reports, run)?)))
         .partition(|(run, _)| counts_apart(l, *run));
     let none_counted = match not_apart.len() {
         0 => NO_COUNT,
@@ -88,20 +92,16 @@ pub(super) fn of(l: &Loaded, phase: PhaseId, merged: usize, running_ms: u64) -> 
     let all: Kinds = used
         .iter()
         .fold(Kinds::default(), |sum, (_, kinds)| sum.plus(*kinds));
-    let stops = stops(&during);
-    let lines = lines_merged(&during);
+    let stops = stops(during);
+    let lines = lines_merged(during);
     let spend_per_thousand_lines_nano_usd = per_thousand_lines(&spend, &lines.0);
     Cost {
         merged,
         spend_per_merged_nano_usd: spend.clone().and_then(|n| per_merged(n, merged)),
         spend_nano_usd: spend,
         spend_runs: covered(spends.len(), runs.len()),
-        runs_per_merged: match merged {
-            0 => Measure::unknown(NONE_MERGED),
-            _ => Measure::Known(crate::seats_running::hundredths(
-                runs.len() as f64 / merged as f64,
-            )),
-        },
+        runs_per_merged: for_each(runs.len(), merged, NONE_MERGED)
+            .map(crate::seats_running::hundredths),
         agent_ms_per_merged: per_merged(running_ms, merged),
         spend_by_model: shares(
             spends
@@ -369,7 +369,7 @@ fn known<T>(measure: &Measure<T>, text: impl Fn(&T) -> String) -> String {
 /// cent but not none to two significant digits, a trailing zero left
 /// off, so that a measured spend never reads as nothing.
 fn usd(nano: u64) -> String {
-    let usd = nano as f64 / 1e9;
+    let usd = nano as f64 / NANO;
     if nano == 0 || nano >= 10_000_000 {
         return format!("${usd:.2}");
     }
