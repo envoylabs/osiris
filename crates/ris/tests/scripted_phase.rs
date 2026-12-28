@@ -187,10 +187,16 @@ fn golden_path() -> PathBuf {
 /// below write its transcript over the golden file.
 pub(crate) const UPDATE_GOLDEN: &str = "UPDATE_GOLDEN";
 
-/// Visible to `write_tools.rs`, which holds `tools/write-golden.sh` to
-/// this test's name.
+/// The test below as `cargo test` takes it for this test program: the
+/// module `integration.rs` declares this file as, then the function's
+/// name. Stated here as text, and not read from the compiler, because
+/// neither `module_path!` nor `std::any::type_name` has a format the
+/// standard library specifies. `write_tools.rs` holds it to the
+/// function in this file, and `tools/write-golden.sh` to it.
+pub(crate) const GOLDEN_TEST: &str = "scripted_phase::scripted_phase_matches_the_golden_transcript";
+
 #[test]
-pub(crate) fn scripted_phase_matches_the_golden_transcript() {
+fn scripted_phase_matches_the_golden_transcript() {
     let (record, transcript) = channel();
     let sb = Sandbox::new(record);
     let heron = Some("heron");

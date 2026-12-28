@@ -93,18 +93,24 @@ fn a_schema_that_was_not_generated_leaves_the_committed_one_as_it_was() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// The test of the scripted phase as `cargo test` takes it for this
-/// test program: its path from the program's root, read from the
-/// function itself, so that a test renamed or moved is asked for by its
-/// new name here and `tools/write-golden.sh`, which still gives the old
-/// one, fails the test below.
-fn the_golden_test() -> String {
-    let whole =
-        std::any::type_name_of_val(&scripted_phase::scripted_phase_matches_the_golden_transcript);
-    let (_program, path) = whole
+/// `GOLDEN_TEST` names a test that is there: the file of its module,
+/// beside this one, declares its function as a test. So a test renamed
+/// or moved fails here until `GOLDEN_TEST` follows it, and then
+/// `tools/write-golden.sh`, which still gives the old name, fails the
+/// test below.
+#[test]
+fn the_golden_test_s_name_is_the_scripted_phase_s_test() {
+    let (module, function) = scripted_phase::GOLDEN_TEST
         .split_once("::")
-        .unwrap_or_else(|| panic!("{whole} has no path"));
-    path.to_owned()
+        .unwrap_or_else(|| panic!("{} has no module", scripted_phase::GOLDEN_TEST));
+    let source = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/{module}.rs")),
+    )
+    .unwrap_or_else(|e| panic!("no file for the module {module}: {e}"));
+    assert!(
+        source.contains(&format!("#[test]\nfn {function}() {{\n")),
+        "tests/{module}.rs declares no test {function}"
+    );
 }
 
 #[test]
@@ -118,7 +124,7 @@ fn the_golden_file_is_written_by_the_scripted_phase_s_test_told_to_write_it() {
             "[ \"$*\" = \"test -p ris --test integration {} -- --exact\" ] || {{ echo \"cargo got $*\"; exit 5; }}\n\
              [ -n \"${{{}:-}}\" ] || {{ echo 'the variable is not set'; exit 6; }}\n\
              echo 'test result: ok.'\n",
-            the_golden_test(),
+            scripted_phase::GOLDEN_TEST,
             scripted_phase::UPDATE_GOLDEN
         ),
     );
