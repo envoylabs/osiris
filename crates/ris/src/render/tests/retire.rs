@@ -4,7 +4,7 @@
 
 use ris_core::ids::{AgentName, ItemId};
 
-use super::{ANSWERS, asked, claim_ended, refused};
+use super::{answers_to_any, asked, claim_ended, refused};
 
 fn heron() -> AgentName {
     AgentName("heron".to_owned())
@@ -17,8 +17,8 @@ fn a_request_made_gives_both_answering_commands_with_their_reason() {
     assert_eq!(
         asked(ItemId(4)),
         "asked the person to retire I-4; it is set aside until they answer \
-         (`ris item retire I-4 --reason \"...\"` retires it; \
-         `ris item retire-request I-4 --refuse --reason \"...\"` returns it to ready \
+         (`ris item retire I-4 --reason \"<why>\"` retires it; \
+         `ris item retire-request I-4 --refuse --reason \"<why>\"` returns it to ready \
          and tells the seat)"
     );
 }
@@ -28,7 +28,10 @@ fn a_request_made_gives_both_answering_commands_with_their_reason() {
 #[test]
 fn a_request_made_gives_the_answers_every_view_gives() {
     let line = asked(ItemId(4));
-    assert!(line.contains(&ANSWERS.replace("<item>", "I-4")), "{line}");
+    assert!(
+        line.contains(&answers_to_any().replace("<item>", "I-4")),
+        "{line}"
+    );
     assert!(!line.contains("<item>"), "{line}");
 }
 

@@ -613,8 +613,8 @@ fn a_retire_request_shows_in_status_until_the_person_retires_the_item() {
     assert_eq!(
         out.text,
         "asked the person to retire I-1; it is set aside until they answer \
-         (`ris item retire I-1 --reason \"...\"` retires it; \
-         `ris item retire-request I-1 --refuse --reason \"...\"` returns it to ready \
+         (`ris item retire I-1 --reason \"<why>\"` retires it; \
+         `ris item retire-request I-1 --refuse --reason \"<why>\"` returns it to ready \
          and tells the seat)"
     );
     assert_eq!(

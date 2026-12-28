@@ -77,7 +77,7 @@ pub fn decisions(l: &Loaded, built_at: u64) -> schema::Decisions {
             .collect(),
         retire_line: super::retire::waiting(&retire_requests).unwrap_or_default(),
         retire_requests,
-        retire_answers: super::retire::ANSWERS.to_owned(),
+        retire_answers: super::retire::answers_to_any(),
         phases: l
             .state
             .phases

@@ -4,7 +4,10 @@
 //! item, the seat that asked and its reason; and what `ris item retire`
 //! and `ris item retire-request` print of what they did.
 
+use std::fmt::Display;
+
 use ris_core::ids::{AgentName, ItemId};
+use ris_core::retire_answers;
 
 use crate::project::Loaded;
 use crate::schema::OpenRetireRequest;
@@ -42,19 +45,25 @@ pub fn waiting(requests: &[OpenRetireRequest]) -> Option<String> {
 pub fn lines(requests: &[OpenRetireRequest]) -> String {
     waiting(requests).map_or_else(String::new, |head| {
         let each: String = requests.iter().map(|r| format!("  {}\n", r.said)).collect();
-        format!("{head}\n{each}  next: {ANSWERS}\n")
+        format!("{head}\n{each}  next: {}\n", answers_to_any())
     })
 }
 
-/// The commands that answer a request to retire `<item>`.
-pub const ANSWERS: &str = "`ris item retire <item> --reason \"...\"` retires it; \
-     `ris item retire-request <item> --refuse --reason \"...\"` returns it to ready \
-     and tells the seat";
+/// The commands that answer a request to retire `item`, an item's id or
+/// a place for one, and what each does. The commands themselves are
+/// stated in the core, which gives them in its refusals too.
+fn answers(item: impl Display) -> String {
+    format!(
+        "`{}` retires it; `{}` returns it to ready and tells the seat",
+        retire_answers::retire(&item),
+        retire_answers::refuse(&item)
+    )
+}
 
-/// The commands that answer a request to retire `item`: `ANSWERS` with
-/// the item put in.
-fn answers_for(item: ItemId) -> String {
-    ANSWERS.replace("<item>", &item.to_string())
+/// The commands that answer any request to retire, for a view that lists
+/// several: `<item>` stands where the item goes.
+pub fn answers_to_any() -> String {
+    answers("<item>")
 }
 
 /// What `ris item retire-request` prints once a seat has asked: that
@@ -62,7 +71,7 @@ fn answers_for(item: ItemId) -> String {
 pub fn asked(item: ItemId) -> String {
     format!(
         "asked the person to retire {item}; it is set aside until they answer ({})",
-        answers_for(item)
+        answers(item)
     )
 }
 

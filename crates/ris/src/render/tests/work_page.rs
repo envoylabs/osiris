@@ -271,7 +271,7 @@ fn decisions() -> Value {
             "said": "heron asks to retire I-8: I-6 already does it"
         }],
         "retire_line": "1 retire request(s) wait on you, apart from the decisions",
-        "retire_answers": crate::render::retire::ANSWERS,
+        "retire_answers": crate::render::retire::answers_to_any(),
         "phases": [
             phase("P-2", "show the work", "open"),
             phase("P-1", "the first work", "closed")
@@ -1486,7 +1486,7 @@ fn the_decisions_view_draws_its_document() {
         json!([
             "1 retire request(s) wait on you, apart from the decisions",
             "heron asks to retire I-8: I-6 already does it",
-            format!("answer: {}", crate::render::retire::ANSWERS)
+            format!("answer: {}", crate::render::retire::answers_to_any())
         ])
     );
     assert_eq!(

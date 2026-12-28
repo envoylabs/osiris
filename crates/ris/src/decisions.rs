@@ -27,7 +27,7 @@ fn unread(built_at: u64) -> schema::Decisions {
         sent_back: Vec::new(),
         retire_requests: Vec::new(),
         retire_line: String::new(),
-        retire_answers: crate::render::retire::ANSWERS.to_owned(),
+        retire_answers: crate::render::retire::answers_to_any(),
         phases: Vec::new(),
         built_at,
         stale_after_seconds: STALE_AFTER.as_secs(),

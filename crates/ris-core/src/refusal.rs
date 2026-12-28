@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{ActionId, Actor, AgentName, DecisionId, ItemId, MessageId, PhaseId};
+use crate::retire_answers;
 use crate::standard::{self, Fault};
 use crate::text::Category;
 use crate::transitions::CommandKind;
@@ -456,16 +457,16 @@ impl Refusal {
                 "ask the person to: `ris item retire-request <item> --reason \"<why>\"`".into()
             }
             Self::RetireRequestIsForASeat(item) => {
-                format!("retire it yourself: `ris item retire {item} --reason \"<why>\"`")
+                format!("retire it yourself: `{}`", retire_answers::retire(item))
             }
             Self::RetireAlreadyRequested(_) => {
                 "it waits on the person's answer; take another item from `ris ready`".into()
             }
             Self::NoRetireRequest(item) => format!("see what holds it: `ris show {item}`"),
             Self::RetireRefuseIsForThePerson(item) => format!(
-                "leave it to the person, who retires {item} \
-                 (`ris item retire {item} --reason \"<why>\"`) or refuses the request \
-                 (`ris item retire-request {item} --refuse --reason \"<why>\"`)"
+                "leave it to the person, who retires {item} (`{}`) or refuses the request (`{}`)",
+                retire_answers::retire(item),
+                retire_answers::refuse(item)
             ),
             Self::RetireNeedsReason => "say why with --reason \"<why>\"".into(),
             Self::NothingToRetire => "give the items: `ris item retire I-n [I-m ...]`".into(),

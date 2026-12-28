@@ -68,7 +68,10 @@ fn the_document_holds_each_retire_request_apart_from_the_decisions() {
         asked["retire_line"],
         "1 retire request(s) wait on you, apart from the decisions"
     );
-    assert_eq!(asked["retire_answers"], crate::render::retire::ANSWERS);
+    assert_eq!(
+        asked["retire_answers"],
+        crate::render::retire::answers_to_any()
+    );
     assert_eq!(asked["waiting"], json!([]));
     assert!(
         asked["line"]
