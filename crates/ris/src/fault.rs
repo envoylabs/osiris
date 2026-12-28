@@ -68,21 +68,9 @@ pub fn stands(log: &[Event], e: &Event, seat: &AgentName) -> bool {
 /// of the item by a seat that claimed it after `seat` released it is
 /// that seat's work, and leaves `seat`'s fault standing.
 fn merged_by_after(log: &[Event], item: ItemId, seat: &AgentName, seq: u64) -> bool {
-    log.iter().any(|e| {
+    log.iter().enumerate().any(|(i, e)| {
         e.seq > seq
-            && matches!(&e.structure, Structure::ItemMerged { item: i, .. } if *i == item)
-            && claimant_at(log, item, e.seq) == Some(seat)
+            && matches!(&e.structure, Structure::ItemMerged { item: m, .. } if *m == item)
+            && crate::project::claimer(&log[..i], item) == Some(seat)
     })
-}
-
-/// The seat whose claim of `item` is the latest before event `seq` in
-/// `log`: the one that held it there, since an item merges only claimed.
-fn claimant_at(log: &[Event], item: ItemId, seq: u64) -> Option<&AgentName> {
-    log.iter()
-        .take_while(|e| e.seq < seq)
-        .filter_map(|e| match &e.structure {
-            Structure::ItemClaimed { item: i, agent } if *i == item => Some(agent),
-            _ => None,
-        })
-        .last()
 }
