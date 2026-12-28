@@ -89,6 +89,30 @@ function __hover(ids, word, other) {
   return { text: leaf.textContent, on_word: onWord, on_other: leaf.style.cursor || "" };
 }
 
+// The pointer moves onto the word `word` where the elements `ids` first
+// write it, then leaves that element for another of them that writes
+// `other`, as a browser has it: `mouseout` at the element left, then a
+// `mousemove` on the next. What a reader sees of the pointer over the
+// first element before and after it leaves (`""` where the page leaves
+// it as it is): `{ on_word, after_leaving }`, or null where no other
+// element writes `other`.
+function __leave(ids, word, other) {
+  var leaves = [].concat.apply([], ids.map(function (id) {
+    var el = document.getElementById(id);
+    return [el].concat(el.all());
+  })).filter(function (e) { return e.childNodes.length === 0; });
+  var first = leaves.filter(function (e) { return e.textContent.indexOf(word) >= 0; })[0];
+  var next = leaves.filter(function (e) {
+    return e !== first && e.textContent.indexOf(other) >= 0;
+  })[0];
+  if (!first || !next) { return null; }
+  __pointAt(first, first.textContent.indexOf(word) + Math.floor(word.length / 2), "mousemove");
+  var onWord = first.style.cursor || "";
+  __fire(first, "mouseout", { relatedTarget: next });
+  __pointAt(next, next.textContent.indexOf(other), "mousemove");
+  return { on_word: onWord, after_leaving: first.style.cursor || "" };
+}
+
 // The first row that opens (one with the class `opens`) in the element
 // `id` and what is drawn in it, with its key: `{ row, key }`, or null
 // where it has none.

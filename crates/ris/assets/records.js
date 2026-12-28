@@ -118,12 +118,19 @@ function idAt(text, offset) {
 
   // Each move sets the cursor of the element the pointer is on from that
   // move alone: the hand where the point is on an id, the element's own
-  // cursor where it is not. An element left with the hand is set again
-  // by the next move onto it, so the hand shows only where a click opens.
+  // cursor where it is not. The element the pointer leaves is given its
+  // own cursor back, so no element keeps the hand, nor passes it to the
+  // elements inside it, once the pointer is off it: the hand shows only
+  // where a click opens.
   document.addEventListener("mousemove", function (event) {
     // Mutable by interface: `CSSStyleDeclaration.cursor` is where a page
     // sets the pointer's cursor, and it is set only on an element.
     event.target.style.cursor = idUnder(event) === null ? "" : "pointer";
+  }, true);
+  document.addEventListener("mouseout", function (event) {
+    // Mutable by interface: `CSSStyleDeclaration.cursor` is where a page
+    // sets the pointer's cursor, and it is set only on an element.
+    event.target.style.cursor = "";
   }, true);
   byId("record-close").addEventListener("click", function () { asks += 1; show(null, null); });
   // Escape closes the pane before anything below it takes the key, so

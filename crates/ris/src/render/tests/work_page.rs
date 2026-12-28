@@ -3739,6 +3739,24 @@ fn the_pointer_over_an_id_shows_the_hand_and_asks_for_nothing() {
     assert_eq!(record(&page)["hidden"], true);
 }
 
+/// An element given the hand keeps it no longer once the pointer leaves
+/// it for another element, so the hand is not left on it, nor on what
+/// is inside it, where a click opens nothing.
+#[test]
+fn an_element_the_pointer_leaves_keeps_no_hand() {
+    let page = open_naming();
+    page.act("__tabClick('backlog');");
+    let seen = read(
+        &page,
+        &format!(
+            "JSON.stringify(__leave({}, \"M-1\", \"I-6\"))",
+            json!(BACKLOG_DRAWN)
+        ),
+    );
+    assert_eq!(seen["on_word"], "pointer", "{seen}");
+    assert_eq!(seen["after_leaving"], "", "{seen}");
+}
+
 /// Escape and the pane's button close it, and a click on another id
 /// shows that record in its place. Escape with the pane closed is left
 /// to what listens below it.
