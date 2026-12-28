@@ -447,6 +447,32 @@ fn write(dir: &Path, file: &str, text: &str) {
     std::fs::write(dir.join(file), text).expect("the file is written");
 }
 
+/// A worktree whose index another git holds locked, as a `git status`
+/// refreshing it does, is not put back, and what is said is git's words
+/// about the lock; once the lock is let go, it is.
+#[test]
+fn a_worktree_whose_index_is_locked_is_not_put_back() {
+    let dir = repository("locked");
+    write(&dir, "a.txt", "one\n");
+    ok(&dir, &["add", "--all"]);
+    ok(&dir, &["commit", "-q", "-m", "base"]);
+    ok(&dir, &["branch", "phase"]);
+    write(&dir, "a.txt", "changed\n");
+    let lock = dir.join(".git/index.lock");
+    std::fs::write(&lock, "").expect("the lock is taken");
+
+    let refused = put_back(&dir, "phase").expect_err("a locked index stops the reset");
+    assert!(refused.contains("index.lock"), "{refused}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("a.txt")).expect("a.txt is there"),
+        "changed\n"
+    );
+    std::fs::remove_file(&lock).expect("the lock is let go");
+    put_back(&dir, "phase").expect("the worktree is put back");
+    assert_eq!(ok(&dir, &["status", "--porcelain"]), "");
+    std::fs::remove_dir_all(&dir).expect("the test's directory is removed");
+}
+
 /// The files a checkpoint changes are those of the seat's commits and of
 /// its worktree since its branch left the phase branch, and none the
 /// phase branch moved on by since. Put back, the worktree is on the

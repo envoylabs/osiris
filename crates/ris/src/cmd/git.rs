@@ -12,7 +12,7 @@ pub(super) use ris::git::{
 };
 
 pub(super) fn tracked_changes(dir: &Path) -> Result<String, String> {
-    git(dir, &["status", "--porcelain", "--untracked-files=no"])
+    ris::git::status(dir, &["--untracked-files=no"])
 }
 
 /// The rules files (`ris::adapter::rules_files`, from the top of the

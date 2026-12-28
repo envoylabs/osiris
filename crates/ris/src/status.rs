@@ -804,7 +804,9 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                 _ => (None, None),
             };
             let uncommitted = worktree.as_ref().and_then(|w| {
-                git(&w.path, &["status", "--porcelain"]).map(|s| s.lines().count() as u32)
+                crate::git::status(&w.path, &[])
+                    .ok()
+                    .map(|s| s.lines().count() as u32)
             });
             let paused = l.state.paused.contains(&AgentName(name.clone()));
             let usage = crate::usage_windows::latest(&p.root, name);

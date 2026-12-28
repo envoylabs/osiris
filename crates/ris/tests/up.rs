@@ -1626,19 +1626,24 @@ fn a_limit_too_far_off_passes_the_item_on_to_a_seat_that_builds_on_its_checkpoin
     assert!(shown.starts_with("I-1 ready "), "{shown}");
     assert!(shown.contains("\n  passed on: from rook at "), "{shown}");
 
-    // rook holds nothing, and its worktree is on the phase branch with
-    // nothing of the work in it.
-    let rook_tree = rig.repo.with_file_name("repo-rook");
-    assert_eq!(git(&rook_tree, &["status", "--porcelain"]), "");
-    assert_eq!(
-        git(&rook_tree, &["rev-parse", "HEAD"]),
-        git(&rig.repo, &["rev-parse", "phase/P-1"])
-    );
+    // rook holds nothing, its handoff says its worktree was put back (or
+    // git's words where it was not), and the worktree is on the phase
+    // branch with nothing of the work in it.
     let inbox = rig.ok(Some("rook"), &["inbox"]);
     assert!(inbox.contains("holding nothing"), "{inbox}");
     assert!(
         inbox.contains("I-1 was returned to ready when your run stopped on its usage limit"),
         "{inbox}"
+    );
+    assert!(
+        inbox.contains("Your worktree was put back on phase/P-1, holding nothing of it."),
+        "{inbox}"
+    );
+    let rook_tree = rig.repo.with_file_name("repo-rook");
+    assert_eq!(git(&rook_tree, &["status", "--porcelain"]), "");
+    assert_eq!(
+        git(&rook_tree, &["rev-parse", "HEAD"]),
+        git(&rig.repo, &["rev-parse", "phase/P-1"])
     );
 
     // heron claims it, is given the note, and builds on the checkpoint.

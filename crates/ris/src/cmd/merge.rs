@@ -645,10 +645,10 @@ fn merge_left_unrecorded(log: &[&Structure], item: ItemId, commit: &str) -> bool
 }
 
 /// What git reports of the worktree of `dir` that its HEAD does not
-/// hold: `git status --porcelain`, a line for each tracked file changed,
+/// hold (`ris::git::status`): a line for each tracked file changed,
 /// staged or not, and each untracked file git does not ignore.
 pub(super) fn worktree_status(dir: &Path) -> Result<String, CliError> {
-    git(dir, &["status", "--porcelain", "--untracked-files=all"]).map_err(CliError::Other)
+    ris::git::status(dir, &["--untracked-files=all"]).map_err(CliError::Other)
 }
 
 /// When a worktree was looked at for files its commit does not hold.

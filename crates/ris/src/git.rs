@@ -59,6 +59,30 @@ pub fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     git_given(dir, args, &[])
 }
 
+/// What git reports of the worktree at `dir` that its HEAD does not
+/// hold, as `git status --porcelain` gives it with `args` after (which
+/// untracked files to list): the one way ris reads a worktree's state.
+/// It writes nothing, so it takes no lock that a git resetting or
+/// committing in the same worktree at the same time would fail on, as
+/// putting a worktree back does while another seat's start reads every
+/// worktree (`crate::status::seats`). git-status(1), section BACKGROUND
+/// REFRESH, git 2.50.1, read 2026-12-28: "By default, git status will
+/// automatically refresh the index, updating the cached stat
+/// information from the working tree and writing out the result. [...]
+/// When status is run in the background, the lock held during the write
+/// may conflict with other simultaneous processes, causing them to fail.
+/// Scripts running status in the background should consider using git
+/// --no-optional-locks status". git(1), OPTIONS, same date:
+/// "--no-optional-locks: Do not perform optional operations that require
+/// locks."
+pub fn status(dir: &Path, args: &[&str]) -> Result<String, String> {
+    let all: Vec<&str> = ["--no-optional-locks", "status", "--porcelain"]
+        .into_iter()
+        .chain(args.iter().copied())
+        .collect();
+    git(dir, &all)
+}
+
 /// [`git`], with each of `given` set in git's environment: the one
 /// place git's stdout becomes text, trimmed, with what is not UTF-8
 /// replaced.

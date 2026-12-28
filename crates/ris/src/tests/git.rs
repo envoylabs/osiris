@@ -1,4 +1,4 @@
-use super::{git, head, is_repository, lines_changed, numstat};
+use super::{git, head, is_repository, lines_changed, numstat, status};
 use ris_core::primitives::MergedLines;
 
 use crate::git_identity as identity;
@@ -62,5 +62,37 @@ fn a_commit_s_lines_are_counted_against_its_parent() {
             removed: 1
         })
     );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Reading a worktree's state writes nothing to its index, so it holds
+/// no lock another git could fail on, where a plain `git status` in the
+/// same worktree writes out the stat information it refreshed. A
+/// tracked file's time is moved back, so the index's cached stat
+/// information no longer matches it and a refresh has something to
+/// write.
+#[test]
+fn reading_a_worktree_s_state_leaves_its_index_unwritten() {
+    let dir = crate::scratch::dir("git-status-no-lock");
+    let run = |args: &[&str]| git(&dir, args);
+    crate::git_apart::repository(run);
+    run(&["config", "user.name", identity::NAME]).unwrap();
+    run(&["config", "user.email", identity::EMAIL]).unwrap();
+    std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+    run(&["add", "a.txt"]).unwrap();
+    run(&["commit", "--no-gpg-sign", "-q", "-m", "base"]).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(dir.join("a.txt"))
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000))
+        .unwrap();
+    let index = || std::fs::read(dir.join(".git/index")).unwrap();
+    let before = index();
+
+    assert_eq!(status(&dir, &[]), Ok(String::new()));
+    assert_eq!(index(), before, "reading the state wrote the index");
+    assert_eq!(run(&["status", "--porcelain"]), Ok(String::new()));
+    assert_ne!(index(), before, "a plain git status refreshes the index");
     std::fs::remove_dir_all(dir).unwrap();
 }
