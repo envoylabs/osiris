@@ -28,6 +28,7 @@ fn the_document_is_built_again_when_what_is_seen_moves_or_it_is_stale() {
     let seen = Signal {
         log: log(4),
         outputs: vec![("heron".to_owned(), 100)],
+        supervised: true,
     };
     assert!(!due(Some(&seen), &seen.clone(), Duration::from_secs(1)));
     assert!(due(Some(&seen), &seen.clone(), STALE));
@@ -46,6 +47,12 @@ fn the_document_is_built_again_when_what_is_seen_moves_or_it_is_stale() {
         ..seen.clone()
     };
     assert!(due(Some(&seen), &another, Duration::from_secs(1)));
+    // A supervisor that ends, with no record or with one, moves it too.
+    let ended = Signal {
+        supervised: false,
+        ..seen.clone()
+    };
+    assert!(due(Some(&seen), &ended, Duration::from_secs(1)));
 }
 
 #[test]

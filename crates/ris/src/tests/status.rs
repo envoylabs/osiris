@@ -2047,6 +2047,109 @@ fn the_supervisor_s_line_names_what_waits_in_a_seat_s_queue() {
     assert_eq!(line(true, true), "supervisor: running; it starts the seats");
 }
 
+/// The supervisor's state is one of three. Alive, it is up, whatever
+/// else is so. Down, it is at fault where a seat is due or has something
+/// in its queue, where the latest to hold the lock ended with no record,
+/// and where its end is recorded as an error; and otherwise down with
+/// nothing for it to do: after ending with nothing left, after a
+/// recorded hand-over, and where none was ever started.
+#[test]
+fn the_supervisor_s_state_is_up_down_or_fault() {
+    use ris_core::primitives::ErrorKind;
+    let down = |due, queued: &[&str], run: Option<Option<SupervisorEnd>>| Supervisor {
+        alive: false,
+        due,
+        queued: queued
+            .iter()
+            .map(|seat| Queued {
+                seat: (*seat).to_owned(),
+                queue: vec!["I-3".to_owned()],
+            })
+            .collect(),
+        last_end: run.flatten(),
+        latest_run: run.map(|end| SupervisorRun {
+            started: 4,
+            end,
+            said: Vec::new(),
+        }),
+    };
+    let nothing_left = Some(Some(SupervisorEnd::NothingLeft));
+    let state = |s: Supervisor| supervisor_state(&s);
+
+    assert_eq!(
+        state(Supervisor {
+            alive: true,
+            ..down(true, &["rook"], None)
+        }),
+        SupervisorState::Up
+    );
+
+    assert_eq!(state(down(false, &[], nothing_left)), SupervisorState::Down);
+    assert_eq!(
+        state(down(false, &[], Some(Some(SupervisorEnd::HandedOver)))),
+        SupervisorState::Down
+    );
+    assert_eq!(
+        state(down(false, &[], Some(Some(SupervisorEnd::AnotherAlive)))),
+        SupervisorState::Down
+    );
+    assert_eq!(state(down(false, &[], None)), SupervisorState::Down);
+
+    // Work waits for it, however it ended.
+    assert_eq!(state(down(true, &[], nothing_left)), SupervisorState::Fault);
+    assert_eq!(
+        state(down(false, &["rook"], nothing_left)),
+        SupervisorState::Fault
+    );
+    assert_eq!(
+        state(down(true, &[], Some(Some(SupervisorEnd::HandedOver)))),
+        SupervisorState::Fault
+    );
+    // It ended in a failure, with nothing waiting.
+    assert_eq!(state(down(false, &[], Some(None))), SupervisorState::Fault);
+    assert_eq!(
+        state(down(
+            false,
+            &[],
+            Some(Some(SupervisorEnd::Error(ErrorKind::Store)))
+        )),
+        SupervisorState::Fault
+    );
+    // An end recorded with no start in the log counts as the latest.
+    assert_eq!(
+        state(Supervisor {
+            latest_run: None,
+            ..down(
+                false,
+                &[],
+                Some(Some(SupervisorEnd::Error(ErrorKind::Store)))
+            )
+        }),
+        SupervisorState::Fault
+    );
+}
+
+/// What a page marks of the supervisor is its state and the line `ris
+/// status` prints of it, next step and all.
+#[test]
+fn the_supervisor_s_mark_carries_its_state_and_its_line() {
+    let s = Supervisor {
+        alive: false,
+        due: true,
+        queued: Vec::new(),
+        last_end: None,
+        latest_run: None,
+    };
+    let mark = supervisor_mark(&s);
+    assert_eq!(mark.state, SupervisorState::Fault);
+    assert_eq!(mark.line, supervisor_line(&s));
+    assert!(mark.line.ends_with("next: `ris up` brings it back"));
+    assert_eq!(
+        serde_json::to_value(&mark).unwrap()["state"],
+        serde_json::json!("fault")
+    );
+}
+
 /// A seat's latest run is dated from its `run_started` and its
 /// `run_stopped`, and carries the whole of the last thing the seat said,
 /// over every line of it, where the run has stopped; while it runs there

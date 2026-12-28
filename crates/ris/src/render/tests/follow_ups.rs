@@ -228,7 +228,8 @@ fn the_summary_and_the_progress_document_count_the_follow_ups_waiting() {
             never_run(l, seats),
             Styling::PLAIN,
         );
-        let progress = progress(l, &[], Vec::new(), false, &[], 7);
+        let supervisor = never_run(l, seats).supervisor;
+        let progress = progress(l, &[], Vec::new(), false, &[], &supervisor, 7);
         (
             out.json["phase_state"]["follow_ups"].as_u64().unwrap(),
             progress.phase_state.unwrap().follow_ups,

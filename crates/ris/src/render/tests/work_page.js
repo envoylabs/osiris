@@ -117,6 +117,19 @@ function __clickInRow(id, word) {
   return __pointIn([at.row], word, "click") ? at.key : null;
 }
 
+// What a reader sees of the supervisor's mark in the bar, and what one
+// who does not see it is told: `{ hidden, class, shape, label, title }`.
+function __supervisor() {
+  var mark = document.getElementById("supervisor");
+  return JSON.stringify({
+    hidden: Boolean(mark.hidden),
+    class: mark.className,
+    shape: mark.textContent,
+    label: mark.getAttribute("aria-label"),
+    title: mark.title
+  });
+}
+
 // What a reader sees of the pane that shows the record an id refers to.
 function __record() {
   return JSON.stringify({

@@ -6517,6 +6517,10 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "supervisor": {
+          "$ref": "#/$defs/SupervisorMark",
+          "description": "Where the supervisor, which starts the seats, stands, as the\nwindow's bar marks it."
         }
       },
       "required": [
@@ -6526,6 +6530,7 @@
         "items",
         "graph",
         "seats",
+        "supervisor",
         "decisions",
         "failed_checks",
         "events",
@@ -12228,6 +12233,24 @@
         }
       ]
     },
+    "SupervisorMark": {
+      "description": "The supervisor as a page marks it: worked out from what `ris status`\ngives as `supervisor` (`crate::status::supervisor_mark`).",
+      "properties": {
+        "line": {
+          "description": "What `ris status` prints of the supervisor, with the next step\nwhere it is down; more than one line where there is more to say.",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/SupervisorState",
+          "description": "`up` while it is alive; `down` where it is not and nothing waits\nfor it; `fault` where it is not and a seat is due or has\nsomething in its queue, or it ended with no record or with an\nerror."
+        }
+      },
+      "required": [
+        "state",
+        "line"
+      ],
+      "type": "object"
+    },
     "SupervisorRun": {
       "properties": {
         "end": {
@@ -12261,6 +12284,26 @@
         "said"
       ],
       "type": "object"
+    },
+    "SupervisorState": {
+      "description": "The supervisor's state as one of three, which the window's bar marks\n(`crates/ris/assets/work.html`).",
+      "oneOf": [
+        {
+          "const": "up",
+          "description": "It is alive, and starts the seats.",
+          "type": "string"
+        },
+        {
+          "const": "down",
+          "description": "It is not alive and nothing waits for it: no seat is due or has\nanything in its queue, and it did not end in a failure.",
+          "type": "string"
+        },
+        {
+          "const": "fault",
+          "description": "It is not alive, and either work waits for it (a seat is due, or\nhas something in its queue) or it ended in a failure: with no\nrecord, or with an error recorded.",
+          "type": "string"
+        }
+      ]
     },
     "TakenDecision": {
       "description": "A decision taken, with its case: what `ris eli5 --json` gives for it,\nand when it was taken.",

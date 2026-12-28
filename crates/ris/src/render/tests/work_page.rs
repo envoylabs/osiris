@@ -32,10 +32,17 @@ const METRICS_HELPERS: &str = include_str!("metrics_page.js");
 const HELPERS: &str = include_str!("work_page.js");
 
 /// The following script's stand-in: it keeps what each view hands it,
-/// by the path the view asks at. Also a count of the map's drawings,
+/// by the path the view asks at, and where two parts of the page ask at
+/// one path (the Progress view and the bar), a document handed over
+/// there reaches both. Also a count of the map's drawings,
 /// kept from when `__counted` is called.
 const FOLLOW: &str = "var __follows = {};\n\
-                      function follow(asks, draw, every) { __follows[asks] = draw; }\n\
+                      function follow(asks, draw, every) {\n\
+                        var before = __follows[asks];\n\
+                        __follows[asks] = before\n\
+                          ? function (doc) { before(doc); draw(doc); }\n\
+                          : draw;\n\
+                      }\n\
                       var __draws = 0;\n\
                       function __counted() {\n\
                         var show = window.showMap;\n\
@@ -62,7 +69,9 @@ fn progress(goal: &str) -> Value {
                    "waits_on": [], "audited_by": [], "decisions": [], "messages": []}],
         "graph": {"nodes": [{"id": "I-1", "kind": "item", "state": "ready", "phase": null}],
                   "edges": [], "unlinked": 1},
-        "seats": [], "decisions": [], "failed_checks": [], "events": [],
+        "seats": [],
+        "supervisor": {"state": "up", "line": "supervisor: running; it starts the seats"},
+        "decisions": [], "failed_checks": [], "events": [],
         "built_at": AT, "stale_after_seconds": 60, "look_error": null,
         "config_unreadable": false
     })
@@ -704,6 +713,97 @@ fn the_test_documents_fit_the_schema() {
     fits("decisions", &decisions());
     fits("metrics", &metrics());
     fits("records", &records());
+}
+
+/// The progress document with the supervisor in `state`, said of as
+/// `line`.
+fn supervised(state: &str, line: &str) -> Value {
+    set(
+        &progress("show the work"),
+        "/supervisor",
+        json!({"state": state, "line": line}),
+    )
+}
+
+/// The bar marks where the supervisor stands, as the progress document
+/// gives it: the state as the mark's class, which colours it, a shape
+/// and a label of the state's own, and as its title the line `ris
+/// status` prints, with the next step where it is down. The mark is in
+/// the bar, so it is drawn with the Map view open as with Progress, and
+/// a later document changes it whichever view is shown.
+#[test]
+fn the_bar_marks_where_the_supervisor_stands_in_every_view() {
+    const UP: &str = "supervisor: running; it starts the seats";
+    const DOWN: &str = "supervisor: not running; `ris up` starts it\n  \
+                        last recorded exit: nothing left to do";
+    const FAULT: &str = "supervisor: not running, so no seat will be started or started again\n  \
+                         next: `ris up` brings it back\n  \
+                         supervisor ended with no record";
+    let marked = |class: &str, shape: &str, label: &str, title: &str| {
+        json!({
+            "hidden": false, "class": class, "shape": shape,
+            "label": label, "title": title
+        })
+    };
+    // The mark is the bar's own, outside every view: the stand-in keeps
+    // no element inside another, so the markup is read for it.
+    let bar = between(SHELL, "<nav id=\"bar\"", "</nav>");
+    assert!(bar.contains("<span id=\"supervisor\" role=\"img\"></span>"));
+    let up = marked("up", "\u{25CF}", "supervisor: up", UP);
+    let down = marked(
+        "down",
+        "\u{25CB}",
+        "supervisor: down, with nothing for it to do",
+        DOWN,
+    );
+    let fault = marked("fault", "\u{25B2}", "supervisor: down, at fault", FAULT);
+    let mark = |page: &Page| read(page, "__supervisor()");
+
+    // The first document's state, on the view the page opens on.
+    let page = open(&supervised("up", UP), &first_map(), "");
+    assert_eq!(work(&page)["selected"], json!(["progress"]));
+    assert_eq!(mark(&page), up);
+    // A later document changes the mark.
+    hand(&page, "progress", &supervised("fault", FAULT));
+    assert_eq!(mark(&page), fault);
+
+    // With the Map view open, the mark is drawn as before, and follows
+    // the progress document as it did.
+    page.act("__tabClick('map');");
+    assert_eq!(work(&page)["selected"], json!(["map"]));
+    assert_eq!(work(&page)["hidden"]["progress"], true);
+    assert_eq!(mark(&page), fault);
+    hand(&page, "progress", &supervised("down", DOWN));
+    assert_eq!(mark(&page), down);
+    hand(&page, "progress", &supervised("up", UP));
+    assert_eq!(mark(&page), up);
+
+    // A page opened on the Map view marks its first document's state.
+    for (state, line, drawn) in [("down", DOWN, &down), ("fault", FAULT, &fault)] {
+        let page = open(&supervised(state, line), &first_map(), &at("map"));
+        assert_eq!(work(&page)["selected"], json!(["map"]));
+        assert_eq!(mark(&page), *drawn, "{state}");
+    }
+}
+
+/// Each state's mark has a colour of its own in the bar: the colour of a
+/// seat that is running for up, the quiet colour for down, and the
+/// colour of a seat that has stopped for a fault.
+#[test]
+fn each_state_of_the_supervisor_has_its_colour() {
+    for (state, colour) in [
+        ("up", "--added"),
+        ("down", "--faint"),
+        ("fault", "--deleted"),
+    ] {
+        let rule = format!("#bar #supervisor.{state} {{ color: var({colour}); }}");
+        assert!(SHELL.contains(&rule), "{rule}");
+    }
+    // Those are the colours the Progress view draws a seat in.
+    let progress = super::super::progress::PAGE;
+    assert!(progress.contains("#page .seat .running { color: var(--added); }"));
+    assert!(progress.contains("#page .seat .stopped { color: var(--deleted); }"));
+    assert!(progress.contains("#page .quiet { color: var(--faint); }"));
 }
 
 #[test]

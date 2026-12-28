@@ -42,7 +42,15 @@ fn ran(item: u32, check: &str, passed: bool) -> Command {
 /// summary` is given where no seat's run is alive, held to the schema.
 fn document(l: &Loaded) -> Value {
     let reads = never_run(l, SEATS);
-    let doc = progress(l, &reads.running, reads.seats, reads.reviewed, &[], 0);
+    let doc = progress(
+        l,
+        &reads.running,
+        reads.seats,
+        reads.reviewed,
+        &[],
+        &reads.supervisor,
+        0,
+    );
     let doc = serde_json::to_value(doc).unwrap();
     validate_page("progress", &doc);
     doc

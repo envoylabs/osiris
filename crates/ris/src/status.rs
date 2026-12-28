@@ -1353,24 +1353,18 @@ pub fn supervisor_line(s: &Supervisor) -> String {
         (false, true, []) => format!("{UNSTARTED}\n  next: `ris up` brings it back"),
         (false, false, []) => "supervisor: not running; `ris up` starts it".to_owned(),
     };
-    let reason = match &s.latest_run {
-        Some(SupervisorRun {
-            end: None, said, ..
-        }) => {
+    match ending(s) {
+        Ending::None => line,
+        Ending::Unrecorded(said) => {
             let printed: String = said.iter().map(|l| format!("\n    {l}")).collect();
             let heading = if said.is_empty() {
                 ""
             } else {
                 "; it printed last:"
             };
-            return format!("{line}\n  supervisor ended with no record{heading}{printed}");
+            format!("{line}\n  supervisor ended with no record{heading}{printed}")
         }
-        Some(run) => run.end,
-        None => s.last_end,
-    };
-    match reason {
-        None => line,
-        Some(reason) => {
+        Ending::Recorded(reason) => {
             let why = match reason {
                 SupervisorEnd::NothingLeft => "nothing left to do".to_owned(),
                 SupervisorEnd::AnotherAlive => "another supervisor was alive".to_owned(),
@@ -1383,6 +1377,73 @@ pub fn supervisor_line(s: &Supervisor) -> String {
             };
             format!("{line}\n  last recorded exit: {why}")
         }
+    }
+}
+
+/// How a supervisor that is down last ended, as [`Supervisor`] holds it.
+enum Ending<'a> {
+    /// The log records no supervisor's start and none's end.
+    None,
+    /// The latest supervisor to hold the lock ended with no record: the
+    /// lines it printed last (`SupervisorRun::said`).
+    Unrecorded(&'a [String]),
+    /// The end recorded: the latest lock owner's own, or, where the log
+    /// records no start, the latest recorded.
+    Recorded(SupervisorEnd),
+}
+
+/// How the supervisor `s`, which is down, last ended. One that is alive
+/// has no end (`Ending::None`), as [`supervisor`] fills it.
+fn ending(s: &Supervisor) -> Ending<'_> {
+    match &s.latest_run {
+        Some(SupervisorRun {
+            end: None, said, ..
+        }) => Ending::Unrecorded(said),
+        Some(SupervisorRun { end: Some(end), .. }) => Ending::Recorded(*end),
+        None => s.last_end.map_or(Ending::None, Ending::Recorded),
+    }
+}
+
+/// The supervisor's state as one of three, which the window's bar marks
+/// (`crates/ris/assets/work.html`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SupervisorState {
+    /// It is alive, and starts the seats.
+    Up,
+    /// It is not alive and nothing waits for it: no seat is due or has
+    /// anything in its queue, and it did not end in a failure.
+    Down,
+    /// It is not alive, and either work waits for it (a seat is due, or
+    /// has something in its queue) or it ended in a failure: with no
+    /// record, or with an error recorded.
+    Fault,
+}
+
+/// Which of the three states the supervisor `s` is in: the one place
+/// that decides it, from the fields of `s` alone. One that is down with
+/// nothing waiting for it is [`SupervisorState::Down`] however its end
+/// was recorded, an error apart (nothing left, another alive, a
+/// hand-over, or no supervisor ever started): it leaves nothing undone.
+pub fn supervisor_state(s: &Supervisor) -> SupervisorState {
+    if s.alive {
+        return SupervisorState::Up;
+    }
+    let waits = s.due || !s.queued.is_empty();
+    match ending(s) {
+        _ if waits => SupervisorState::Fault,
+        Ending::Unrecorded(_) | Ending::Recorded(SupervisorEnd::Error(_)) => SupervisorState::Fault,
+        Ending::None | Ending::Recorded(_) => SupervisorState::Down,
+    }
+}
+
+/// The supervisor `s` as a page marks it: its state
+/// ([`supervisor_state`]) and what `ris status` says of it
+/// ([`supervisor_line`]).
+pub fn supervisor_mark(s: &Supervisor) -> crate::schema::SupervisorMark {
+    crate::schema::SupervisorMark {
+        state: supervisor_state(s),
+        line: supervisor_line(s),
     }
 }
 

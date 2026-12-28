@@ -935,7 +935,14 @@ page of its own. The bar at the top moves between
 the views (click one, or press the left or right arrow, wherever you
 are on the page but in a field or in a box the arrow scrolls sideways,
 such as a diff with a long line), and the page's address keeps which is
-shown. The
+shown. Beside the views, on every one of them, the bar marks where the
+supervisor stands, which is what starts the seats: a filled circle in
+the colour of a running seat while it is up; an open circle, in the
+quiet colour, while it is down and nothing waits for it; and a
+triangle, in the colour of a stopped seat, while it is down and a seat
+is due or has work in its queue, or it ended with no record or with an
+error. Rest the pointer on the mark for the line `ris status` prints of
+the supervisor, with `ris up` as the next step where it is down. The
 map is drawn again when a merge moves the phase's branch or an auditor
 records a risk judgement, and for nothing else; a redraw keeps your
 place where the new map still has it: the file picked and where its

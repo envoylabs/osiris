@@ -108,7 +108,15 @@ fn the_evidence_held_is_that_of_the_failed_runs_the_progress_view_lists() {
         retire(3, "not wanted"),
     ]);
     let reads = never_run(&l, &[]);
-    let doc = progress(&l, &reads.running, reads.seats, reads.reviewed, &[], 0);
+    let doc = progress(
+        &l,
+        &reads.running,
+        reads.seats,
+        reads.reviewed,
+        &[],
+        &reads.supervisor,
+        0,
+    );
     let listed: Vec<EvidenceId> = doc
         .failed_checks
         .iter()

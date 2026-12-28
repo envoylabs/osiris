@@ -2148,6 +2148,9 @@ pub struct Progress {
     pub graph: Graph,
     /// Every seat, as `ris summary` gives it.
     pub seats: Vec<SummarySeat>,
+    /// Where the supervisor, which starts the seats, stands, as the
+    /// window's bar marks it.
+    pub supervisor: SupervisorMark,
     /// The open substantive decisions of every phase, which wait on the
     /// person: what `ris decide` walks.
     pub decisions: Vec<Decision>,
@@ -2175,6 +2178,20 @@ pub struct Progress {
     /// the seats are as the last one that parsed gives them. False
     /// outside a window that follows the work.
     pub config_unreadable: bool,
+}
+
+/// The supervisor as a page marks it: worked out from what `ris status`
+/// gives as `supervisor` (`crate::status::supervisor_mark`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct SupervisorMark {
+    /// `up` while it is alive; `down` where it is not and nothing waits
+    /// for it; `fault` where it is not and a seat is due or has
+    /// something in its queue, or it ended with no record or with an
+    /// error.
+    pub state: crate::status::SupervisorState,
+    /// What `ris status` prints of the supervisor, with the next step
+    /// where it is down; more than one line where there is more to say.
+    pub line: String,
 }
 
 /// An item as the progress page lists it.

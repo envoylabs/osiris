@@ -155,6 +155,7 @@ fn first() -> Value {
         "built_at": AT,
         "stale_after_seconds": STALE_AFTER.as_secs(),
         "look_error": null,
+        "supervisor": {"state": "up", "line": "supervisor: running; it starts the seats"},
         "config_unreadable": false
     })
 }
@@ -210,6 +211,7 @@ fn between_phases() -> Value {
         "built_at": AT,
         "stale_after_seconds": STALE_AFTER.as_secs(),
         "look_error": null,
+        "supervisor": {"state": "up", "line": "supervisor: running; it starts the seats"},
         "config_unreadable": false
     })
 }

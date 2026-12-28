@@ -1711,6 +1711,16 @@ disagree.
   its closing message marked as its own words, its `faults` and each
   item of `in_hand`, and an item's row on its `decisions` and
   `messages`, each a row that opens in its turn.
+- `supervisor` is where the supervisor, which starts the seats, stands,
+  worked out from what `ris status --json` gives as `supervisor`:
+  `state`, one of `up` (it is alive), `down` (it is not alive and
+  nothing waits for it: no seat is due or has anything in its queue,
+  and it did not end in a failure) and `fault` (it is not alive, and a
+  seat is due or has something in its queue, or the latest supervisor
+  ended with no record, or its end is recorded as an error); and
+  `line`, what `ris status` prints of the supervisor, with the next
+  step where it is down. The window's bar draws its mark from the two,
+  whichever view is shown, and decides nothing of the state itself.
 - `decisions` are the open substantive decisions of every phase, which
   wait on the person.
 - `failed_checks` are the failed runs of checks on the open phase's
