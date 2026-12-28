@@ -228,6 +228,7 @@ fn standing_of(
         merged_since: done.map(|(_, _, n)| n),
         skipped,
         off: false,
+        off_from: schema::OffFrom::Configuration,
     }
 }
 
@@ -320,6 +321,113 @@ fn a_log_folded_again_keeps_the_reviews_its_project_asks_for() {
     assert_eq!(
         after(l, [add("more", Tag::Open)]).reviews,
         vec![ReviewKind::Code]
+    );
+}
+
+/// P-1 closed as `ris phase close` closes it, from `l`: the kinds the
+/// configuration asks of it recorded, then those in `skip` gone without.
+fn closed(l: Loaded, skip: &[ReviewKind]) -> Loaded {
+    let asked = asked_by_configuration(&l);
+    after(
+        l,
+        [
+            Command::AskReviews { kinds: asked },
+            Command::SkipReviews {
+                kinds: skip.to_vec(),
+            },
+            Command::PhaseClose,
+        ],
+    )
+}
+
+/// `l` loaded again with a configuration that asks for `reviews`, its
+/// spot check with `scope`.
+fn read_with(l: &Loaded, scope: SpotScope, reviews: &[ReviewKind]) -> Loaded {
+    let seq = l.log.last().expect("written").seq;
+    l.as_at(seq, scope)
+        .expect("folds")
+        .wanting(reviews.to_vec())
+}
+
+fn offs(standing: &[schema::KindReview]) -> Vec<(ReviewKind, bool, schema::OffFrom)> {
+    standing
+        .iter()
+        .map(|r| (r.kind, r.off, r.off_from))
+        .collect()
+}
+
+#[test]
+fn a_closed_phase_is_read_by_the_reviews_its_close_was_asked_for_and_not_by_a_later_configuration()
+{
+    use schema::OffFrom::Close;
+    let simplify_and_security = [ReviewKind::Simplify, ReviewKind::Security];
+
+    // P-1 closes while the configuration leaves out the code review and
+    // turns the spot check off; it goes without the other two.
+    let at_close = phase_with(SpotScope::Off, 1).wanting(simplify_and_security.to_vec());
+    assert_eq!(
+        asked_by_configuration(&at_close),
+        simplify_and_security.to_vec()
+    );
+    let l = closed(at_close, &simplify_and_security);
+
+    // Read with a configuration that asks for all three and the spot
+    // check, the code review and the spot check were off all the same.
+    let now = read_with(&l, SpotScope::Codebase, &ReviewKind::ALL);
+    let rows = standing(&now, P1);
+    assert_eq!(
+        offs(&rows),
+        vec![
+            (ReviewKind::Code, true, Close),
+            (ReviewKind::Simplify, false, Close),
+            (ReviewKind::Security, false, Close),
+        ]
+    );
+    assert_eq!(
+        line(&rows),
+        "reviews: code review: turned off in the configuration at the close; \
+         simplify pass: skipped at the close; security review: skipped at the close"
+    );
+    let spot = spot_check(&now, P1);
+    assert_eq!((spot.off, spot.off_from), (true, Close));
+
+    // The other way: a phase closed asking for all three and the spot
+    // check is not read as having had one off once a later configuration
+    // leaves it out.
+    let l = closed(phase_with(SpotScope::Codebase, 1), &ReviewKind::ALL);
+    let now = read_with(&l, SpotScope::Off, &[ReviewKind::Security]);
+    assert!(standing(&now, P1).iter().all(|r| !r.off));
+    assert!(!spot_check(&now, P1).off);
+}
+
+#[test]
+fn a_phase_whose_close_recorded_no_kinds_is_read_by_the_configuration_of_today_and_says_so() {
+    use schema::OffFrom::{Configuration, ConfigurationAfterClose};
+    // Open, the reading is the configuration's, as the close will record.
+    let open = phase_with(SpotScope::Off, 1).wanting(vec![ReviewKind::Security]);
+    assert_eq!(
+        offs(&standing(&open, P1)),
+        vec![
+            (ReviewKind::Code, true, Configuration),
+            (ReviewKind::Simplify, true, Configuration),
+            (ReviewKind::Security, false, Configuration),
+        ]
+    );
+
+    // Closed by a ris that recorded nothing of what it asked.
+    let l = after(open, [Command::PhaseClose]);
+    let standing = standing(&l, P1);
+    assert_eq!(
+        offs(&standing),
+        vec![
+            (ReviewKind::Code, true, ConfigurationAfterClose),
+            (ReviewKind::Simplify, true, ConfigurationAfterClose),
+            (ReviewKind::Security, false, ConfigurationAfterClose),
+        ]
+    );
+    assert_eq!(
+        lines(&standing)[0],
+        "code review: turned off in the configuration as it reads now; the close recorded none"
     );
 }
 

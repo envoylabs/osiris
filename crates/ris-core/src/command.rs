@@ -597,6 +597,12 @@ pub enum Command {
     SkipReviews {
         kinds: Vec<ReviewKind>,
     },
+    /// The open phase is about to close, and the configuration asks of
+    /// it a review of each of `kinds`. The shell runs it only inside the
+    /// person's close, just before the close itself.
+    AskReviews {
+        kinds: Vec<ReviewKind>,
+    },
     /// Pause seats: each goes as far as `at` says, and its next claim or
     /// audit is refused until it is resumed. The person's only.
     Pause {
@@ -750,6 +756,7 @@ impl Command {
             Self::LeapNothingWrong { .. } => CommandKind::LeapNothingWrong,
             Self::RecordReview { .. } => CommandKind::RecordReview,
             Self::SkipReviews { .. } => CommandKind::SkipReviews,
+            Self::AskReviews { .. } => CommandKind::AskReviews,
             Self::RaiseAction { .. } => CommandKind::RaiseAction,
             Self::ActionDone { .. } => CommandKind::ActionDone,
             Self::SetActionCheck { .. } => CommandKind::SetActionCheck,
@@ -1475,6 +1482,14 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
                 .iter()
                 .map(|kind| Effect::new(Structure::ReviewSkipped { phase, kind: *kind }))
                 .collect())
+        }
+
+        Command::AskReviews { kinds } => {
+            let phase = state.require_open_phase()?.id;
+            Ok(vec![Effect::new(Structure::ReviewsAsked {
+                phase,
+                kinds: kinds.clone(),
+            })])
         }
 
         Command::RaiseAction {

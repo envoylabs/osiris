@@ -1642,7 +1642,7 @@ failed checks:
   I-4 lint failed (E-<hash>)
 audited: 1 of 2 done or merged
 messages: 1
-log: 75 events, head <hash>
+log: 76 events, head <hash>
 report: <hash>
 previous report: <hash>
 closing merge: none needed; the phase's work is already on main
@@ -1723,7 +1723,7 @@ $ ris --json report
     ],
     "log": {
       "head": "<hash>",
-      "len": 75
+      "len": 76
     },
     "mechanical": [
       {

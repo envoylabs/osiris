@@ -587,6 +587,16 @@ pub enum Structure {
         phase: PhaseId,
         kind: ReviewKind,
     },
+    /// The kinds of review the project's configuration asked of the
+    /// phase when the person closed it, the spot check among them where
+    /// its scope was not off. A kind left out was turned off then.
+    /// Written with the close, before it, so that a closed phase's
+    /// reviews are read from what its close was held to and not from
+    /// the configuration as it reads later.
+    ReviewsAsked {
+        phase: PhaseId,
+        kinds: Vec<ReviewKind>,
+    },
     DecisionRaised {
         decision: DecisionId,
         class: DecisionClass,

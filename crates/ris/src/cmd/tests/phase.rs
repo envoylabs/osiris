@@ -419,7 +419,8 @@ fn an_open_a_review_and_a_close_carry_what_they_appended() {
     own::stopped_having_appended(reviewed, &["phase_reviewed"]);
 
     // Each of the three reviews is recorded, so the close goes without
-    // the spot check alone, and records that in one event.
+    // the spot check alone. Its first write is the kinds the
+    // configuration asks of the phase, in one event.
     let p = own::project("phase-close-appended");
     own::open(&p, "the work");
     for kind in ReviewKind::ALL {
@@ -433,9 +434,9 @@ fn an_open_a_review_and_a_close_carry_what_they_appended() {
             },
         );
     }
-    own::newer_writes_after(&p, "review_skipped");
+    own::newer_writes_after(&p, "reviews_asked");
     let closed = super::close(&p, true, &[], true, None, ris::style::Styling::PLAIN);
-    own::stopped_having_appended(closed, &["review_skipped"]);
+    own::stopped_having_appended(closed, &["reviews_asked"]);
 }
 
 /// The closing checks run as the person, outside any sandbox, so they

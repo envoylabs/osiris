@@ -123,6 +123,10 @@ pub struct State {
     /// skipped them at its close.
     #[serde(default)]
     pub skipped_reviews: Map<crate::ids::PhaseId, Vec<crate::primitives::ReviewKind>>,
+    /// The kinds of review the configuration asked of each phase when it
+    /// closed. A phase closed before ris recorded them has none here.
+    #[serde(default)]
+    pub asked_reviews: Map<crate::ids::PhaseId, Vec<crate::primitives::ReviewKind>>,
     /// Where each phase's work is on the main line, for a phase whose
     /// closing merge was made elsewhere and found there at its close.
     #[serde(default)]

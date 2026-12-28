@@ -214,7 +214,11 @@ is `plugins and MCP servers: not listed in this tool's output`.
   skipped spot check has kind `spot_check`. A kind that was done is not listed, nor
   one the configuration's `reviews` line leaves out, which the close does
   not ask for. Each is written just before the
-  close as a `review_skipped` event carrying `phase` and `kind`. With a
+  close as a `review_skipped` event carrying `phase` and `kind`. Before
+  those, every close writes one `reviews_asked` event carrying `phase`
+  and `kinds`, the kinds the configuration asked of the phase (the three
+  reviews its `reviews` line holds, then `spot_check` unless the spot
+  check's scope is `off`). With a
   kind neither recorded nor skipped the close fails with an `other`
   error listing the kinds missing, and the phase stays open. The flags
   leave the checks and the person's own review as they are.
@@ -1046,7 +1050,9 @@ is `plugins and MCP servers: not listed in this tool's output`.
   for each run `ris after-merge` records of a check that runs after
   merges; `review_skipped`
   (with `phase` and `kind`) for each kind a close goes without, written
-  just before the close; and `config_changed` (with
+  just before the close; `reviews_asked` (with `phase` and `kinds`),
+  the kinds the configuration asked of the phase, written by every
+  close before its `review_skipped` events; and `config_changed` (with
   `command`: `seat_add`, `seat_set`, `seat_allow` or
   `seat_name_runners`) when one of the person's commands changes the
   configuration, giving the command and no value from the
@@ -1166,7 +1172,15 @@ that correct no merged item's work, and `reworks`, those that do
 event was written before the log recorded who added an item come last,
 in one row whose `by` is `null`, which the text prints as `not
 recorded`. The `reviews` rows show which kinds were done,
-skipped or turned off in the configuration. `spot_check_review` is the spot check as one more such row,
+skipped or turned off in the configuration. `off_from` says where a
+row's `off` is read from: `close`, the kinds the phase's close recorded
+in its `reviews_asked` event, so that a later change to the
+configuration does not change what a closed phase shows;
+`configuration`, the configuration as it is read now, for a phase still
+open; or `configuration_after_close`, the configuration as it is read
+now for a closed phase whose close wrote no `reviews_asked` event,
+which the text says as `as it reads now; the close recorded none`.
+`spot_check_review` is the spot check as one more such row,
 with kind `spot_check`: done, with the seat that recorded it; skipped at
 the close; or neither, for a phase still open or one closed with the
 spot check off. The spot check follows no skill, so its row's `skill`

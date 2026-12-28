@@ -679,10 +679,29 @@ pub struct KindReview {
     pub merged_since: Option<u32>,
     /// The phase was closed without it: the close skipped this kind.
     pub skipped: bool,
-    /// The project's configuration, as it is read now, turns this kind
-    /// off: `reviews` leaves it out, or for the spot check `[spot_check]
-    /// scope` is `off`. A kind turned off is not asked for.
+    /// The project's configuration turns this kind off: `reviews` leaves
+    /// it out, or for the spot check `[spot_check] scope` is `off`. A
+    /// kind turned off is not asked for. Read from the configuration as
+    /// `off_from` says.
     pub off: bool,
+    /// Where `off` is read from: what the phase's close recorded, or
+    /// the configuration as it is read now.
+    pub off_from: OffFrom,
+}
+
+/// Where a kind of review's `off` is read from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OffFrom {
+    /// The kinds the configuration asked of the phase when it closed,
+    /// as its close recorded them.
+    Close,
+    /// The configuration as it is read now, for a phase still open.
+    Configuration,
+    /// The configuration as it is read now, for a closed phase whose
+    /// close recorded no kinds: one closed by a ris that did not
+    /// record them.
+    ConfigurationAfterClose,
 }
 
 /// An item a review of the phase added for what it found.

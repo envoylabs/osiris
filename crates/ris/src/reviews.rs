@@ -12,7 +12,7 @@
 use std::collections::BTreeSet;
 
 use ris_core::ids::{ItemId, PhaseId};
-use ris_core::primitives::{ItemState, ReviewKind};
+use ris_core::primitives::{ItemState, PhaseState, ReviewKind};
 
 use crate::config::{Config, Role};
 use crate::git::short;
@@ -69,10 +69,11 @@ pub fn skipped(all: bool, each: [bool; 3]) -> Vec<ReviewKind> {
 /// the configuration turns off is never missing. Every place that asks
 /// which reviews a phase still wants asks it here.
 pub fn missing(l: &Loaded, phase: PhaseId) -> Vec<ReviewKind> {
+    let asked = asked_by_configuration(l);
     l.state
         .reviews_missing(phase)
         .into_iter()
-        .filter(|kind| l.reviews.contains(kind))
+        .filter(|kind| asked.contains(kind))
         .collect()
 }
 
@@ -239,17 +240,46 @@ fn standing_of(l: &Loaded, phase: PhaseId, kind: ReviewKind) -> schema::KindRevi
         tip: done.and_then(|r| r.tip.as_ref().map(|c| c.0.clone())),
         merged_since: done.map(|r| r.merged_since),
         skipped: skipped.is_some_and(|s| s.contains(&kind)),
-        off: turned_off(l, kind),
+        off: !asked_of(l, phase).contains(&kind),
+        off_from: off_from(l, phase),
     }
 }
 
-/// Whether the project's configuration, as it was read, turns `kind`
-/// off: a review `reviews` leaves out, or the spot check with
-/// `[spot_check] scope = "off"`.
-fn turned_off(l: &Loaded, kind: ReviewKind) -> bool {
-    match kind {
-        ReviewKind::SpotCheck => l.spot_scope == crate::config::SpotScope::Off,
-        kind => !l.reviews.contains(&kind),
+/// The kinds the project's configuration, as it was read, asks of a
+/// phase: each of the three reviews `reviews` holds, in the order of
+/// [`ReviewKind::ALL`], then the spot check unless `[spot_check] scope`
+/// is `off`. A kind left out is turned off. What a close records with
+/// [`ris_core::command::Command::AskReviews`].
+pub fn asked_by_configuration(l: &Loaded) -> Vec<ReviewKind> {
+    ReviewKind::ALL
+        .into_iter()
+        .filter(|kind| l.reviews.contains(kind))
+        .chain((l.spot_scope != crate::config::SpotScope::Off).then_some(ReviewKind::SpotCheck))
+        .collect()
+}
+
+/// The kinds asked of `phase`: those its close recorded, or, where it
+/// recorded none, those the configuration asks for now
+/// ([`asked_by_configuration`]).
+fn asked_of(l: &Loaded, phase: PhaseId) -> Vec<ReviewKind> {
+    l.state
+        .asked_reviews
+        .get(&phase)
+        .cloned()
+        .unwrap_or_else(|| asked_by_configuration(l))
+}
+
+/// Where [`asked_of`] reads the kinds asked of `phase` from.
+fn off_from(l: &Loaded, phase: PhaseId) -> schema::OffFrom {
+    let closed = l
+        .state
+        .phases
+        .get(&phase)
+        .is_some_and(|p| matches!(p.state, PhaseState::Closed { .. }));
+    match (l.state.asked_reviews.contains_key(&phase), closed) {
+        (true, _) => schema::OffFrom::Close,
+        (false, false) => schema::OffFrom::Configuration,
+        (false, true) => schema::OffFrom::ConfigurationAfterClose,
     }
 }
 
@@ -332,11 +362,22 @@ pub fn lines(standing: &[schema::KindReview]) -> Vec<String> {
                     format!("{name}: done by {seat}{at}{since}")
                 }
                 _ if r.skipped => format!("{name}: skipped at the close"),
-                _ if r.off => format!("{name}: turned off in the configuration"),
+                _ if r.off => format!("{name}: {}", turned_off(r.off_from)),
                 _ => format!("{name}: not done"),
             }
         })
         .collect()
+}
+
+/// How a kind turned off is said, by where that was read from.
+fn turned_off(from: schema::OffFrom) -> &'static str {
+    match from {
+        schema::OffFrom::Close => "turned off in the configuration at the close",
+        schema::OffFrom::Configuration => "turned off in the configuration",
+        schema::OffFrom::ConfigurationAfterClose => {
+            "turned off in the configuration as it reads now; the close recorded none"
+        }
+    }
 }
 
 /// The one line `ris summary` and `ris status` give for the open phase:

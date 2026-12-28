@@ -298,6 +298,7 @@ fn item_command(kind: CommandKind) -> Option<Command> {
         | CommandKind::LeapNothingWrong
         | CommandKind::RecordReview
         | CommandKind::SkipReviews
+        | CommandKind::AskReviews
         | CommandKind::FollowUpTake
         | CommandKind::FollowUpReturn
         | CommandKind::FollowUpRecord

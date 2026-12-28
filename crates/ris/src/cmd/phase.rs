@@ -251,15 +251,21 @@ pub(crate) fn close(
     )
     .map_err(CliError::Other)?;
     let closing = closing_of(p, &l, phase_id, &goal, merged_at)?;
-    // The kinds the close goes without are recorded with it, once the
-    // closing merge is made and nothing can refuse the close.
+    // The kinds the configuration asks of the phase, and those the close
+    // goes without, are recorded with it, once the closing merge is made
+    // and nothing can refuse the close: what a closed phase's reviews
+    // were held to is read from them, not from a later configuration.
+    let asked = Command::AskReviews {
+        kinds: ris::reviews::asked_by_configuration(&l),
+    };
+    let appended = p.run_after(&Appended::none(), &asked)?.2;
     let appended = if skipped_reviews.is_empty() {
-        Appended::none()
+        appended
     } else {
         let skip = Command::SkipReviews {
             kinds: skipped_reviews.clone(),
         };
-        p.run_after(&Appended::none(), &skip)?.2
+        p.run_after(&appended, &skip)?.2
     };
     let (l, events, _) = p.run_after(
         &appended,

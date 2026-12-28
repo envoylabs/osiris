@@ -1620,7 +1620,10 @@ turned off in the configuration, not as missing. `reviews = []` asks for
 none. The spot check is not in the list: its `[spot_check]` table's
 `scope` turns it off. The flags of `ris phase close` still decide for
 the one close they are given to: a kind that is on is skipped by its
-flag at that close and asked for again in the next phase.
+flag at that close and asked for again in the next phase. A close
+records the kinds the configuration asked of its phase, and a closed
+phase is shown by those: changing the line later changes what the open
+and later phases ask for, not what a closed one shows.
 
 `ris down` has three forms, which differ in how far each seat goes
 before it stops. Each prints, for every seat, what it is doing now and

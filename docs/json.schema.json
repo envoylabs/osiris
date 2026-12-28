@@ -1709,6 +1709,11 @@
           "type": "string"
         },
         {
+          "const": "AskReviews",
+          "description": "The person's close recording the kinds of review the\nconfiguration asked of the phase.",
+          "type": "string"
+        },
+        {
           "const": "RaiseAction",
           "description": "Raising a person action; it sets aside the items it blocks.",
           "type": "string"
@@ -3897,8 +3902,12 @@
           ]
         },
         "off": {
-          "description": "The project's configuration, as it is read now, turns this kind\noff: `reviews` leaves it out, or for the spot check `[spot_check]\nscope` is `off`. A kind turned off is not asked for.",
+          "description": "The project's configuration turns this kind off: `reviews` leaves\nit out, or for the spot check `[spot_check] scope` is `off`. A\nkind turned off is not asked for. Read from the configuration as\n`off_from` says.",
           "type": "boolean"
+        },
+        "off_from": {
+          "$ref": "#/$defs/OffFrom",
+          "description": "Where `off` is read from: what the phase's close recorded, or\nthe configuration as it is read now."
         },
         "seat": {
           "description": "The auditor seat that recorded the latest one; null when none.",
@@ -3931,7 +3940,8 @@
         "tip",
         "merged_since",
         "skipped",
-        "off"
+        "off",
+        "off_from"
       ],
       "type": "object"
     },
@@ -5550,6 +5560,26 @@
         "marks"
       ],
       "type": "object"
+    },
+    "OffFrom": {
+      "description": "Where a kind of review's `off` is read from.",
+      "oneOf": [
+        {
+          "const": "close",
+          "description": "The kinds the configuration asked of the phase when it closed,\nas its close recorded them.",
+          "type": "string"
+        },
+        {
+          "const": "configuration",
+          "description": "The configuration as it is read now, for a phase still open.",
+          "type": "string"
+        },
+        {
+          "const": "configuration_after_close",
+          "description": "The configuration as it is read now, for a closed phase whose\nclose recorded no kinds: one closed by a ris that did not\nrecord them.",
+          "type": "string"
+        }
+      ]
     },
     "OnTip": {
       "description": "How a check that runs after merges stands on the head of the phase's\nwork: `passed` or `failed`, as its latest run there came out, or\n`waiting`, where it has not run there yet.",
@@ -11457,6 +11487,31 @@
             "event",
             "phase",
             "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The kinds of review the project's configuration asked of the\nphase when the person closed it, the spot check among them where\nits scope was not off. A kind left out was turned off then.\nWritten with the close, before it, so that a closed phase's\nreviews are read from what its close was held to and not from\nthe configuration as it reads later.",
+          "properties": {
+            "event": {
+              "const": "reviews_asked",
+              "type": "string"
+            },
+            "kinds": {
+              "items": {
+                "$ref": "#/$defs/ReviewKind"
+              },
+              "type": "array"
+            },
+            "phase": {
+              "$ref": "#/$defs/PhaseId"
+            }
+          },
+          "required": [
+            "event",
+            "phase",
+            "kinds"
           ],
           "type": "object"
         },

@@ -132,6 +132,9 @@ pub enum CommandKind {
     RecordReview,
     /// The person's close recording the kinds of review it goes without.
     SkipReviews,
+    /// The person's close recording the kinds of review the
+    /// configuration asked of the phase.
+    AskReviews,
     /// Raising a person action; it sets aside the items it blocks.
     RaiseAction,
     /// The person recording an action done; items blocked only on it
@@ -210,6 +213,7 @@ impl CommandKind {
         Self::LeapNothingWrong,
         Self::RecordReview,
         Self::SkipReviews,
+        Self::AskReviews,
         Self::FollowUpTake,
         Self::FollowUpReturn,
         Self::FollowUpRecord,

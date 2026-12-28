@@ -218,6 +218,10 @@ impl State {
                 skipped_reviews: appended(&self.skipped_reviews, *phase, *kind),
                 ..self
             },
+            Structure::ReviewsAsked { phase, kinds } => Self {
+                asked_reviews: self.asked_reviews.insert(*phase, kinds.clone()),
+                ..self
+            },
             Structure::PhaseReviewed { phase, tip } => Self {
                 reviews: self.reviews.insert(
                     *phase,
