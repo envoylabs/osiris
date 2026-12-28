@@ -27,7 +27,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use crate::diff::Side;
-use crate::git::{git, git_bytes, git_fed, records};
+use crate::git::{git, git_bytes, git_fed, numstat_record, records};
 use crate::project::{CliError, Loaded, Project};
 use crate::render::Output;
 use itertools::Itertools;
@@ -1750,14 +1750,10 @@ fn changed_files(
     statuses: &[String],
     counts: &[String],
 ) -> BTreeMap<String, (&'static str, u64, u64)> {
-    // `<added>\t<removed>\t<path>`; a binary file's counts are `-`.
     let counted: BTreeMap<&str, (u64, u64)> = counts
         .iter()
-        .filter_map(|record| {
-            let parts: Vec<&str> = record.splitn(3, '\t').collect();
-            let count = |at: usize| parts.get(at).and_then(|n| n.parse().ok()).unwrap_or(0);
-            Some((*parts.get(2)?, (count(0), count(1))))
-        })
+        .filter_map(|record| numstat_record(record))
+        .map(|file| (file.path, (file.added, file.removed)))
         .collect();
     // `<status>`, then the path, each its own record.
     statuses

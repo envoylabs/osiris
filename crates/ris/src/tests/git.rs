@@ -1,4 +1,6 @@
-use super::{git, head, is_repository, lines_changed, numstat, status};
+use super::{
+    NumstatRecord, git, head, is_repository, lines_changed, numstat, numstat_record, status,
+};
 use ris_core::primitives::MergedLines;
 
 use crate::git_identity as identity;
@@ -35,6 +37,28 @@ fn numstat_sums_each_file_s_lines_and_counts_a_binary_file_as_none() {
     );
     assert_eq!(numstat("3\t1"), None);
     assert_eq!(numstat("fatal: bad revision"), None);
+}
+
+/// One record of `git diff --numstat` gives its counts and its whole
+/// path, a tab in the path included; a binary file's `-` counts none,
+/// and a record of another form gives nothing.
+#[test]
+fn a_numstat_record_gives_its_counts_and_its_path() {
+    let record = |added, removed, path| {
+        Some(NumstatRecord {
+            added,
+            removed,
+            path,
+        })
+    };
+    assert_eq!(numstat_record("3\t1\tsrc/a.rs"), record(3, 1, "src/a.rs"));
+    assert_eq!(
+        numstat_record("10\t0\tdocs/b\tc.md"),
+        record(10, 0, "docs/b\tc.md")
+    );
+    assert_eq!(numstat_record("-\t-\tlogo.png"), record(0, 0, "logo.png"));
+    assert_eq!(numstat_record("3\t1"), None);
+    assert_eq!(numstat_record("x\t1\tsrc/a.rs"), None);
 }
 
 /// A commit's lines are counted against its parent; a commit with no

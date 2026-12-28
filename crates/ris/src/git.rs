@@ -246,26 +246,46 @@ pub fn lines_changed(dir: &Path, commit: &str) -> Option<ris_core::primitives::M
     numstat(&git(dir, &["diff", "--numstat", &format!("{commit}^"), commit]).ok()?)
 }
 
-/// The lines `git diff --numstat` printed as `out` adds and removes,
-/// summed over its files: each line is the lines added, the lines
-/// removed and the path, apart by tabs, and a binary file's counts are
-/// `-`, which count none. None where a line is not of that form.
-pub fn numstat(out: &str) -> Option<ris_core::primitives::MergedLines> {
+/// One file's record in what `git diff --numstat` prints: the lines it
+/// adds and removes, and its path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NumstatRecord<'a> {
+    pub added: u64,
+    pub removed: u64,
+    pub path: &'a str,
+}
+
+/// One record of `git diff --numstat`, a line without `-z` or a record
+/// with it: the lines added, the lines removed and the path, apart by
+/// tabs, where a binary file's counts are `-`, which count none. None
+/// where the record is not of that form.
+pub fn numstat_record(record: &str) -> Option<NumstatRecord<'_>> {
     let count = |n: &str| match n {
         "-" => Some(0),
         n => n.parse::<u64>().ok(),
     };
-    let files: Vec<(u64, u64)> = out
+    match record.splitn(3, '\t').collect::<Vec<_>>()[..] {
+        [added, removed, path] => Some(NumstatRecord {
+            added: count(added)?,
+            removed: count(removed)?,
+            path,
+        }),
+        _ => None,
+    }
+}
+
+/// The lines `git diff --numstat` printed as `out` adds and removes,
+/// summed over its files, each line read by [`numstat_record`]. None
+/// where a line is not of that form.
+pub fn numstat(out: &str) -> Option<ris_core::primitives::MergedLines> {
+    let files: Vec<NumstatRecord> = out
         .lines()
         .filter(|line| !line.is_empty())
-        .map(|line| match line.splitn(3, '\t').collect::<Vec<_>>()[..] {
-            [added, removed, _] => Some((count(added)?, count(removed)?)),
-            _ => None,
-        })
+        .map(numstat_record)
         .collect::<Option<_>>()?;
     Some(ris_core::primitives::MergedLines {
-        added: files.iter().map(|(added, _)| added).sum(),
-        removed: files.iter().map(|(_, removed)| removed).sum(),
+        added: files.iter().map(|file| file.added).sum(),
+        removed: files.iter().map(|file| file.removed).sum(),
     })
 }
 
