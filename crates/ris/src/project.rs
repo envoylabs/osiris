@@ -412,11 +412,12 @@ pub struct Loaded {
     pub spot_scope: crate::config::SpotScope,
     pub spot_check_due: Option<ris_core::ids::PhaseId>,
     /// The reviews of a phase the project asks for, as its configuration
-    /// gives them (`Config::reviews`): all three unless
-    /// [`Loaded::wanting`] gives others.
+    /// gives them (`Config::reviews`), as [`Loaded::configured`] is
+    /// given them: all three from [`Loaded::new`].
     pub reviews: Vec<ris_core::primitives::ReviewKind>,
     /// The prices of tokens the project's configuration gives
-    /// (`Config::prices`): none unless [`Loaded::priced`] gives some.
+    /// (`Config::prices`), as [`Loaded::configured`] is given them:
+    /// none from [`Loaded::new`].
     pub prices: crate::prices::Prices,
     pub state: State,
     pub log: Vec<Event>,
@@ -424,7 +425,31 @@ pub struct Loaded {
 }
 
 impl Loaded {
+    /// `log` and its fold `state`, for a project whose configuration
+    /// gives no reviews or prices of its own: all three reviews, and no
+    /// prices.
     pub(crate) fn new(log: Vec<Event>, state: State, scope: crate::config::SpotScope) -> Self {
+        Self::configured(
+            log,
+            state,
+            scope,
+            crate::config::default_reviews(),
+            crate::prices::Prices::new(),
+        )
+    }
+
+    /// `log` and its fold `state`, for a project whose configuration
+    /// gives the spot check `scope`, asks for `reviews` and prices its
+    /// models' tokens at `prices`. Every Loaded is built here, so each
+    /// part of the configuration it carries is given at every place
+    /// that builds one.
+    pub(crate) fn configured(
+        log: Vec<Event>,
+        state: State,
+        scope: crate::config::SpotScope,
+        reviews: Vec<ris_core::primitives::ReviewKind>,
+        prices: crate::prices::Prices,
+    ) -> Self {
         let by_seq = log.iter().enumerate().map(|(i, e)| (e.seq, i)).collect();
         let spot_check_due = state.open_phase().map(|p| p.id).filter(|id| {
             scope != crate::config::SpotScope::Off
@@ -438,8 +463,8 @@ impl Loaded {
             by_seq,
             spot_scope: scope,
             spot_check_due,
-            reviews: crate::config::default_reviews(),
-            prices: crate::prices::Prices::new(),
+            reviews,
+            prices,
         }
     }
 
@@ -461,9 +486,13 @@ impl Loaded {
         let end = self.by_seq.get(&seq).map_or(self.log.len(), |i| i + 1);
         let log = self.log[..end].to_vec();
         let state = State::fold(&log).map_err(StoreError::Inconsistent)?;
-        Ok(Self::new(log, state, scope)
-            .wanting(self.reviews.clone())
-            .priced(self.prices.clone()))
+        Ok(Self::configured(
+            log,
+            state,
+            scope,
+            self.reviews.clone(),
+            self.prices.clone(),
+        ))
     }
 
     /// The event at `seq`, if the log has it.
@@ -847,9 +876,13 @@ impl Project {
         let log = self.store.read_all().map_err(|e| unread(appended, e))?;
         ris_core::event::verify(&log).map_err(StoreError::Corrupt)?;
         let state = State::fold(&log).map_err(StoreError::Inconsistent)?;
-        Ok(Loaded::new(log, state, self.config.spot_check.scope)
-            .wanting(self.config.reviews.clone())
-            .priced(self.config.prices.clone()))
+        Ok(Loaded::configured(
+            log,
+            state,
+            self.config.spot_check.scope,
+            self.config.reviews.clone(),
+            self.config.prices.clone(),
+        ))
     }
 
     /// Apply a standalone command and return the state and events it produced.
@@ -947,9 +980,7 @@ pub(crate) fn with_own(
     } = before;
     let log: Vec<Event> = log.into_iter().chain(events.iter().cloned()).collect();
     let state = State::fold(&log).map_err(StoreError::Inconsistent)?;
-    Ok(Loaded::new(log, state, scope)
-        .wanting(reviews)
-        .priced(prices))
+    Ok(Loaded::configured(log, state, scope, reviews, prices))
 }
 
 /// Who is acting in the project at `root`, configured by `config`:
