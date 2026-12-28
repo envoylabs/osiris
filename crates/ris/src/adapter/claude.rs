@@ -100,6 +100,16 @@ impl Adapter for Claude {
         run_usage(text, holding)
     }
 
+    /// Apart, as a run's closing report shows: the `modelUsage` of one
+    /// seat's run of this repository (read 2026-12-28) gave
+    /// `inputTokens` 48 beside `cacheReadInputTokens` 1,490,684 and
+    /// `cacheCreationInputTokens` 62,624, and a count that held the
+    /// cache reads or writes within it could not be the smaller. The
+    /// tool's documentation of these keys was not read.
+    fn counts_apart(&self) -> bool {
+        true
+    }
+
     fn usage_windows(&self, line: &str) -> Option<Vec<crate::usage_windows::Window>> {
         usage_windows(line)
     }

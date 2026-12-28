@@ -13,7 +13,15 @@ fn seat(name: &str) -> AgentName {
     AgentName(name.into())
 }
 
+/// The start of a run of `name` on Claude Code, whose counts of each
+/// kind of token are apart.
 fn started(name: &str) -> (Structure, TextPart) {
+    started_on(name, "claude")
+}
+
+/// The start of a run of `name` by the adapter `runner`, as the event's
+/// text records it.
+fn started_on(name: &str, runner: &str) -> (Structure, TextPart) {
     let start = Structure::RunStarted {
         seat: seat(name),
         by: None,
@@ -21,7 +29,10 @@ fn started(name: &str) -> (Structure, TextPart) {
         process: None,
         at_reset: false,
     };
-    (start, TextPart::new())
+    let text = [("runner".to_owned(), crate::written::text(runner))]
+        .into_iter()
+        .collect();
+    (start, text)
 }
 
 /// The stop of a run of `name`, recording whether it ended on a usage
@@ -199,6 +210,7 @@ fn a_phase_s_cost_is_counted_from_its_runs_reports_and_stops() {
             "spend_by_seat": {"finch": 0.8, "rook": 0.2},
             "cache_read_share": 0.8,
             "token_runs": {"runs": 2, "left_out": 1},
+            "token_runs_not_apart": 0,
             "ended_on_limit": {"finch": 1, "rook": 1},
             "stops": {"runs": 2, "left_out": 1},
             // I-2's 1500 added and 500 removed; I-3 records none.
@@ -345,6 +357,71 @@ fn a_phase_with_no_run_says_its_cache_reads_are_not_known() {
         phase_metrics(&l, PhaseId(1)).cost.cache_read_share,
         Measure::unknown("no run of the phase reported its tokens of every kind")
     );
+}
+
+/// A run on a tool whose counts of each kind of token are not known to
+/// be apart (Codex, whose cached input may be part of its input) is left
+/// out of the share of cache reads and of the cost by kind, and the
+/// figures say how many such runs they leave out; a phase with only such
+/// runs, or a run whose start names no tool, gives no share, and says
+/// why.
+#[test]
+fn a_run_whose_tool_s_counts_may_overlap_is_left_out_of_the_cache_read_share() {
+    let plain = |s: Structure| (s, TextPart::new());
+    // Codex's one quoted run: input 2,213,638 and cached 2,176,512.
+    let codex: Used = ("gamma", None, [2_213_638, 0], Some(0), 2_176_512);
+    let l = loaded_with_text(vec![
+        plain(Structure::PhaseOpened { phase: PhaseId(1) }),
+        started("finch"),
+        used("finch", 2, &[("alpha", None, [10, 0], Some(10), 80)]),
+        started_on("rook", "codex"),
+        used("rook", 4, &[codex]),
+    ]);
+    let cost = phase_metrics(&l, PhaseId(1)).cost;
+    // Over finch's run alone: 80 of 100, not 2,176,592 of 4,390,240.
+    assert_eq!(cost.cache_read_share, Measure::Known(0.8));
+    assert_eq!(
+        serde_json::to_value(cost.token_runs).unwrap(),
+        json!({"runs": 1, "left_out": 1})
+    );
+    assert_eq!(cost.token_runs_not_apart, 1);
+    let opening = phase(&l, PhaseId(1)).json["opening"].clone();
+    assert_eq!(
+        opening[8],
+        "  tokens that are cache reads: 80.0%, over 1 run(s), and 1 more on a tool whose counts \
+         of each kind are not known to be apart"
+    );
+    assert_eq!(
+        opening[9],
+        "  cost of the tokens by kind: not known (the configuration gives no price under \
+         [prices]), over 1 run(s), and 1 more on a tool whose counts of each kind are not known \
+         to be apart"
+    );
+
+    let not_apart = "no run of the phase on a tool whose counts of each kind are known to be \
+                     apart reported its tokens of every kind";
+    let alone = loaded_with_text(vec![
+        plain(Structure::PhaseOpened { phase: PhaseId(1) }),
+        started_on("rook", "codex"),
+        used("rook", 2, &[codex]),
+        // A start whose text names no tool.
+        plain(Structure::RunStarted {
+            seat: seat("wren"),
+            by: None,
+            holding: vec![],
+            process: None,
+            at_reset: false,
+        }),
+        used("wren", 4, &[("alpha", None, [10, 0], Some(10), 80)]),
+    ]);
+    let cost = phase_metrics(&alone, PhaseId(1)).cost;
+    assert_eq!(cost.cache_read_share, Measure::unknown(not_apart));
+    assert_eq!(cost.spend_by_kind, Measure::unknown(not_apart));
+    assert_eq!(
+        serde_json::to_value(cost.token_runs).unwrap(),
+        json!({"runs": 0, "left_out": 2})
+    );
+    assert_eq!(cost.token_runs_not_apart, 2);
 }
 
 /// The prices of one model: a million tokens of input, output, cache

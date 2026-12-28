@@ -494,7 +494,8 @@ fn item_uses(item: &Value) -> Vec<ToolUse> {
 /// `reasoning_output_tokens` is part of `output_tokens`. The source's
 /// comments (`codex-rs/exec/src/exec_events.rs`) say only what each
 /// counts, "used during the turn", and in one run `input_tokens` was
-/// 2,213,638 with `cached_input_tokens` 2,176,512.
+/// 2,213,638 with `cached_input_tokens` 2,176,512. So the adapter does
+/// not say its counts are apart (`Adapter::counts_apart`).
 pub fn run_usage(text: &str, holding: &BTreeSet<ItemId>) -> Option<super::super::Used> {
     let records: Vec<Value> = json_lines(text).collect();
     let turns: Vec<&Value> = records

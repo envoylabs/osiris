@@ -351,6 +351,15 @@ pub trait Adapter: Sync {
         None
     }
 
+    /// Whether the counts of each kind of token `run_usage` gives (input,
+    /// output, cache read, cache write) are known to be apart, none of
+    /// them part of another, so that they may be added up to a whole.
+    /// False unless it is shown for the tool, since a sum across kinds
+    /// whose counts overlap counts a token twice.
+    fn counts_apart(&self) -> bool {
+        false
+    }
+
     /// The usage windows of the seat's account, as one line of a run's
     /// output reports them, each under the tool's own name for it;
     /// `None` for a line that reports none. Always `None` for a tool

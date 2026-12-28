@@ -4,8 +4,9 @@
 //! was by model and by seat, how much of its tokens were cache reads, how
 //! the cost of its tokens divides between the kinds of token, and how
 //! many of its runs ended on a usage limit. Each is worked out from the
-//! events the log records for the phase's runs: a run's usage report, its
-//! stop, and the merges made beside them, with the lines each changed.
+//! events the log records for the phase's runs: a run's usage report, the
+//! tool its start records, its stop, and the merges made beside them,
+//! with the lines each changed.
 //! The division by kind also takes the prices the project's configuration
 //! gives (`Loaded::prices`), since the log holds no price.
 
@@ -32,6 +33,12 @@ const NONE_MERGED: &str = "nothing merged while the phase was open";
 
 /// Why a figure over the tokens of every kind is not known.
 const NO_COUNT: &str = "no run of the phase reported its tokens of every kind";
+
+/// Why a figure over the tokens of every kind is not known where runs
+/// reported every kind, but none on a tool whose counts of each kind are
+/// known to be apart.
+const NOT_APART: &str = "no run of the phase on a tool whose counts of each kind are known to be \
+                         apart reported its tokens of every kind";
 
 /// What stands for a model a run's usage report does not give, where the
 /// models with no price are listed.
@@ -69,11 +76,15 @@ pub(super) fn of(l: &Loaded, phase: PhaseId, merged: usize, running_ms: u64) -> 
     } else {
         Measure::Known(total)
     };
-    let tokens: Vec<Vec<Used>> = runs
+    let (tokens, not_apart): (Vec<(u64, Vec<Used>)>, Vec<_>) = runs
         .keys()
-        .filter_map(|run| tokens_of(l, &reports, run))
-        .collect();
-    let used: Vec<Used> = tokens.iter().flatten().copied().collect();
+        .filter_map(|run| Some((*run, tokens_of(l, &reports, run)?)))
+        .partition(|(run, _)| counts_apart(l, *run));
+    let none_counted = match not_apart.len() {
+        0 => NO_COUNT,
+        _ => NOT_APART,
+    };
+    let used: Vec<Used> = tokens.iter().flat_map(|(_, used)| used).copied().collect();
     let all: Kinds = used
         .iter()
         .fold(Kinds::default(), |sum, (_, kinds)| sum.plus(*kinds));
@@ -113,11 +124,12 @@ pub(super) fn of(l: &Loaded, phase: PhaseId, merged: usize, running_ms: u64) -> 
             total,
         ),
         cache_read_share: match all.total() {
-            0 => Measure::unknown(NO_COUNT),
+            0 => Measure::unknown(none_counted),
             total => Measure::Known(share(all.cache_read, total)),
         },
-        spend_by_kind: spend_by_kind(&l.prices, &used),
+        spend_by_kind: spend_by_kind(&l.prices, &used, none_counted),
         token_runs: covered(tokens.len(), runs.len()),
+        token_runs_not_apart: not_apart.len(),
         ended_on_limit: stops
             .iter()
             .filter(|(_, on_limit)| *on_limit == Some(true))
@@ -214,12 +226,22 @@ fn tokens_of<'a>(l: &'a Loaded, reports: &Reports<'_>, run: &u64) -> Option<Vec<
         .collect()
 }
 
+/// Whether the counts of each kind of token `run` reported are known to
+/// be apart, by the tool its `run_started` event records (`runner`); not
+/// so for a run whose record names no tool known here.
+fn counts_apart(l: &Loaded, run: u64) -> bool {
+    l.log_text(run, "runner")
+        .and_then(|runner| crate::adapter::named(Some(runner)))
+        .is_some_and(|adapter| adapter.counts_apart())
+}
+
 /// How what the tokens `used` cost at `prices` divides between the kinds
 /// of token, each model's tokens at its own prices. Not known where
-/// nothing was used, where there are no prices, where a model that used
-/// tokens has none, which the reason lists, or where the whole costs
-/// nothing. A model that used no token needs no price.
-fn spend_by_kind(prices: &Prices, used: &[Used]) -> Measure<KindSpend> {
+/// nothing was used, for the reason `none_counted`; where there are no
+/// prices; where a model that used tokens has none, which the reason
+/// lists; or where the whole costs nothing. A model that used no token
+/// needs no price.
+fn spend_by_kind(prices: &Prices, used: &[Used], none_counted: &str) -> Measure<KindSpend> {
     let used: Vec<&Used> = used.iter().filter(|(_, kinds)| kinds.total() > 0).collect();
     let lacking: Vec<&str> = used
         .iter()
@@ -233,7 +255,7 @@ fn spend_by_kind(prices: &Prices, used: &[Used]) -> Measure<KindSpend> {
         .filter_map(|(model, kinds)| Some(prices.get((*model)?)?.of(*kinds)))
         .fold(Kinds::default(), Kinds::plus);
     match (used.len(), prices.len(), lacking.len(), cost.total()) {
-        (0, ..) => Measure::unknown(NO_COUNT),
+        (0, ..) => Measure::unknown(none_counted),
         (_, 0, ..) => Measure::unknown("the configuration gives no price under [prices]"),
         (_, _, 1.., _) => Measure::unknown(&format!(
             "[prices] in the configuration gives no price for {}",
@@ -419,8 +441,27 @@ fn cache_reads(c: &Cost) -> String {
     format!(
         "{}, {}",
         known(&c.cache_read_share, |share| percent(*share, 1)),
-        over_runs(c.token_runs, "run(s)", "reported no count of every kind")
+        over_tokens(c)
     )
+}
+
+/// The runs the figures over the tokens of every kind are over, those
+/// they leave out that reported no count of every kind, and those they
+/// leave out that are on a tool whose counts are not known to be apart.
+fn over_tokens(c: &Cost) -> String {
+    let no_count = c.token_runs.left_out - c.token_runs_not_apart;
+    let counted = over(
+        c.token_runs.runs,
+        no_count,
+        "run(s)",
+        "reported no count of every kind",
+    );
+    match c.token_runs_not_apart {
+        0 => counted,
+        n => format!(
+            "{counted}, and {n} more on a tool whose counts of each kind are not known to be apart"
+        ),
+    }
 }
 
 /// How what the phase's tokens cost at the configuration's prices
@@ -439,7 +480,7 @@ fn by_kind(c: &Cost) -> String {
             percent(k.cache_write, 1),
             usd(k.priced_nano_usd)
         )),
-        over_runs(c.token_runs, "run(s)", "reported no count of every kind")
+        over_tokens(c)
     )
 }
 

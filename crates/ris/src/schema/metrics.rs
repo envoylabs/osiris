@@ -150,14 +150,22 @@ pub struct Cost {
     pub spend_by_seat: BTreeMap<AgentName, f64>,
     /// Cache reads as a share of the tokens of every kind (input,
     /// output, cache read and cache write, added up as the tool counts
-    /// each), a fraction to a thousandth; not known where no run reported
-    /// every kind. Whether a tool counts its cache reads within its
-    /// input as well is the tool's, and where it does the sum counts
-    /// them twice.
+    /// each), a fraction to a thousandth, over the runs of `token_runs`;
+    /// not known where no such run reported every kind. A run counts
+    /// only where its tool's counts of each kind are known to be apart,
+    /// none part of another, since a sum across kinds that overlap counts
+    /// a token twice.
     pub cache_read_share: Measure<f64>,
     /// The runs `cache_read_share` is over, and those it leaves out: a
-    /// run with no usage report, or with no closing count of its output.
+    /// run with no usage report, with no closing count of its output, or
+    /// on a tool whose counts of each kind are not known to be apart.
     pub token_runs: Covered,
+    /// Of the runs `token_runs` leaves out, those that reported every
+    /// kind on a tool whose counts of each kind are not known to be
+    /// apart. The tool is the one that started the run, as its
+    /// `run_started` event records it (`runner`); a run whose record
+    /// names no tool known here is among them.
+    pub token_runs_not_apart: usize,
     /// The runs that ended on their agent tool's usage limit, by seat: a
     /// stop recorded as one (`usage_limit` on `run_stopped`), or one that
     /// records when its limit resets (`resets_at`). A seat with none is

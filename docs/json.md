@@ -1334,9 +1334,15 @@ fields under them. In `cost`:
   every kind (input, output, cache read and cache write added up as the
   tool counts each), a fraction to a thousandth, and `token_runs` what
   it is over, as `spend_runs`: a run with no usage report, or with no
-  closing count of its output, is left out. Whether a tool counts its
-  cache reads within its input as well is the tool's; where it does,
-  the sum counts them twice.
+  closing count of its output, is left out. So is a run on a tool whose
+  counts of each kind are not known to be apart, none part of another,
+  since where a tool counts its cache reads within its input as well the
+  sum counts them twice: the tool is the one the run's `run_started`
+  records as `runner`, and Claude Code's counts are apart while Codex's
+  are not known to be. `token_runs_not_apart` is how many of the runs
+  `token_runs` leaves out are left out for that alone, a run whose
+  record names no tool `ris` knows among them. Where every run that
+  reported every kind is such a run, the share is unknown and says so.
 - `ended_on_limit` counts, by seat, the runs that ended on their agent
   tool's usage limit: a `run_stopped` whose `usage_limit` is true, or
   one that has `resets_at`, as a stop written before `usage_limit`

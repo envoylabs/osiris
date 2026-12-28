@@ -1095,7 +1095,13 @@ what the phase's tokens cost at your prices, which need not be the
 spend the tool reported, and `N` is how many of the phase's runs
 reported a count of every kind of token. A run that did not is left out
 of the shares and of `$X`, and the line then goes on `, and M more
-reported no count of every kind`. With no table, or where a model that
+reported no count of every kind`. A run on a tool whose counts of each
+kind are not known to be apart, so that adding them might count a token
+twice, is left out too, and the line goes on `, and K more on a tool
+whose counts of each kind are not known to be apart`: Claude Code's are
+apart, and Codex's are not known to be, since whether its cached input
+is part of its input is not known. The line `tokens that are cache
+reads` is over the same runs. With no table, or where a model that
 used tokens has no table, the line says that the figure is not known
 and which model lacks a price, and ends with the runs in the same way;
 a table that leaves a kind out is refused as the configuration is read.

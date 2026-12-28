@@ -1798,7 +1798,7 @@
         },
         "cache_read_share": {
           "$ref": "#/$defs/Measure2",
-          "description": "Cache reads as a share of the tokens of every kind (input,\noutput, cache read and cache write, added up as the tool counts\neach), a fraction to a thousandth; not known where no run reported\nevery kind. Whether a tool counts its cache reads within its\ninput as well is the tool's, and where it does the sum counts\nthem twice."
+          "description": "Cache reads as a share of the tokens of every kind (input,\noutput, cache read and cache write, added up as the tool counts\neach), a fraction to a thousandth, over the runs of `token_runs`;\nnot known where no such run reported every kind. A run counts\nonly where its tool's counts of each kind are known to be apart,\nnone part of another, since a sum across kinds that overlap counts\na token twice."
         },
         "ended_on_limit": {
           "additionalProperties": {
@@ -1868,7 +1868,13 @@
         },
         "token_runs": {
           "$ref": "#/$defs/Covered",
-          "description": "The runs `cache_read_share` is over, and those it leaves out: a\nrun with no usage report, or with no closing count of its output."
+          "description": "The runs `cache_read_share` is over, and those it leaves out: a\nrun with no usage report, with no closing count of its output, or\non a tool whose counts of each kind are not known to be apart."
+        },
+        "token_runs_not_apart": {
+          "description": "Of the runs `token_runs` leaves out, those that reported every\nkind on a tool whose counts of each kind are not known to be\napart. The tool is the one that started the run, as its\n`run_started` event records it (`runner`); a run whose record\nnames no tool known here is among them.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -1882,6 +1888,7 @@
         "spend_by_seat",
         "cache_read_share",
         "token_runs",
+        "token_runs_not_apart",
         "ended_on_limit",
         "stops",
         "lines_merged",
