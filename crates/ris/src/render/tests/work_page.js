@@ -66,6 +66,29 @@ function __pointIn(els, word, type) {
   return true;
 }
 
+// The pointer moves onto the word `word` where the elements `ids` first
+// write it, then onto `other` in the same element's text. What a reader
+// sees of the pointer over that element after each move, as the page
+// sets it (`""` where the page leaves it as it is), with the text the
+// element writes: `{ text, on_word, on_other }`, or null where no
+// element writes both.
+function __hover(ids, word, other) {
+  var leaves = [].concat.apply([], ids.map(function (id) {
+    var el = document.getElementById(id);
+    return [el].concat(el.all());
+  })).filter(function (e) {
+    return e.childNodes.length === 0 && e.textContent.indexOf(word) >= 0 &&
+      e.textContent.indexOf(other) >= 0;
+  });
+  if (leaves.length === 0) { return null; }
+  var leaf = leaves[0];
+  var middle = function (w) { return leaf.textContent.indexOf(w) + Math.floor(w.length / 2); };
+  __pointAt(leaf, middle(word), "mousemove");
+  var onWord = leaf.style.cursor || "";
+  __pointAt(leaf, middle(other), "mousemove");
+  return { text: leaf.textContent, on_word: onWord, on_other: leaf.style.cursor || "" };
+}
+
 // The first row that opens (one with the class `opens`) in the element
 // `id` and what is drawn in it, with its key: `{ row, key }`, or null
 // where it has none.

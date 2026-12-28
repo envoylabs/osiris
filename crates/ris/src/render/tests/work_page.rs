@@ -3607,6 +3607,32 @@ fn only_a_click_on_an_id_with_a_record_opens_one() {
     assert_eq!(r["id"], "M-1");
 }
 
+/// The pointer over an id shows the hand, which a click there would
+/// open, and over other text of the same line it shows the hand no
+/// longer; neither move asks the window for a record.
+#[test]
+fn the_pointer_over_an_id_shows_the_hand_and_asks_for_nothing() {
+    let page = open_naming();
+    let hover = |ids: &[&str], word: &str, other: &str| {
+        read(
+            &page,
+            &format!(
+                "JSON.stringify(__hover({}, {word:?}, {other:?}))",
+                json!(ids)
+            ),
+        )
+    };
+    let seen = hover(PROGRESS_DRAWN, "I-1", "about");
+    assert_eq!(seen["on_word"], "pointer", "{seen}");
+    assert_eq!(seen["on_other"], "", "{seen}");
+    page.act("__tabClick('backlog');");
+    let seen = hover(BACKLOG_DRAWN, "M-1", "after");
+    assert_eq!(seen["on_word"], "pointer", "{seen}");
+    assert_eq!(seen["on_other"], "", "{seen}");
+    assert_eq!(record_asks(&page), json!([]), "a pointer move asks nothing");
+    assert_eq!(record(&page)["hidden"], true);
+}
+
 /// Escape and the pane's button close it, and a click on another id
 /// shows that record in its place. Escape with the pane closed is left
 /// to what listens below it.
