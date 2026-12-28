@@ -121,9 +121,6 @@ the contract and `docs/json.schema.json` is its schema.
   work, kept current: progress, the map, the leap, the backlog, the
   decisions and the metrics. Without it the map is a page in the
   browser.
-- `ris skill` lists the procedures osiris ships (onboarding a project,
-  writing a decision, the three reviews) and installs them for the
-  agent tools it finds.
 
 ### Safety: `scan`, `verify`
 
@@ -133,6 +130,21 @@ the contract and `docs/json.schema.json` is its schema.
   `ris scan` runs the same scan over the tree.
 - `ris verify` checks the log's chain of hashes from its first event
   to its head.
+
+### Not listed by `ris --help`: `skill`, `tool`
+
+Two commands a person or a seat runs are in no area of the help, which
+does not list them; the rules the seats read describe both.
+
+- `ris skill` lists the procedures osiris ships (onboarding a project,
+  writing a decision, the three reviews), `ris skill <name>` prints
+  one, and `ris skill --install` writes them into the skills folder of
+  each agent tool it finds.
+- `ris tool` lists the commands of the project's own that the person
+  declares in `.osiris/tools.toml`, each with what it is for, and
+  `ris tool <name> [arguments]` runs one in the caller's worktree and
+  prints what it printed. A seat that never writes to the tree, an
+  auditor or an advisor, runs only a tool declared `reads_only`.
 
 ### Known not to work, or not built yet
 

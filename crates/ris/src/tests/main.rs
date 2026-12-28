@@ -1,6 +1,8 @@
 #[path = "json_keys.rs"]
 mod json_keys;
 use json_keys::keys;
+#[path = "readme.rs"]
+mod readme;
 use std::collections::BTreeSet;
 
 use clap::CommandFactory;
@@ -521,6 +523,23 @@ fn the_root_help_names_the_kinds_of_id() {
     assert!(help.trim_end().ends_with(line.trim_end()), "{help}");
 }
 
+/// The first word of each `ris` command `text` gives, in a code span or
+/// a fenced block (`ris::skills::commands_named`): the command's name,
+/// which a document is held to. A command that begins with a flag or
+/// with a placeholder (`ris --json`, `ris <command>`) gives none.
+fn command_words(text: &str) -> Vec<String> {
+    ris::skills::commands_named(text, "ris")
+        .into_iter()
+        .map(|command| {
+            command["ris ".len()..]
+                .chars()
+                .take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-')
+                .collect::<String>()
+        })
+        .filter(|word| !word.is_empty() && !word.starts_with('-'))
+        .collect()
+}
+
 /// Every `ris <command>` a skill gives is a command of the program, so
 /// the skills cannot drift from it unnoticed. A given command is read as
 /// its first word.
@@ -530,17 +549,10 @@ fn every_ris_command_in_a_skill_exists() {
     let words: Vec<(&str, String)> = ris::skills::SHIPPED
         .iter()
         .flat_map(|skill| {
-            let named = ris::skills::commands_named(skill.text, "ris");
-            assert!(!named.is_empty(), "{} gives no ris command", skill.name);
-            named.into_iter().map(move |command| {
-                let word: String = command["ris ".len()..]
-                    .chars()
-                    .take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-')
-                    .collect();
-                (skill.name, word)
-            })
+            let words = command_words(skill.text);
+            assert!(!words.is_empty(), "{} gives no ris command", skill.name);
+            words.into_iter().map(move |word| (skill.name, word))
         })
-        .filter(|(_, word)| !word.is_empty() && !word.starts_with('-'))
         .collect();
     for (skill, word) in &words {
         assert!(

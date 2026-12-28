@@ -2,7 +2,7 @@
 //! calls a command's function. No process runs: the log is changed
 //! through the core's commands, as the shell changes it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ris::project::{CliError, Project};
 use ris::render::Output;
@@ -137,7 +137,13 @@ mod apart;
 /// Make `p`'s directory a git repository, on `main`, with no commit,
 /// which the machine's hooks, template and excludes file do not reach.
 pub(crate) fn git_repo(p: &Project) {
-    apart::repository(|args| ris::git::git(&p.root, args));
+    repository(&p.root);
+}
+
+/// Make `dir` a git repository as [`git_repo`] makes a project's, for a
+/// test whose repository is there before its project is.
+pub(crate) fn repository(dir: &Path) {
+    apart::repository(|args| ris::git::git(dir, args));
 }
 
 /// What [`git_repo`] keeps out, where a test can plant it without the
@@ -217,12 +223,18 @@ pub(crate) fn commit(p: &Project, files: &[&str], message: &str) -> String {
 /// and unsigned, for a command that writes a commit: what git prints,
 /// or what it said where it failed.
 pub(crate) fn as_tests(p: &Project, args: &[&str]) -> Result<String, String> {
+    as_tests_in(&p.work, args)
+}
+
+/// Run git with `args` in `dir` as [`as_tests`] runs it in a project's
+/// worktree.
+pub(crate) fn as_tests_in(dir: &Path, args: &[&str]) -> Result<String, String> {
     let (name, email) = (
         format!("user.name={}", identity::NAME),
         format!("user.email={}", identity::EMAIL),
     );
     let fixed = ["-c", &name, "-c", &email, "-c", "commit.gpgsign=false"];
-    ris::git::git(&p.work, &[&fixed[..], args].concat())
+    ris::git::git(dir, &[&fixed[..], args].concat())
 }
 
 /// I-<item> claimed by heron, done and merged at `commit`, as the
