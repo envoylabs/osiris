@@ -1177,7 +1177,10 @@ configuration or runs, whatever `[runner] write` grants: in cargo's
 home (`CARGO_HOME`, or `~/.cargo`) the files `config.toml`, `config`,
 `credentials.toml` and `credentials` and the `bin` directory, and
 `.osiris/.cargo`, since the checks you run outside any sandbox would
-read them. The rest of cargo's home stays a build cache a seat may be
+read them; nor, in cargo's home, the shell scripts rustup's installer
+writes there for your shell's profile to source (`env`, `env.fish`,
+`env.nu`, `env.tcsh`, `env.ps1` and `env.xsh`), since your next shell
+would run them. The rest of cargo's home stays a build cache a seat may be
 given to write. Each run's output is kept under
 `.osiris/runs/`, and its start and stop are in the log.
 

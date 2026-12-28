@@ -201,11 +201,13 @@ fn a_seat_s_agent_is_started_with_what_its_role_and_the_project_allow() {
         "repo/.osiris/config.toml",
         "repo/.osiris/after-merge",
         "repo/.osiris/.cargo",
-        // What cargo, run as the person, reads as configuration or runs.
+        // What cargo, run as the person, reads as configuration or runs,
+        // and what the person's shell sources at its start.
         "home/.cargo/config.toml",
         "home/.cargo/config",
         "home/.cargo/credentials.toml",
         "home/.cargo/bin",
+        "home/.cargo/env",
     ] {
         assert!(deny.contains(&file.to_owned()), "{file}: {deny:?}");
     }

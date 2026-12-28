@@ -227,6 +227,12 @@ fn what_cargo_reads_as_configuration_in_its_home_is_denied() {
         "Edit(//h/.cargo/credentials.toml)",
         "Edit(//h/.cargo/credentials)",
         "Edit(//h/.cargo/bin)",
+        "Edit(//h/.cargo/env)",
+        "Edit(//h/.cargo/env.fish)",
+        "Edit(//h/.cargo/env.nu)",
+        "Edit(//h/.cargo/env.tcsh)",
+        "Edit(//h/.cargo/env.ps1)",
+        "Edit(//h/.cargo/env.xsh)",
     ] {
         assert!(d.contains(&want.to_owned()), "{want} in {d:?}");
     }

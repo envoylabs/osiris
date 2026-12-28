@@ -621,18 +621,40 @@ pub fn git_protected(git: &GitDirs, dir: &Path) -> Vec<PathBuf> {
 /// `git/checkouts` instead would fail every seat's build from the first
 /// merge that brings in a dependency not unpacked yet, since cargo
 /// unpacks it there when a build first needs it.
-const CARGO_HOME_PROTECTED: [&str; 5] = [
+///
+/// The `env` scripts are rustup's, not cargo's: rustup's installer
+/// writes one for each shell at the top of cargo's home and adds a line
+/// to the shell's profile that sources it, so what a seat wrote there
+/// would run as the person at their next shell start. From rustup's
+/// source, branch `master`, read 2026-12-28:
+/// `src/cli/self_update/unix.rs`, `write_env_files`, has "`let
+/// cargo_home = process.cargo_home()?;`" and "`sh.write_script(&script,
+/// &cargo_home, &bin_dir, home_dir.as_deref())?;`";
+/// `src/cli/self_update/shell.rs`, `write_script`, has "`let env_name =
+/// env_dir.join(script.name);`", with the names "`env`" (the default,
+/// for POSIX sh, bash and zsh), "`env.fish`", "`env.nu`", "`env.tcsh`",
+/// "`env.ps1`" and "`env.xsh`"; `add_to_path` in `unix.rs` appends
+/// `source_string` to each of the shell's `rcs`, such as
+/// "`r#\". \"{}/env\"\"#`" to `.profile`, `.bashrc` or `.zshenv`.
+const CARGO_HOME_PROTECTED: [&str; 11] = [
     "config.toml",
     "config",
     "credentials.toml",
     "credentials",
     "bin",
+    "env",
+    "env.fish",
+    "env.nu",
+    "env.tcsh",
+    "env.ps1",
+    "env.xsh",
 ];
 
 /// What in cargo's home at `cargo_home` a seat must never write, though
 /// a project may let it write the home as a build cache
 /// (`[runner] write`): the files cargo reads as configuration, its
-/// credentials, and the programs installed there. The person's run of
+/// credentials, the programs installed there, and the scripts rustup has
+/// the person's shell source (`CARGO_HOME_PROTECTED`). The person's run of
 /// the checks after merges runs cargo outside any sandbox, with a home
 /// of its own, but still reads this home's configuration where this home
 /// is the `.cargo` of a parent of the project (the Configuration page's
