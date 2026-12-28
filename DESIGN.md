@@ -383,10 +383,10 @@ What audit adds to the harness:
   less likely to share a blind spot.
 - **The author does not wait for audit.** It hands the item over with
   `ris done`, and takes its next item once this one has merged; merges
-  never wait for the auditor's reading. A finding about work not yet merged is fixed by
-  its author before the item lands; one about merged work is fixed
-  forward, by an item that cites the work it reworks. A finding the
-  author disputes is queued for the person as a decision,
+  never wait for the auditor's reading. A finding about work not yet
+  merged is fixed by its author before the item lands; one about merged
+  work is fixed forward, by an item that cites the work it reworks. A
+  finding the author disputes is queued for the person as a decision,
   inside the budget. Audit therefore costs agent time, and the person's
   only through disputed findings, which the budget caps.
 - **A finding is evidence, not a falsifier.** It is a judgement and
@@ -404,9 +404,9 @@ per-builder working trees and per-agent environments exist.
 ### Agent names
 
 Each agent seat has a durable name, set in configuration, so that its
-record can be followed across sessions:
-whose merged items are reworked by later items, whose findings are upheld, whose mechanical
-decisions are reclassified at review.
+record can be followed across sessions: whose merged items are reworked
+by later items, whose findings are upheld, whose mechanical decisions
+are reclassified at review.
 
 ```toml
 [agents.heron]
