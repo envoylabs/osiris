@@ -131,8 +131,9 @@ pub fn rebase_unfinished(branch: &str, onto: &str) -> String {
 /// worktree: cargo reads the configuration in every parent of where it
 /// runs, and what it specifies it runs (see [`cargo_protected`]). And the
 /// cargo home that run builds with (`crate::status::after_merge_cargo_home`),
-/// whose unpacked dependency sources it compiles and runs the build
-/// scripts of. The store
+/// as every build the person's process runs on its own does
+/// (`crate::checks::persons_environment`), whose unpacked dependency
+/// sources they compile and run the build scripts of. The store
 /// and evidence beside them stay writable; the chain shows any
 /// tampering with the store.
 pub fn protected(root: &Path, rules: &Path, dir: &Path) -> Vec<PathBuf> {
@@ -602,9 +603,10 @@ pub fn git_protected(git: &GitDirs, dir: &Path) -> Vec<PathBuf> {
 /// that were installed via `cargo install` or `rustup`".
 ///
 /// The rest of the home stays writable as the seats' build cache, and
-/// neither check run of the person's process builds with it, the checks
-/// after merges nor the closing checks of `ris phase close`: both build
-/// with a home of their own (`crate::checks::persons_environment`). The same
+/// no build the person's process runs on its own builds with it: the
+/// checks after merges, the closing checks of `ris phase close` and the
+/// `[install]` build of the person's `ris` (`crate::install::stage`) all
+/// build with a home of their own (`crate::checks::persons_environment`). The same
 /// "Cargo Home" page, read 2026-12-27, says of `registry/src` "If a
 /// downloaded `.crate` archive is required by a package, it is unpacked
 /// into `registry/src` folder where rustc will find the `.rs` files",
@@ -617,7 +619,9 @@ pub fn git_protected(git: &GitDirs, dir: &Path) -> Vec<PathBuf> {
 /// reference's "Source Replacement" page: a `.cargo-checksum.json` "to
 /// protect against accidental modifications"). So a source a seat edited
 /// there may be built as it is, and only the seats' own builds, in their
-/// sandboxes, and the commands the person types themselves, use it. Denying `registry/src` and
+/// sandboxes, and the builds the person types themselves (`cargo`, or
+/// `ris check`, which keeps the environment of whoever runs it), use it.
+/// Denying `registry/src` and
 /// `git/checkouts` instead would fail every seat's build from the first
 /// merge that brings in a dependency not unpacked yet, since cargo
 /// unpacks it there when a build first needs it.
@@ -654,8 +658,9 @@ const CARGO_HOME_PROTECTED: [&str; 11] = [
 /// a project may let it write the home as a build cache
 /// (`[runner] write`): the files cargo reads as configuration, its
 /// credentials, the programs installed there, and the scripts rustup has
-/// the person's shell source (`CARGO_HOME_PROTECTED`). The person's run of
-/// the checks after merges runs cargo outside any sandbox, with a home
+/// the person's shell source (`CARGO_HOME_PROTECTED`). A build the
+/// person's process runs on its own (`crate::checks::persons_environment`
+/// lists them) runs cargo outside any sandbox, with a home
 /// of its own, but still reads this home's configuration where this home
 /// is the `.cargo` of a parent of the project (the Configuration page's
 /// "Hierarchical structure": cargo "looks for configuration files in the

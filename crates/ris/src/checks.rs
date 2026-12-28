@@ -72,18 +72,29 @@ pub fn evidence_header(
     )
 }
 
-/// The variables given to a check that the person's process runs,
-/// outside any sandbox, in the project at `root`, beside those of the
-/// process that runs it: `CARGO_HOME`, a cargo home of the person's runs'
-/// own (`crate::status::after_merge_cargo_home`), made fresh first where
-/// ris did not make it (`crate::status::after_merge_cargo_mark`). Two
-/// runs are the person's: the checks after merges (`ris after-merge`)
-/// and the closing checks of `ris phase close`, which both take their
-/// variables from here, so that neither builds a dependency source a
-/// seat could have changed in the cargo home the seats share (see
-/// `crate::runner::cargo_protected`). The Cargo Book's "Cargo Home"
-/// page, read 2026-12-27: "You can alter the location of the Cargo home
-/// by setting the `CARGO_HOME` environmental variable".
+/// The variables given to a build that the person's process runs on its
+/// own, outside any sandbox, in the project at `root`, beside those of
+/// the process that runs it: `CARGO_HOME`, a cargo home of the person's
+/// runs' own (`crate::status::after_merge_cargo_home`), made fresh first
+/// where ris did not make it (`crate::status::after_merge_cargo_mark`).
+/// Three runs are the person's: the checks after merges (`ris
+/// after-merge`), the closing checks of `ris phase close`, and the
+/// `[install]` build of the person's `ris` (`crate::install::stage`),
+/// which all take their variables from here, so that none builds a
+/// dependency source a seat could have changed in the cargo home the
+/// seats share (see `crate::runner::cargo_protected`). The Cargo Book's
+/// "Cargo Home" page, read 2026-12-27: "You can alter the location of
+/// the Cargo home by setting the `CARGO_HOME` environmental variable".
+///
+/// The three share the one home, and two of them can run at once: the
+/// install build goes before a command of the person's while the
+/// supervisor runs the checks after merges. Unchecked: no page of the
+/// Cargo Book (the copy rustup installs with the stable toolchain, read
+/// 2026-12-28) says whether two runs of cargo may use one home at once.
+/// Every seat's build already relies on it, since the seats build at the
+/// same time with the home they share, so a home apart for the install
+/// build would remove no reliance the project does not already have,
+/// and would download and unpack every dependency a second time.
 pub fn persons_environment(root: &Path) -> std::io::Result<Vec<(&'static str, PathBuf)>> {
     let home = crate::status::after_merge_cargo_home(root);
     let mark = crate::status::after_merge_cargo_mark(root);

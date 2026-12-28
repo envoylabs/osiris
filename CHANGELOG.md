@@ -82,8 +82,9 @@ the contract and `docs/json.schema.json` is its schema.
 - A commit is held to one item and one seat by its trailers. Checks
   marked to run after merges run on the phase branch once a merge
   lands, and the phase does not close until each passes. Those
-  checks and the closing checks, which run outside any sandbox, build
-  with a cargo home no seat may write.
+  checks, the closing checks and the `[install]` build of the person's
+  own `ris`, which run outside any sandbox, build with a cargo home no
+  seat may write.
 - A check's output is kept as evidence, addressed by its hash.
 
 ### Talk: `inbox`, `send`

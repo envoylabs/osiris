@@ -402,7 +402,7 @@ dependency sources it has unpacked in its home, which in the home the
 seats share as a build cache a seat could have changed. The first run
 downloads what the build needs into it. The closing checks of `ris
 phase close`, which you run outside any sandbox as well, build with the
-same home; `ris check` keeps the environment of whoever runs it. One
+same home, as does the `[install]` build of your `ris`; `ris check` keeps the environment of whoever runs it. One
 run of the checks after merges goes at a time, on the
 newest commit, so the merges that land while one runs share the next.
 Each run is recorded with the commit it ran on, and `ris status`, `ris
@@ -1230,7 +1230,10 @@ In a project that builds `ris` itself, `[install]` in the configuration
 keeps your `ris` at the last build that passed every check. A merge
 records its commit; your next command (or `ris install`) builds that
 commit in a checkout outside the repository and installs it where `to`
-says, so you never run a seat's work in progress. While the checks or
+says, so you never run a seat's work in progress. That build runs
+outside any sandbox, so it too is given `.osiris/after-merge-cargo` as
+its `CARGO_HOME`, the cargo home no seat may write, and not the home
+your shell has; its first build downloads what it needs into it. While the checks or
 the merge of a seat's `ris done` or `ris merge` run (they run in the
 installed program, apart from the command that asked for them), your
 commands install nothing: each says in one line that a newer build
