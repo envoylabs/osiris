@@ -157,7 +157,7 @@ fn a_run_that_names_its_model_shows_it_first_and_once() {
     assert_eq!(
         shown,
         [
-            "plugins and MCP servers: not named in this tool's output",
+            "plugins and MCP servers: not listed in this tool's output",
             "done"
         ]
     );

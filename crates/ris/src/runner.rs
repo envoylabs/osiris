@@ -375,7 +375,7 @@ pub fn setup_line(setup: Option<&crate::adapter::Setup>) -> String {
             listed(&s.plugins),
             listed(&s.mcp_servers)
         ),
-        None => "plugins and MCP servers: not named in this tool's output".to_owned(),
+        None => "plugins and MCP servers: not listed in this tool's output".to_owned(),
     }
 }
 

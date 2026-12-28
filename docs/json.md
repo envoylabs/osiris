@@ -56,7 +56,7 @@ tool's default where the binding gave none; and the next is
 `plugins: <names>; MCP servers: <names>`, what the run loaded of the
 person's own setup (`none` for an empty list). For a tool whose output
 gives neither, as the OpenAI agent CLI's does not, a run's first line
-is `plugins and MCP servers: not named in this tool's output`.
+is `plugins and MCP servers: not listed in this tool's output`.
 
 ## Values
 
