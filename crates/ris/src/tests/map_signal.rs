@@ -19,7 +19,7 @@ struct Measure {
     functions: usize,
     one_step: usize,
     /// The list's lines, and those of them spent on one-step marks,
-    /// folded and with each named.
+    /// folded and with each given.
     lines: usize,
     step_lines: usize,
     lines_unfolded: usize,
@@ -130,7 +130,7 @@ fn the_one_step_marks_of_a_real_phase_carry_signal() {
     );
     assert!(
         m.step_lines_unfolded * 2 <= m.lines_unfolded,
-        "with each named, at most half: {m:?}"
+        "with each given, at most half: {m:?}"
     );
     // No call is matched to a method by its bare name.
     assert_eq!(reaching("EvidenceStore::get"), 0, "{m:?}");

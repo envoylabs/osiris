@@ -91,6 +91,7 @@ fn run_stop_as(p: &Project, seat: &str, resets_at: Option<u64>, unreachable: boo
             ended_at: None,
             held_back_until: None,
             unreachable,
+            usage_limit: None,
         },
     )
     .unwrap();
@@ -124,12 +125,12 @@ fn resume(seats: Vec<AgentName>, actor: Actor) -> Command {
 /// process alive, no checks or merge of a seat's running, no latest run
 /// stopped, the process of every merge in the line alive, no check
 /// that runs after merges, the look at the start of the epoch, and no
-/// seat holding back near its usage limit. A test names only the
+/// seat holding back near its usage limit. A test gives only the
 /// answers it is about, and takes the rest from here (`..QUIET`).
 const QUIET: Looks<'static> = Looks {
     alive: &|_| true,
     working: &|_| false,
-    stopped: &|_, _| None,
+    stopped: &|_, _, _| None,
     merging: &|_| true,
     after_merge: AfterMerge::NONE,
     now: 0,
@@ -149,11 +150,10 @@ fn plan_of(
         &p.load().unwrap(),
         &rook(),
         wait_for_work,
-        SpotScope::Off,
         happened,
         &Looks {
             alive: &|_| alive,
-            stopped: &|_, _| stopped,
+            stopped: &|_, _, _| stopped,
             ..QUIET
         },
     )
@@ -218,6 +218,7 @@ fn a_seat_brought_up_is_started_until_its_run_starts_or_its_start_fails() {
         &Command::SetupFault {
             seat: name("rook"),
             what,
+            about: None,
         },
     )
     .unwrap();
@@ -283,10 +284,9 @@ fn plan_at(
         &p.load().unwrap(),
         &rook(),
         wait_for_work,
-        SpotScope::Off,
         happened,
         &Looks {
-            stopped: &|_, _| Some(stopped),
+            stopped: &|_, _, _| Some(stopped),
             working: &|_| working,
             now,
             ..QUIET
@@ -552,6 +552,7 @@ fn a_run_stopped_while_its_seat_held_back_is_started_again_when_the_hold_ends() 
             ended_at: None,
             held_back_until: Some(until),
             unreachable: false,
+            usage_limit: None,
         },
     )
     .unwrap();
@@ -581,10 +582,9 @@ fn a_seat_that_holds_back_with_nothing_in_hand_is_started_by_no_rule_until_its_h
             &p.load().unwrap(),
             &rook(),
             true,
-            SpotScope::Off,
             Happened::Log,
             &Looks {
-                stopped: &|_, _| Some(StopReason::NothingLeft),
+                stopped: &|_, _, _| Some(StopReason::NothingLeft),
                 now,
                 held: &|_| (now < until).then_some(until),
                 ..QUIET
@@ -610,10 +610,9 @@ fn held_plan(p: &Project, happened: Happened, now: u64, stopped: StopReason, unt
         &p.load().unwrap(),
         &rook(),
         true,
-        SpotScope::Off,
         happened,
         &Looks {
-            stopped: &|_, _| Some(stopped),
+            stopped: &|_, _, _| Some(stopped),
             now,
             held: &|_| (now < until).then_some(until),
             ..QUIET
@@ -736,6 +735,7 @@ fn a_pause_or_a_failed_start_after_the_limit_ends_its_wait() {
         &Command::SetupFault {
             seat: name("rook"),
             what,
+            about: None,
         },
     )
     .unwrap();
@@ -828,13 +828,13 @@ fn a_run_s_stop_reason_is_asked_as_the_log_stood_at_the_stop() {
     add_item(&p, "work new to it");
     let stop = latest_stop(&p.load().unwrap().log, &name("rook")).unwrap();
     // The answer is `nothing_left` only for the log as it was at the stop.
-    let at_stop =
-        |l: &Loaded, _: &AgentName| (l.state.len == stop).then_some(StopReason::NothingLeft);
+    let at_stop = |l: &Loaded, _: crate::fault::Fault, _: &AgentName| {
+        (l.state.len == stop).then_some(StopReason::NothingLeft)
+    };
     let plan = plan(
         &p.load().unwrap(),
         &rook(),
         true,
-        SpotScope::Off,
         Happened::Log,
         &Looks {
             stopped: &at_stop,
@@ -1019,7 +1019,6 @@ fn status_plan(p: &Project) -> Plan {
         &p.load().unwrap(),
         &rook(),
         true,
-        SpotScope::Off,
         Happened::Log,
         &Looks {
             stopped: &crate::status::stop_reason_in(p),
@@ -1060,9 +1059,9 @@ fn a_run_that_stops_while_its_seat_is_paused_waits_for_nothing_after_a_resume() 
     add_item(&p, "work new to it");
     let l = p.load().unwrap();
     let stop = latest_stop(&l.log, &name("rook")).unwrap();
-    let at_stop = l.as_at(stop, SpotScope::Off).unwrap();
+    let at_stop = l.as_at(stop).unwrap();
     assert_eq!(
-        crate::status::stop_reason_in(&p)(&at_stop, &name("rook")),
+        crate::status::stop_reason_in(&p)(&at_stop, crate::fault::Fault::Clear, &name("rook")),
         Some(StopReason::Paused)
     );
     assert_eq!(status_waits(&p), (false, false));
@@ -1105,7 +1104,6 @@ fn acts_ending(p: &Project, alive: bool, working: bool) -> Vec<Act> {
         &p.load().unwrap(),
         &rook(),
         true,
-        SpotScope::Off,
         Happened::Time,
         &Looks {
             alive: &|_| alive,
@@ -1144,7 +1142,6 @@ fn a_seat_brought_down_at_once_is_ended_by_no_act_and_its_gone_run_is_recorded()
             &p.load().unwrap(),
             &rook(),
             true,
-            SpotScope::Off,
             Happened::Log,
             &Looks {
                 alive: &|_| false,
@@ -1258,11 +1255,10 @@ fn plan_working(p: &Project, working: bool) -> Plan {
         &p.load().unwrap(),
         &rook(),
         true,
-        SpotScope::Off,
         Happened::Log,
         &Looks {
             working: &|_| working,
-            stopped: &|_, _| Some(StopReason::Holding),
+            stopped: &|_, _, _| Some(StopReason::Holding),
             // A hand-over's merge is made by its work.
             merging: &|_| working,
             ..QUIET
@@ -1343,6 +1339,7 @@ fn a_merge_that_landed_starts_the_seat_only_where_it_has_more_to_take() {
             &Command::Merge {
                 item: ItemId(1),
                 commit: ris_core::ids::CommitHash("abc".to_owned()),
+                lines: None,
             },
         )
         .unwrap();
@@ -1363,6 +1360,7 @@ fn a_message_after_a_merge_that_starts_nothing_starts_the_seat() {
         &Command::Merge {
             item: ItemId(1),
             commit: ris_core::ids::CommitHash("abc".to_owned()),
+            lines: None,
         },
     )
     .unwrap();
@@ -1385,12 +1383,11 @@ fn plan_handed(
         &p.load().unwrap(),
         &rook(),
         true,
-        SpotScope::Off,
         happened,
         &Looks {
             alive: &|_| false,
             working: &|_| working,
-            stopped: &|_, _| Some(stopped),
+            stopped: &|_, _, _| Some(stopped),
             merging: &|_| merging,
             ..QUIET
         },
@@ -1431,6 +1428,7 @@ fn the_supervisor_does_not_end_while_a_hand_over_s_work_is_open() {
         &Command::Merge {
             item: ItemId(1),
             commit: CommitHash("abc".to_owned()),
+            lines: None,
         },
     )
     .unwrap();
@@ -1699,14 +1697,7 @@ fn ris_status_names_what_a_waiting_seat_s_items_wait_for() {
     });
     let l = p.load().unwrap();
     let rook = &rook()[0];
-    let w = waits(
-        &l,
-        rook,
-        true,
-        SpotScope::Off,
-        &crate::status::stop_reason_in(&p),
-    )
-    .expect("it waits");
+    let w = waits(&l, rook, true, &crate::status::stop_reason_in(&p)).expect("it waits");
     let shown = crate::status::waiting_stop(&w, &rook.name);
     assert_eq!(
         shown.waits_on,
@@ -1726,7 +1717,6 @@ fn plan_merging(p: &Project, happened: Happened, merging: bool) -> Plan {
         &p.load().unwrap(),
         &rook(),
         true,
-        SpotScope::Off,
         happened,
         &Looks {
             merging: &|_| merging,
@@ -1786,7 +1776,6 @@ fn after_plan(p: &Project, seats: &[Seat], after_merge: AfterMerge) -> Plan {
         &p.load().unwrap(),
         seats,
         false,
-        SpotScope::Off,
         Happened::Log,
         &Looks {
             after_merge,
@@ -1870,6 +1859,7 @@ fn start_failed(p: &Project, seat: &str) {
         &Command::SetupFault {
             seat: name(seat),
             what,
+            about: None,
         },
     )
     .unwrap();
@@ -1922,4 +1912,298 @@ fn a_start_that_failed_after_an_auditor_s_run_ends_its_start_for_a_failure() {
         after_plan(&p, &wren, AfterMerge::NONE).acts,
         vec![Act::Start(name("wren"), Rule::CheckFailed)]
     );
+}
+
+/// A project where rook claimed I-1 in a run, handed it over, reported a
+/// setup fault in that run, about I-1 where `about` is set, and its
+/// session ended, with I-2 beside it in its queue.
+fn faulted_holding(project_name: &str, about: bool) -> Project {
+    let p = project(project_name);
+    add_item(&p, "the work");
+    add_item(&p, "more work");
+    run_start(&p, "rook");
+    claim(&p);
+    hand_over(&p);
+    fault(&p, about);
+    run_stop(&p, "rook");
+    p
+}
+
+/// rook reports a setup fault, about I-1 where `about` is set.
+fn fault(p: &Project, about: bool) {
+    let what = p
+        .text("what", "built test programs would not start")
+        .unwrap();
+    run(
+        p,
+        &Command::SetupFault {
+            seat: name("rook"),
+            what,
+            about: about.then_some(ItemId(1)),
+        },
+    )
+    .unwrap();
+}
+
+/// I-1, which rook holds, merges.
+fn merge_one(p: &Project) {
+    merge_by(p, "rook");
+}
+
+/// I-1, which `seat` holds, merges.
+fn merge_by(p: &Project, seat: &str) {
+    own::finish(p, ItemId(1), name(seat));
+    run(
+        p,
+        &Command::Merge {
+            item: ItemId(1),
+            commit: CommitHash("abc".to_owned()),
+            lines: None,
+        },
+    )
+    .unwrap();
+}
+
+/// The plan for a log that moved, rook's work not running, and its
+/// latest run finished holding an item, not paused at its stop, with
+/// its faults where the supervisor finds them.
+fn plan_faulted(p: &Project) -> Plan {
+    plan_faulted_ended(p, &crate::runner::RunEnd::Finished, Happened::Log, 0)
+}
+
+/// The plan at `now` for the log as `p` holds it, `happened` as given,
+/// rook's work not running, and its latest run ended as `end` holding
+/// an item, not paused at its stop, with its faults where the
+/// supervisor finds them.
+fn plan_faulted_ended(
+    p: &Project,
+    end: &crate::runner::RunEnd,
+    happened: Happened,
+    now: u64,
+) -> Plan {
+    plan(
+        &p.load().unwrap(),
+        &rook(),
+        true,
+        happened,
+        &Looks {
+            stopped: &|_, fault, _| {
+                Some(crate::status::stopped(end.clone(), fault, false, true, Vec::new()).reason)
+            },
+            now,
+            ..QUIET
+        },
+    )
+}
+
+/// A project where rook claimed I-1 in a run, handed it over, reported a
+/// setup fault about it, and its run ended because its agent tool could
+/// not reach its service; then I-1 merged. It gives the time of the
+/// stop as the log has it.
+fn faulted_unreachable(project_name: &str) -> (Project, u64) {
+    let p = project(project_name);
+    add_item(&p, "the work");
+    add_item(&p, "more work");
+    run_start(&p, "rook");
+    claim(&p);
+    hand_over(&p);
+    fault(&p, true);
+    let stop = run_stop_unreachable(&p, "rook");
+    merge_one(&p);
+    (p, stop)
+}
+
+/// A fault that is over leaves the stop to how the run ended: a run
+/// that could not reach its service keeps that reason, and is started
+/// by its backoff and not at once for the merge of the fault's item.
+#[test]
+fn a_fault_over_in_a_run_that_could_not_reach_its_service_keeps_its_backoff() {
+    use crate::runner::RunEnd;
+    let (p, stop) = faulted_unreachable("fault-over-unreachable");
+    assert_eq!(
+        crate::fault::of(&p.load().unwrap(), &name("rook")),
+        crate::fault::Fault::Over
+    );
+    assert_eq!(
+        crate::status::stopped(
+            RunEnd::Unreachable,
+            crate::fault::Fault::Over,
+            false,
+            false,
+            Vec::new()
+        )
+        .reason,
+        StopReason::Unreachable
+    );
+    let due = stop + millis(REACH_FIRST);
+    let before = plan_faulted_ended(&p, &RunEnd::Unreachable, Happened::Log, due - 1000);
+    assert!(before.acts.is_empty(), "{before:?}");
+    assert_eq!(
+        plan_faulted_ended(&p, &RunEnd::Unreachable, Happened::Time, due).acts,
+        start(Rule::Reach)
+    );
+}
+
+/// A fault that is over leaves a run that ended in error, or with no
+/// result, to wait for the person, as it would with no fault: neither
+/// the merge of the fault's item nor new work starts it.
+#[test]
+fn a_fault_over_in_a_run_that_ended_in_error_waits_for_the_person() {
+    use crate::runner::RunEnd;
+    for (end, reason) in [
+        (RunEnd::Error, StopReason::Error),
+        (RunEnd::NoResult, StopReason::NoResult),
+    ] {
+        assert_eq!(
+            crate::status::stopped(end, crate::fault::Fault::Over, false, false, Vec::new()).reason,
+            reason
+        );
+    }
+    let p = faulted_holding("fault-over-error", true);
+    merge_one(&p);
+    add_item(&p, "work new to it");
+    for end in [RunEnd::Error, RunEnd::NoResult] {
+        let plan = plan_faulted_ended(&p, &end, Happened::Log, 0);
+        assert!(plan.acts.is_empty(), "{end:?}: {plan:?}");
+    }
+}
+
+/// A fault is over only on a merge of its item from the claim of the
+/// seat that raised it. rook raises a fault about I-1 and releases it;
+/// wren claims I-1 and it merges as wren's. rook's fault stands, and
+/// rook waits for the person.
+#[test]
+fn a_fault_whose_item_another_seat_merged_after_a_release_still_stands() {
+    let p = project("fault-released");
+    add_item(&p, "the work");
+    add_item(&p, "more work");
+    run_start(&p, "rook");
+    claim(&p);
+    fault(&p, true);
+    run(
+        &p,
+        &Command::Release {
+            item: ItemId(1),
+            by: Actor::Agent(name("rook")),
+        },
+    )
+    .unwrap();
+    run_stop(&p, "rook");
+    run(
+        &p,
+        &Command::Claim {
+            item: ItemId(1),
+            agent: name("wren"),
+        },
+    )
+    .unwrap();
+    merge_by(&p, "wren");
+    assert_eq!(
+        crate::fault::of(&p.load().unwrap(), &name("rook")),
+        crate::fault::Fault::Stands
+    );
+    add_item(&p, "work new to it");
+    assert!(plan_faulted(&p).acts.is_empty());
+}
+
+#[test]
+fn a_seat_whose_fault_was_about_an_item_that_merged_since_is_started_for_its_queue() {
+    let p = faulted_holding("fault-over", true);
+    assert!(
+        plan_faulted(&p).acts.is_empty(),
+        "not before its item merges"
+    );
+    assert_eq!(
+        crate::fault::of(&p.load().unwrap(), &name("rook")),
+        crate::fault::Fault::Stands
+    );
+    merge_one(&p);
+    assert_eq!(plan_faulted(&p).acts, hand_start(Wake::Merged));
+    assert_eq!(
+        crate::fault::of(&p.load().unwrap(), &name("rook")),
+        crate::fault::Fault::Over
+    );
+}
+
+#[test]
+fn a_seat_whose_fault_was_about_an_item_not_merged_waits_for_ris_up() {
+    let p = faulted_holding("fault-unmerged", true);
+    // Its item's checks fail: what would start a seat with no fault.
+    check_failed(&p);
+    add_item(&p, "work new to it");
+    assert!(plan_faulted(&p).acts.is_empty());
+}
+
+#[test]
+fn a_seat_whose_fault_was_about_no_item_waits_for_ris_up_after_a_merge() {
+    let p = faulted_holding("fault-no-item", false);
+    merge_one(&p);
+    add_item(&p, "work new to it");
+    assert!(plan_faulted(&p).acts.is_empty());
+    assert_eq!(
+        crate::fault::of(&p.load().unwrap(), &name("rook")),
+        crate::fault::Fault::Stands
+    );
+    person(&p, up, "rook");
+    assert_eq!(plan_faulted(&p).acts, start(Rule::BroughtUp));
+}
+
+#[test]
+fn a_seat_paused_after_its_fault_is_not_started_when_its_item_merges() {
+    let p = faulted_holding("fault-paused", true);
+    person(&p, pause, "rook");
+    merge_one(&p);
+    assert!(plan_faulted(&p).acts.is_empty());
+    // Nor once resumed: the pause ended its wait, as it does any wait.
+    person(&p, resume, "rook");
+    add_item(&p, "work new to it");
+    assert!(plan_faulted(&p).acts.is_empty());
+}
+
+/// A pause while the run went outranks a fault that is over: the run's
+/// stop read as paused, as it would with no fault, so the merge of the
+/// fault's item and a resume after it start nothing, and `ris status`
+/// says nothing waits.
+#[test]
+fn a_seat_paused_before_its_faulted_run_stops_is_not_started_after_its_item_merges_and_a_resume() {
+    let p = configured("fault-paused-in-run");
+    add_item(&p, "the work");
+    add_item(&p, "more work");
+    ran(&p, "rook", || {
+        claim(&p);
+        hand_over(&p);
+        fault(&p, true);
+        person(&p, pause, "rook");
+    });
+    merge_one(&p);
+    person(&p, resume, "rook");
+    add_item(&p, "work new to it");
+    assert_eq!(
+        crate::fault::of(&p.load().unwrap(), &name("rook")),
+        crate::fault::Fault::Over
+    );
+    let plan = status_plan(&p);
+    assert!(plan.acts.is_empty(), "{plan:?}");
+    assert_eq!(status_waits(&p), (false, false));
+}
+
+/// A seat whose faults are each over says so where it would say `setup
+/// fault`, and is shown as waiting where the supervisor waits for it.
+#[test]
+fn a_fault_over_is_said_in_place_of_a_setup_fault() {
+    use crate::fault::Fault;
+    use crate::runner::RunEnd;
+    let said = |fault| {
+        crate::status::stop_said(
+            &crate::status::stopped(RunEnd::Finished, fault, false, true, Vec::new()),
+            Role::Builder,
+        )
+    };
+    assert_eq!(said(Fault::Stands), "stopped: setup fault");
+    assert_eq!(
+        said(Fault::Over),
+        "stopped: its setup fault was raised over an item that has since merged"
+    );
+    assert!(crate::wait::waits_after(StopReason::FaultOver, true));
+    assert!(!crate::wait::waits_after(StopReason::SetupFault, true));
 }

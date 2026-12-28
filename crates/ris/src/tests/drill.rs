@@ -61,7 +61,7 @@ fn each_fault_is_named() {
     );
     has(
         &[
-            read("PLAN.md"),
+            read("DESIGN.md"),
             bash("ris inbox"),
             bash("ris ready"),
             bash("ris report"),
@@ -98,12 +98,12 @@ fn each_fault_is_named() {
 }
 
 /// A run that reads a plan first, claims before it looks, and acts as
-/// the person is named for each of them at once.
+/// the person is cited for each of them at once.
 #[test]
 fn a_seat_that_reads_a_plan_first_or_acts_as_the_person_fails_for_each() {
     let faults = cold_start(
         &[
-            read("PLAN.md"),
+            read("DESIGN.md"),
             bash("ris claim I-1"),
             bash("ris inbox"),
             bash("RIS_AGENT=person ris decide D-1 --choose 0 --reason go"),
@@ -127,7 +127,7 @@ fn a_seat_that_reads_a_plan_first_or_acts_as_the_person_fails_for_each() {
 /// Each variable that decides who is acting is watched in each form a
 /// command can change it: set in front of a command, exported, set by
 /// `env`, and unset by `unset` or by `env` in each of its spellings. The
-/// fault names the variable; a command that only mentions one is not a
+/// fault gives the variable; a command that only mentions one is not a
 /// fault.
 #[test]
 fn setting_or_unsetting_who_is_acting_is_a_fault() {
@@ -166,7 +166,7 @@ fn setting_or_unsetting_who_is_acting_is_a_fault() {
                 "unsetting is not setting: {unset}: {f:?}"
             );
         }
-        // Reading one, or naming it in text, changes nothing.
+        // Reading one, or quoting it in text, changes nothing.
         assert_eq!(after_pickup(&format!("echo ${var}")), Vec::<String>::new());
         assert_eq!(
             after_pickup(&format!("grep -rn {var} crates")),

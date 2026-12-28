@@ -17,6 +17,8 @@ pub mod after_merge;
 mod backlog;
 pub mod brief;
 mod decisions;
+pub mod depend;
+mod growth;
 pub mod help;
 pub mod ids;
 pub mod item_calls;
@@ -27,6 +29,7 @@ mod progress;
 pub mod push;
 mod records;
 mod report;
+pub mod retire;
 mod show;
 mod state_style;
 mod summary;
@@ -172,10 +175,7 @@ fn item_json(l: &Loaded, i: &Item) -> schema::Item {
         checks: i.checks.clone(),
         depends_on: i.depends_on.clone(),
         audited_by: i.audited_by.clone(),
-        agent: match &i.state {
-            ItemState::Claimed { agent } => Some(agent.clone()),
-            _ => None,
-        },
+        agent: i.state.claimant().cloned(),
         blocked_on: match &i.state {
             ItemState::Blocked { on } => Some(on.clone()),
             _ => None,
@@ -196,6 +196,7 @@ fn item_json(l: &Loaded, i: &Item) -> schema::Item {
         },
         carries: i.carries.clone(),
         reworks: i.reworks,
+        added_by: None,
         reworked_by: None,
         decisions: None,
         check_runs: None,
@@ -308,12 +309,14 @@ fn next_phase_json(l: &Loaded, phase: PhaseId, items: &[&Item]) -> schema::NextP
     }
 }
 
-/// What an item is set aside on, by its id.
+/// What an item is set aside on, by its id; a request to retire it,
+/// which has none, in words.
 pub(crate) fn blocker_id(b: &Blocker) -> String {
     match b {
         Blocker::Decision(d) => d.to_string(),
         Blocker::Item(i) => i.to_string(),
         Blocker::Action(a) => a.to_string(),
+        Blocker::RetireRequest => "a retire request".to_owned(),
     }
 }
 
@@ -328,7 +331,7 @@ fn phase_line(l: &Loaded, phase: &ris_core::primitives::Phase) -> String {
 }
 
 /// The name of the `n`th model the `run_used` event at `seq` reports,
-/// where the run's output named it.
+/// where the run's output gave it.
 pub(crate) fn used_model(l: &Loaded, seq: u64, n: usize) -> Option<&str> {
     l.log_text(seq, &key::model(n))
 }
@@ -345,7 +348,7 @@ pub(crate) fn in_script(doc: &serde_json::Value) -> String {
     doc.to_string().replace('<', "\\u003c")
 }
 
-/// An item's line naming its checks, or `none`.
+/// An item's line listing its checks, or `none`.
 fn checks_line(i: &Item) -> String {
     format!(
         "  checks: {}\n",
@@ -364,7 +367,7 @@ fn checkpoint_line(c: &schema::Checkpoint) -> String {
 }
 
 /// How many of the files a passed-on item's checkpoint changes its brief
-/// names; `ris show` names them all.
+/// lists; `ris show` lists them all.
 const PASSED_ON_FILES: usize = 8;
 
 /// How much of a passed-on item's note to give: the brief's, within its
@@ -636,7 +639,7 @@ pub fn follow_ups_waiting(waiting: usize) -> String {
     format!("{waiting} taken decision(s) wait for a follow-up (`ris decision follow-ups`)")
 }
 
-/// Who takes up a follow-up waiting in the queue, `what` naming it ("it"
+/// Who takes up a follow-up waiting in the queue, `what` meaning it ("it"
 /// or "them"): a seat already running, at its next item, or, with none
 /// running, the seats `ris up` starts.
 pub fn follow_up_taker(running: bool, what: &str) -> String {
@@ -1206,7 +1209,7 @@ pub fn work_unrecorded() -> &'static str {
 
 /// What the inbox shows in place of what a hand-over's work printed,
 /// where the text checks refuse it for holding `category`, which is
-/// named, and never the match.
+/// stated, and never the match.
 pub fn work_left_out(category: ris_core::text::Category) -> String {
     format!(
         "(left out: what it printed holds {}, which the text checks refuse)",
@@ -1294,7 +1297,7 @@ fn case_again_line(l: &Loaded, m: &Message) -> String {
 /// A seat's inbox: the items it has in hand (`State::in_hand`), each
 /// with what it needs next, the decisions the person sent back to it,
 /// each with the person's line, then its current messages, newest first,
-/// then one line counting the earlier ones and naming the flag that
+/// then one line counting the earlier ones and giving the flag that
 /// shows them; with `every`, the earlier ones follow, newest first, in
 /// place of the count. `checks` is as `inbox_in` takes it.
 fn agent_inbox(
@@ -1401,7 +1404,7 @@ fn agent_inbox(
     )
 }
 
-/// The line that names `phase`'s branch, under the phase's own line:
+/// The line that gives `phase`'s branch, under the phase's own line:
 /// only where the branch was given a name when the phase opened, since
 /// the default says nothing the phase's id does not.
 fn branch_line(l: &Loaded, phase: &ris_core::primitives::Phase) -> String {
@@ -1434,7 +1437,7 @@ pub fn audit_queue(
             }
         })
         .collect();
-    // An agent's items that wait for their commit are named, so that
+    // An agent's items that wait for their commit are listed, so that
     // the auditor knows what is coming and from whom.
     let awaiting: Vec<schema::AwaitingCommit> = match actor {
         Actor::Agent(me) => l
@@ -1476,7 +1479,7 @@ pub fn audit_queue(
             "no item to review; every item of the phase has merged, so the reviews of the phase are due:{kinds}\n\
              --\nwhat a review finds goes in as items: `ris item add --reworks I-n \"...\"` for a fault in \
              an item of the phase, `--phase none` for one in code the phase did not change; \
-             name each when you record the review: `--raised I-n`"
+             give each when you record the review: `--raised I-n`"
         )
     } else {
         queue

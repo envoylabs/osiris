@@ -6,9 +6,9 @@ fn temp_store(test: &str) -> EvidenceStore {
     EvidenceStore::open(crate::scratch::dir(&format!("evidence-test-{test}"))).unwrap()
 }
 
-/// An id names evidence by `E-` or `E`, in either case, and at least
+/// An id cites evidence by `E-` or `E`, in either case, and at least
 /// eight hex digits, which come back in lower case; anything shorter,
-/// or not hex, or of another kind, names none.
+/// or not hex, or of another kind, cites none.
 #[test]
 fn an_id_names_evidence_by_the_start_of_its_hash() {
     for (id, hex) in [
@@ -23,8 +23,8 @@ fn an_id_names_evidence_by_the_start_of_its_hash() {
     }
 }
 
-/// A start names the one id whose hash begins with it; with none or
-/// several, it names none and says how many.
+/// A start cites the one id whose hash begins with it; with none or
+/// several, it cites none and says how many.
 #[test]
 fn a_start_names_one_of_some_ids_only_where_one_has_it() {
     let id = |hex: &str| EvidenceId(Hash::from_hex(&hex.repeat(32)).unwrap());

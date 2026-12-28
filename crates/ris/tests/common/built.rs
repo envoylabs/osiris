@@ -6,12 +6,12 @@
 //! ([`Build::shared`]) or a copy of it made by copying files, with no
 //! process ([`Build::copy_to`]).
 //!
-//! A copy is the same project only where nothing in it names the
-//! directory it was built in, and a project in which a file holds that
-//! directory's path is not copied ([`Build::copyable`]). Git names it in
+//! A copy is the same project only where nothing in it gives the path
+//! of the directory it was built in, and a project in which a file holds
+//! that path is not copied ([`Build::copyable`]). Git gives it in
 //! three places a build may leave, and these are said by name: a
-//! worktree, whose `.git` file names its git directory by an absolute
-//! path; a repository with worktrees, whose `.git/worktrees` names each
+//! worktree, whose `.git` file gives its git directory by an absolute
+//! path; a repository with worktrees, whose `.git/worktrees` gives each
 //! worktree by one; and a repository with a remote, whose URL for a
 //! repository on the same disk is its path. Any other file that holds
 //! the path, as one would where `ris` came to record the project's root,
@@ -68,7 +68,7 @@ pub const CONFIG_FILE: &str = ".osiris/config.toml";
 pub const CHECKS_FILE: &str = ".osiris/checks.toml";
 
 /// A checks file whose one check, `ok`, passes: for a project whose
-/// items need a check to name and nothing of what it runs.
+/// items need a check to cite and nothing of what it runs.
 pub const CHECK_OK: &str = "[checks.ok]\ncommand = \"true\"\n";
 
 /// What a test project's configuration says before its own lines: a
@@ -209,7 +209,7 @@ impl Build {
     }
 
     /// Whether the project can be copied by its files: why not, where
-    /// something in it names the directory it was built in.
+    /// something in it gives the path of the directory it was built in.
     pub fn copyable(&self) -> Result<(), String> {
         self.built().copyable
     }
@@ -243,7 +243,7 @@ impl Build {
 }
 
 /// Why the tree at `dir` cannot be copied by its files, as the module
-/// says: the first place in it that names the directory by its path,
+/// says: the first place in it that gives the directory by its path,
 /// said as git's where it is one of git's.
 fn copyable(dir: &Path) -> Result<(), String> {
     entries(dir)
@@ -274,7 +274,7 @@ fn holds_the_path(path: &Path, dir: &Path) -> Option<String> {
         .then(|| format!("{} holds the path it was built in", path.display()))
 }
 
-/// What git keeps at `path` that names a directory by its absolute path,
+/// What git keeps at `path` that gives a directory by its absolute path,
 /// said as a reason; `None` where it keeps nothing of the kind there.
 fn names_its_place(path: &Path) -> Option<String> {
     let name = path.file_name()?.to_str()?;
@@ -282,13 +282,13 @@ fn names_its_place(path: &Path) -> Option<String> {
     let at = path.display();
     match (parent, name) {
         (_, ".git") if path.is_file() => {
-            Some(format!("{at} is a worktree's, naming its git directory"))
+            Some(format!("{at} is a worktree's, giving its git directory"))
         }
-        (".git", "worktrees") => Some(format!("{at} names the repository's worktrees")),
+        (".git", "worktrees") => Some(format!("{at} lists the repository's worktrees")),
         (".git", "config") => fs::read_to_string(path)
             .ok()
             .filter(|text| text.lines().any(|l| l.trim_start().starts_with("[remote ")))
-            .map(|_| format!("{at} names a remote, by its path")),
+            .map(|_| format!("{at} gives a remote, by its path")),
         _ => None,
     }
 }
@@ -312,7 +312,7 @@ fn entries(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
 
 /// Copy the tree at `from` to `to`, making `to`: each directory made,
 /// each file copied with its permissions, each link made again to what
-/// it names.
+/// it points at.
 fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     fs::create_dir_all(to)?;
     fs::read_dir(from)?.try_for_each(|entry| {

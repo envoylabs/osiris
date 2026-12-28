@@ -52,7 +52,7 @@ pub fn rust_sources(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// `path` as git names it from `root`: relative to it, with `/` between
+/// `path` as git gives it from `root`: relative to it, with `/` between
 /// its parts.
 pub fn named_from(root: &Path, path: &Path) -> String {
     path.strip_prefix(root)
@@ -117,7 +117,7 @@ pub fn workspace_root() -> PathBuf {
 }
 
 /// The workspace's crates, each by its directory: the members the
-/// workspace's `Cargo.toml` names, which name each crate by its path and
+/// workspace's `Cargo.toml` lists, which give each crate by its path and
 /// use no pattern.
 pub fn workspace_crates() -> Vec<PathBuf> {
     let root = workspace_root();
@@ -168,7 +168,7 @@ pub fn crate_sources() -> CrateSources {
     }
 }
 
-/// How a call names what it calls.
+/// How a call refers to what it calls.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Called {
     /// As a method of a value: `child.wait()`.
@@ -181,7 +181,7 @@ pub enum Called {
 }
 
 /// A call in a source: the line it starts on, the name it calls, how it
-/// names it, and how many arguments it gives.
+/// refers to it, and how many arguments it gives.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Call {
     pub line: usize,

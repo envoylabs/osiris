@@ -34,13 +34,13 @@ pub(crate) const DEADLINE: Duration = Duration::from_secs(180);
 /// runs `ris` waits here for each run to end.
 const LOOK_AGAIN: Duration = Duration::from_millis(20);
 
-/// Wait until `done` holds, or fail naming `what` once [`DEADLINE`] has
+/// Wait until `done` holds, or fail saying `what` once [`DEADLINE`] has
 /// passed.
 pub(crate) fn until(what: &str, done: impl FnMut() -> bool) {
     until_within(DEADLINE, done, || what.to_owned());
 }
 
-/// Wait until `found` gives something, and give it, or fail naming
+/// Wait until `found` gives something, and give it, or fail saying
 /// `what` once [`DEADLINE`] has passed.
 pub(crate) fn until_some<T>(what: &str, found: impl FnMut() -> Option<T>) -> T {
     first_within(DEADLINE, std::iter::repeat_with(found), || what.to_owned())

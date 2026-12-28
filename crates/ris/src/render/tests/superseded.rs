@@ -1,5 +1,5 @@
 //! A superseded item in each output that shows one: it leaves
-//! `ris ready` for good, `ris show` and `ris report` name what replaced
+//! `ris ready` for good, `ris show` and `ris report` cite what replaced
 //! it, and what depended on it waits on the replacement.
 
 use ris_core::command::Tag;

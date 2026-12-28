@@ -95,8 +95,8 @@ fn commits_in_hand(p: &Project, l: &Loaded, seat: &AgentName) -> BTreeMap<ItemId
 
 /// For each of the `done` items, whether one of the commit `messages`
 /// (those on a seat's branch and not yet on the phase's) is its commit:
-/// one whose `Item:` trailer names it, or, in a project with trailers
-/// off, any commit at all, since nothing else in a message names an
+/// one whose `Item:` trailer cites it, or, in a project with trailers
+/// off, any commit at all, since nothing else in a message cites an
 /// item and the branch carries one item's commit at a time.
 pub(crate) fn committed(
     done: &[ItemId],
@@ -145,6 +145,28 @@ pub(crate) fn send(
         format!("sent {id} to {to}"),
         &schema::Sent { message: id },
     ))
+}
+
+/// Send `seat`, from the person, a handoff about `about` that says
+/// `body`, in a process that has appended `appended`
+/// (`Project::run_after`'s result). The message ris itself writes
+/// to a seat on the person's behalf: a claim a retire ended, work passed
+/// on at a usage limit, a worktree `ris up` could not rebase.
+pub(crate) fn hand_off(
+    p: &Project,
+    appended: &Appended,
+    seat: &AgentName,
+    about: Option<ItemId>,
+    body: &str,
+) -> Result<(Loaded, Vec<ris_core::Event>, Appended), CliError> {
+    let handoff = Command::MessageSend {
+        from: Actor::Person,
+        to: seat.clone(),
+        kind: MessageKind::Handoff,
+        about,
+        body: p.text("body", body)?,
+    };
+    p.run_after(appended, &handoff)
 }
 
 #[cfg(test)]

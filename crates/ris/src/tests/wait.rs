@@ -34,7 +34,7 @@ fn with_spot_scope(p: &Project, scope: &str) -> Project {
     )
 }
 
-/// `by` hands `item` over at a commit the test names, as `ris done`
+/// `by` hands `item` over at a commit the test gives, as `ris done`
 /// records it; nothing here reads the commit.
 fn hand_over(p: &Project, item: ItemId, by: &str) {
     own::run(
@@ -157,6 +157,7 @@ fn unrelated_run(p: &Project, who: &str) {
             ended_at: None,
             held_back_until: None,
             unreachable: false,
+            usage_limit: None,
         },
     );
 }
@@ -387,6 +388,7 @@ fn a_waiting_auditor_starts_again_for_the_reviews_of_the_phase_once_every_item_h
         &Command::Merge {
             item,
             commit: CommitHash("abc".into()),
+            lines: None,
         },
     );
     let l = p.load().unwrap();
@@ -623,6 +625,7 @@ fn a_wait_ends_when_the_seat_is_paused_runs_again_or_the_phase_closes() {
             ended_at: None,
             held_back_until: None,
             unreachable: false,
+            usage_limit: None,
         },
     );
 

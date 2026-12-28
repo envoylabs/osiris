@@ -1,5 +1,5 @@
 //! Before any seat starts, `ris up` checks that the writing seats can
-//! run the project's checks: the build tool a check names may write its
+//! run the project's checks: the build tool a check runs may write its
 //! caches and reach its registry, and its program is on PATH. Phase
 //! open says the same, so the configuration is fixed first. What the
 //! check finds missing, and its words, are `ris::preflight`'s, tested
@@ -115,7 +115,7 @@ impl Rig {
 fn up_starts_no_seat_until_the_checks_can_run_and_a_fault_shows_in_status() {
     let rig = Rig::new();
 
-    // Phase open names what is missing, and the lines that allow it.
+    // Phase open says what is missing, and the lines that allow it.
     let opened = rig.ok(None, &["phase", "open", "preflight"]);
     assert!(
         opened.contains("write = [\"~/.cargo/registry\", \"~/.cargo/git\"]"),

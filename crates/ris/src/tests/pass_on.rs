@@ -203,7 +203,7 @@ fn the_pass_stands_with_its_note_until_the_item_merges() {
 }
 
 /// The brief of a passed-on item, for the seat that claims it next,
-/// names the checkpoint and gives the note: whose it was, the reset, the
+/// cites the checkpoint and gives the note: whose it was, the reset, the
 /// check runs recorded until the pass, the files and the start of the
 /// seat's last words, and how to build on it. `ris show` gives the note
 /// whole.
@@ -367,7 +367,7 @@ fn the_brief_of_a_passed_on_item_counts_each_earlier_checkpoint_it_has_to_take_i
     assert!(format!("{text}\n").contains(&one), "{text}");
 }
 
-/// The brief names at most so many files, with where to read the rest.
+/// The brief lists at most so many files, with where to read the rest.
 #[test]
 fn the_brief_names_the_first_files_and_counts_the_rest() {
     let many: Vec<String> = (1..=10).map(|n| format!("f{n}.rs")).collect();
@@ -445,6 +445,32 @@ fn repository(name: &str) -> PathBuf {
 /// Write `text` to `file` in `dir`.
 fn write(dir: &Path, file: &str, text: &str) {
     std::fs::write(dir.join(file), text).expect("the file is written");
+}
+
+/// A worktree whose index another git holds locked, as a `git status`
+/// refreshing it does, is not put back, and what is said is git's words
+/// about the lock; once the lock is let go, it is.
+#[test]
+fn a_worktree_whose_index_is_locked_is_not_put_back() {
+    let dir = repository("locked");
+    write(&dir, "a.txt", "one\n");
+    ok(&dir, &["add", "--all"]);
+    ok(&dir, &["commit", "-q", "-m", "base"]);
+    ok(&dir, &["branch", "phase"]);
+    write(&dir, "a.txt", "changed\n");
+    let lock = dir.join(".git/index.lock");
+    std::fs::write(&lock, "").expect("the lock is taken");
+
+    let refused = put_back(&dir, "phase").expect_err("a locked index stops the reset");
+    assert!(refused.contains("index.lock"), "{refused}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("a.txt")).expect("a.txt is there"),
+        "changed\n"
+    );
+    std::fs::remove_file(&lock).expect("the lock is let go");
+    put_back(&dir, "phase").expect("the worktree is put back");
+    assert_eq!(ok(&dir, &["status", "--porcelain"]), "");
+    std::fs::remove_dir_all(&dir).expect("the test's directory is removed");
 }
 
 /// The files a checkpoint changes are those of the seat's commits and of

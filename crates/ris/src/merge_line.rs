@@ -4,7 +4,9 @@
 //! The line is read from the log and from nothing else. A merge joins
 //! it by the record that it was asked for (`MergeAsked`) and leaves it
 //! by the record of how it ended: made (`ItemMerged`), refused
-//! (`MergeRefused`), or gone with neither (`MergeLeft`). The merge at
+//! (`MergeRefused`), or gone with neither (`MergeLeft`), as
+//! `Structure::line_move` states for this and for the state's set of
+//! the items in the line (`State::merging`). The merge at
 //! the head of the line is the one whose turn it is; the others wait,
 //! each until the log shows the line has moved, with no limit of time.
 //!
@@ -15,7 +17,7 @@
 //! with no supervisor alive. The lock a merge is made under
 //! (`crate::merge_lock`) stays as the guard against two at once.
 
-use ris_core::event::{Event, Structure};
+use ris_core::event::{Event, LineMove, Structure};
 use ris_core::ids::{AgentName, ItemId};
 
 /// A merge that was asked for and has not ended.
@@ -56,29 +58,25 @@ pub fn line_of<'a>(records: impl Iterator<Item = (u64, &'a Structure)>) -> Line 
 
 /// `line` after one record, `structure`, appended at `at`.
 pub fn next(line: Line, at: u64, structure: &Structure) -> Line {
-    match structure {
-        Structure::MergeAsked { item, seat } if !line.asked.iter().any(|a| a.item == *item) => {
-            Line {
-                turn_since: if line.asked.is_empty() {
-                    at
-                } else {
-                    line.turn_since
-                },
-                asked: line
-                    .asked
-                    .into_iter()
-                    .chain(std::iter::once(Asked {
-                        item: *item,
-                        seat: seat.clone(),
-                        at,
-                    }))
-                    .collect(),
-            }
-        }
-        Structure::ItemMerged { item, .. }
-        | Structure::MergeRefused { item, .. }
-        | Structure::MergeLeft { item } => without(line, *item, at),
-        _ => line,
+    match structure.line_move() {
+        Some(LineMove::Join { item, seat }) if !line.asked.iter().any(|a| a.item == item) => Line {
+            turn_since: if line.asked.is_empty() {
+                at
+            } else {
+                line.turn_since
+            },
+            asked: line
+                .asked
+                .into_iter()
+                .chain(std::iter::once(Asked {
+                    item,
+                    seat: seat.clone(),
+                    at,
+                }))
+                .collect(),
+        },
+        Some(LineMove::Leave(item)) => without(line, item, at),
+        Some(LineMove::Join { .. }) | None => line,
     }
 }
 

@@ -24,13 +24,17 @@ use crate::status::StopReason;
 
 /// Whether a seat whose run stopped for `reason` waits for more: a run
 /// that finished normally, with an item in hand or with none, with or
-/// without work ready for it, and not for a usage limit, a setup fault
-/// or a pause; and only while a phase is open.
+/// without work ready for it, or that reported setup faults each of
+/// which is over (`crate::fault`), and not for a usage limit, a setup
+/// fault that stands or a pause; and only while a phase is open.
 pub fn waits_after(reason: StopReason, phase_open: bool) -> bool {
     phase_open
         && matches!(
             reason,
-            StopReason::NothingLeft | StopReason::WorkReady | StopReason::Holding
+            StopReason::NothingLeft
+                | StopReason::WorkReady
+                | StopReason::Holding
+                | StopReason::FaultOver
         )
 }
 

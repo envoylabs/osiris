@@ -111,7 +111,7 @@ enum Entry {
     /// A tool by its name alone: `Edit`, `Write`, an MCP tool.
     Tool(String),
     /// An entry the hook cannot read, which allows nothing here: the
-    /// tool it names, and the entry as written.
+    /// tool it gives, and the entry as written.
     Unread { tool: String, text: String },
 }
 
@@ -197,7 +197,7 @@ pub fn unread_call() -> Verdict {
 pub fn decide(limits: &Limits, call: &Value) -> Verdict {
     let entries: Vec<Entry> = limits.allow.iter().map(|e| entry(e)).collect();
     let Some(tool) = call["tool_name"].as_str() else {
-        return refused(limits.role, "the tool call names no tool".into());
+        return refused(limits.role, "the tool call gives no tool".into());
     };
     let command = &call["tool_input"]["command"];
     if tool == "Bash" {
@@ -283,7 +283,7 @@ fn command_text(command: &Value) -> Option<String> {
 /// The verdict on one shell command for a role with `entries`. A
 /// command written exactly as a listed one is allowed as it is: a
 /// project's check may be two commands joined, which the reader refuses
-/// and the list names whole. Anything else must read as one plain
+/// and the list holds whole. Anything else must read as one plain
 /// command and begin as a listed one does.
 ///
 /// Unknown: whether the tool gives the hook a command as the agent
@@ -360,7 +360,7 @@ fn permits_words(entry: &Entry, words: &[String]) -> bool {
     }
 }
 
-/// Whether `entry` names the MCP tool `tool`: by its whole name, by its
+/// Whether `entry` gives the MCP tool `tool`: by its whole name, by its
 /// server (`mcp__server`), or by its server and a `*`.
 fn names_tool(entry: &Entry, tool: &str) -> bool {
     let Entry::Tool(name) = entry else {
@@ -435,7 +435,7 @@ fn shown(text: &str) -> String {
 
 /// The verdict on a file edit: `patch` as the tool's edit tool takes it
 /// and `cwd` the directory its relative paths are under. An edit is a
-/// writing role's (the list names `Edit` or `Write`), and never of a
+/// writing role's (the list holds `Edit` or `Write`), and never of a
 /// file that sets a seat's limits.
 ///
 /// Paths are compared as written, with `.` and `..` worked out and no
@@ -486,7 +486,7 @@ fn edit_verdict(
     Verdict::Allowed
 }
 
-/// The lines of a patch that name a file, as the tool's edit tool
+/// The lines of a patch that give a file, as the tool's edit tool
 /// writes them.
 const PATCH_FILE_LINES: &[&str] = &[
     "*** Add File: ",

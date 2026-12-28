@@ -13,7 +13,7 @@
 //! Which entry of a reflog brought a commit, and when, is
 //! `ris::push::arrival`'s, tested with the reflog's lines as plain values
 //! in `src/tests/push.rs`, which also holds a push measured from the
-//! close, the ref the configuration names, and the key off. A push
+//! close, the ref the configuration gives, and the key off. A push
 //! recorded by hand is tested on `ris phase pushed`'s function in
 //! `src/cmd/tests/phase.rs`, who may record one in
 //! `src/cmd/tests/role.rs`, and what the metrics make of a push in
@@ -52,7 +52,7 @@ const PROJECT: common::Build = common::Build {
 /// An empty bare repository, `server.git`, to stand for the remote, and
 /// beside it the person's repository, `here`, with one commit on `main`
 /// and a project made in it by `ris init --local`. `here` has no remote
-/// yet: a remote is named by its path, which a copy does not share.
+/// yet: a remote is given by its path, which a copy does not share.
 fn project(base: &Path) {
     git(base, &["init", "-q", "--bare", "-b", "main", "server.git"]);
     let here = base.join("here");

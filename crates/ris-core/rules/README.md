@@ -8,7 +8,7 @@ under the MIT licence in `gitleaks.LICENSE`.
 regex, keywords, entropy threshold, secret group, and rule allowlist
 (regexes and stopwords). Path-based allowlists do not apply: the scan
 sees text, not files. Rules whose regex the Rust `regex` crate cannot
-compile are skipped, and a test names every one, so none drops out
+compile are skipped, and a test lists every one, so none drops out
 silently.
 
 To update: replace both files from a newer tag, change the tag here,

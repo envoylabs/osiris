@@ -13,7 +13,7 @@ use ris::schema;
 use ris_core::command::{Checkpointed, Command, ModelName, RunUsed};
 use ris_core::event::Structure;
 use ris_core::ids::{Actor, AgentName, CommitHash, ItemId};
-use ris_core::primitives::{ConfigCommand, MessageKind};
+use ris_core::primitives::ConfigCommand;
 
 use super::agent_only;
 use super::git::git;
@@ -65,10 +65,10 @@ fn person_only(actor: &Actor, command: &str) -> Result<(), CliError> {
     )))
 }
 
-/// `ris seat add`: write a new seat into `.osiris/config.toml`, naming
-/// its runner (Claude Code's where `given` names none), and its model,
+/// `ris seat add`: write a new seat into `.osiris/config.toml`, giving
+/// its runner (Claude Code's where `given` gives none), and its model,
 /// reasoning level and whether it loads the person's setup where
-/// `given` names them. The person's.
+/// `given` gives them. The person's.
 pub(crate) fn add(
     p: &Project,
     actor: &Actor,
@@ -290,7 +290,7 @@ fn bound(text: &str, seat: &str) -> Result<Bound, CliError> {
 
 /// `ris seat name-runners`: write the default runner
 /// (`crate::adapter::default`) into every seat's binding in
-/// `.osiris/config.toml` that names no runner, which is how such a
+/// `.osiris/config.toml` that gives no runner, which is how such a
 /// binding is read, and change nothing else. The person's.
 pub(crate) fn name_runners(p: &Project, actor: &Actor) -> Result<Output, CliError> {
     person_only(actor, "name-runners")?;
@@ -298,7 +298,7 @@ pub(crate) fn name_runners(p: &Project, actor: &Actor) -> Result<Output, CliErro
     let (out, seats) = ris::config::Config::with_runners_named(&text).map_err(config_refused)?;
     let runner = ris::adapter::default().name();
     let said = if seats.is_empty() {
-        "every seat's binding names its runner; nothing changed".to_owned()
+        "every seat's binding gives its runner; nothing changed".to_owned()
     } else {
         change_config(
             p,
@@ -387,13 +387,20 @@ pub(crate) fn set_paused(
     ))
 }
 
-/// `ris seat fault`: a seat reports what its setup does not let it do.
-pub(crate) fn fault(p: &Project, actor: &Actor, what: &str) -> Result<Output, CliError> {
+/// `ris seat fault`: a seat reports what its setup does not let it do,
+/// and the item it holds that it was working, where it gives one.
+pub(crate) fn fault(
+    p: &Project,
+    actor: &Actor,
+    what: &str,
+    about: Option<ItemId>,
+) -> Result<Output, CliError> {
     let seat = agent_only(actor)?;
     let what = p.text("what", what)?;
     p.run(&Command::SetupFault {
         seat: seat.clone(),
         what,
+        about,
     })?;
     Ok(Output::of(
         format!(
@@ -407,7 +414,7 @@ pub(crate) fn fault(p: &Project, actor: &Actor, what: &str) -> Result<Output, Cl
 /// Every agent name the log has seen: claimants, authors, auditors,
 /// deciders and message parties. A name in the log is never reused.
 pub(crate) fn names_in_log(state: &ris_core::state::State) -> Vec<String> {
-    use ris_core::primitives::{DecisionState, ItemState};
+    use ris_core::primitives::DecisionState;
     let deciders = state.decisions.values().flat_map(|d| {
         let taken_by = match &d.state {
             DecisionState::Taken { by, .. } => Some(by),
@@ -422,11 +429,10 @@ pub(crate) fn names_in_log(state: &ris_core::state::State) -> Vec<String> {
             Actor::Person => None,
         });
     let of_items = state.items.values().flat_map(|i| {
-        let claimant = match &i.state {
-            ItemState::Claimed { agent } => Some(agent),
-            _ => None,
-        };
-        i.author.iter().chain(&i.audited_by).chain(claimant)
+        i.author
+            .iter()
+            .chain(&i.audited_by)
+            .chain(i.state.claimant())
     });
     let names: BTreeSet<&String> = actors
         .chain(state.messages.iter().map(|m| &m.to.0))
@@ -558,7 +564,7 @@ fn handed_on(e: CliError, seat: &str, quiet: bool, status: Option<i32>) -> CliEr
         return e;
     };
     CliError::HandOver {
-        kind: met.kind.to_owned(),
+        unknown: met.unknown.clone(),
         seq: met.seq,
         args: carry_on_args(seat, quiet, status),
     }
@@ -592,7 +598,7 @@ fn start_once(
         .ok_or_else(|| CliError::UnknownAgent(seat.to_owned()))?;
     let adapter = ris::adapter::named(cfg.runner.as_deref()).ok_or_else(|| {
         CliError::Config(format!(
-            "seat {seat} names runner `{}`; the runner adapters are: {}",
+            "seat {seat} gives runner `{}`; the runner adapters are: {}",
             cfg.runner.as_deref().unwrap_or_default(),
             ris::adapter::names().join(", ")
         ))
@@ -624,6 +630,10 @@ fn start_once(
         let own = abs(&dir, "--git-dir").filter(|g| *g != common);
         ris::runner::GitDirs { common, own }
     });
+    // The seat's environment is this process's, as is the person's run
+    // of the checks after merges, which the supervisor starts too.
+    let cargo_home =
+        ris::runner::cargo_home(std::env::var_os("CARGO_HOME"), ris::home::dir().as_deref());
     let args = agent_args(
         adapter,
         seat,
@@ -634,6 +644,7 @@ fn start_once(
             root: &p.root,
             rules: &p.rules_path(),
             dir: &dir,
+            cargo_home: cargo_home.as_deref(),
             git: git_dirs.as_ref(),
             rebase: rebase.as_ref(),
         },
@@ -647,9 +658,7 @@ fn start_once(
     // started, the run ends itself with its agent when the log has the
     // seat brought down at once (`ris down --now`, `ris::process`).
     let lock_path = ris::status::run_lock_file(p, seat);
-    if let Some(runs) = lock_path.parent() {
-        std::fs::create_dir_all(runs)?;
-    }
+    ris::parent_dir::made(&lock_path)?;
     let Some(held) = ris::lock::own(&lock_path)? else {
         return Err(CliError::Other(format!(
             "{seat}'s run lock is held by another process"
@@ -743,13 +752,15 @@ fn start_once(
 }
 
 /// Where a seat's agent runs and what stands around it: the main
-/// checkout (`root`), the rules file in force, the seat's own directory
-/// and, in a git repository, its git directories and a rebase left
-/// unfinished in its directory.
+/// checkout (`root`), the rules file in force, the seat's own directory,
+/// cargo's home where it is known (`ris::runner::cargo_home`) and, in a
+/// git repository, its git directories and a rebase left unfinished in
+/// its directory.
 struct Places<'a> {
     root: &'a Path,
     rules: &'a Path,
     dir: &'a Path,
+    cargo_home: Option<&'a Path>,
     git: Option<&'a ris::runner::GitDirs>,
     rebase: Option<&'a ris::status::Rebase>,
 }
@@ -778,9 +789,11 @@ fn agent_args(
     let git_protected = places
         .git
         .map(|g| ris::runner::git_protected(g, places.dir));
+    let cargo_protected = places.cargo_home.map(ris::runner::cargo_protected);
     let protected: Vec<_> = ris::runner::protected(places.root, places.rules, places.dir)
         .into_iter()
         .chain(git_protected.into_iter().flatten())
+        .chain(cargo_protected.into_iter().flatten())
         .collect();
     let prompt = match places.rebase {
         Some(r) => format!(
@@ -877,9 +890,10 @@ fn gone_stop(
 
 /// The command that records the stop of `seat`'s run, which ended with
 /// `status`, used `usage` and ended as `end` says ([`run_end`]): the one
-/// place that says what a stop records of how its run ended, the reset
-/// of a usage limit ([`resets`]) and that the tool could not reach its
-/// service. `ended_at` and `held_back_until` are as `Command::RunStop`
+/// place that says what a stop records of how its run ended: the reset
+/// of a usage limit ([`resets`]), that the tool could not reach its
+/// service, and whether the run ended on its usage limit, which is not
+/// known where `end` is none. `ended_at` and `held_back_until` are as `Command::RunStop`
 /// takes them.
 fn stop(
     seat: AgentName,
@@ -899,6 +913,7 @@ fn stop(
         ended_at,
         held_back_until,
         unreachable: matches!(end, Some(RunEnd::Unreachable)),
+        usage_limit: end.map(|end| matches!(end, RunEnd::UsageLimit { .. })),
     }
 }
 
@@ -993,7 +1008,7 @@ fn run_end(reads: &dyn Adapter, output: Option<&str>) -> Option<RunEnd> {
 /// When the usage limit that stopped a run resets, as a time
 /// (`Command::RunStop`'s `resets_at`), the run having ended as `end`
 /// says ([`run_end`]): `None` where its output could not be read, the
-/// run did not stop on its limit, or the tool gave no time that names
+/// run did not stop on its limit, or the tool gave no time that is
 /// one instant.
 fn resets(end: Option<&RunEnd>) -> Option<u64> {
     match end {
@@ -1100,18 +1115,7 @@ fn passed_on(
         };
         let put = ris::pass_on::put_back(ran.dir, &phase);
         let body = ris::pass_on::handoff(item, &ris::checkpoint::branch(item), &phase, &put);
-        let told = p.text("body", &body).and_then(|body| {
-            p.run_after(
-                &passed,
-                &Command::MessageSend {
-                    from: Actor::Person,
-                    to: seat.clone(),
-                    kind: MessageKind::Handoff,
-                    about: Some(item),
-                    body,
-                },
-            )
-        });
+        let told = super::message::hand_off(p, &passed, seat, Some(item), &body);
         ((), told.map_or(passed, |(_, _, told)| told))
     });
     appended

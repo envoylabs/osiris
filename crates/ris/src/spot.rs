@@ -51,7 +51,7 @@ pub fn place_at<'a>(places: &'a [Place], place: usize, drawn: &str) -> Result<&'
 
 /// The numbered `place` of the places of `drawn` ([`place_at`]), for a
 /// finding there. Refused too where the phase changed the place's file
-/// and `about` names no phase item: such a finding bears on the phase's
+/// and `about` cites no phase item: such a finding bears on the phase's
 /// work.
 pub fn finding_at<'a>(
     places: &'a [Place],
@@ -62,7 +62,7 @@ pub fn finding_at<'a>(
     let entry = place_at(places, place, drawn)?;
     if entry.changed && about.is_none() {
         return Err(CliError::Other(
-            "a finding in the change set needs --about I-n naming the phase item it bears on"
+            "a finding in the change set needs --about I-n citing the phase item it bears on"
                 .into(),
         ));
     }

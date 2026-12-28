@@ -1,7 +1,7 @@
 //! The checks command's own functions, against a project of the test's
 //! own (`cmd::own`). The checks that run after merges, on `ris
 //! after-merge`'s and the hand-over's functions: run by ris and the
-//! person only, and named where a hand-over leaves them for after the
+//! person only, and listed where a hand-over leaves them for after the
 //! merge; running them on the phase branch's head is a process's, in
 //! `tests/after_merge.rs`. And what `ris scan` gives back, on a store
 //! made a git repository; which files are read, and how a line is
@@ -17,7 +17,7 @@ use crate::cmd::own;
 /// `ris done` records each check's start and then its run, and `ris
 /// after-merge` each check's run in turn: every write after the first
 /// is made by a process that has appended. Where a newer ris writes
-/// after the first, each stops naming it, and is not handed over to be
+/// after the first, each stops citing it, and is not handed over to be
 /// run from its start.
 #[test]
 fn a_hand_over_and_the_checks_after_merges_carry_what_they_appended() {
@@ -37,6 +37,7 @@ fn a_hand_over_and_the_checks_after_merges_carry_what_they_appended() {
             tag: Tag::Open,
             carries: Vec::new(),
             reworks: Rework::Unstated,
+            by: ris_core::ids::Actor::Person,
         },
     );
     let claim = Command::Claim {
@@ -63,6 +64,36 @@ fn a_hand_over_and_the_checks_after_merges_carry_what_they_appended() {
     own::newer_writes_after(&p, "phase_check_ran");
     let ran = after_merge(&p, &Actor::Person, ris::after_merge::Again::No);
     own::stopped_having_appended(ran, &["phase_check_ran"]);
+}
+
+/// The person's run gives its checks the cargo home of their own as
+/// `CARGO_HOME`, marked as made by ris; a home there without the mark,
+/// as a seat could have made one before seats were denied it, is removed
+/// with what it held and made again.
+#[test]
+fn the_checks_after_merges_build_with_their_own_cargo_home() {
+    // The check passes only where CARGO_HOME is the home beside the
+    // worktree it runs in, holds ris's mark, and holds no planted file.
+    let p = own::with_file(
+        &own::project("after-merge-cargo-home"),
+        "checks.toml",
+        "[checks.home]\n\
+         command = 'test \"$(cd \"$CARGO_HOME\" && pwd -P)\" = \"$(cd ../after-merge-cargo && pwd -P)\" \
+         && test -e \"$CARGO_HOME/.ris-made-fresh\" && test ! -e \"$CARGO_HOME/registry/src/planted\"'\n\
+         when = \"after-merge\"\n",
+    );
+    own::git_repo(&p);
+    std::fs::write(p.root.join("notes.txt"), "a line\n").unwrap();
+    own::commit(&p, &["notes.txt"], "a note");
+    own::open(&p, "the work");
+    let home = ris::status::after_merge_cargo_home(&p.root);
+    let planted = home.join("registry/src/planted");
+    std::fs::create_dir_all(planted.parent().unwrap()).unwrap();
+    std::fs::write(&planted, "x\n").unwrap();
+    let out = after_merge(&p, &Actor::Person, ris::after_merge::Again::No).unwrap();
+    assert_eq!(out.json["runs"][0]["passed"], true, "{}", out.text);
+    assert!(!planted.exists(), "the unmarked home was kept");
+    assert!(ris::status::after_merge_cargo_mark(&p.root).exists());
 }
 
 #[test]

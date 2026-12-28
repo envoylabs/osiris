@@ -95,6 +95,8 @@ function __decisionsState() {
     sent_back: document.getElementById("decisions-sent-back").childNodes.map(function (c) {
       return c.textContent;
     }),
+    retire_requests: document.getElementById("decisions-retire-requests").childNodes.map(
+      function (c) { return c.textContent; }),
     built: built.textContent,
     failed: built.classList.contains("failed"),
     filters: filters,

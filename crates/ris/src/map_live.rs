@@ -17,7 +17,7 @@
 //! head has moved, to learn which phase is open and its latest
 //! judgement; and asks git for the commit at the branch's tip, which a
 //! merge moves by a ref update that the log records in a separate step.
-//! A change to the project's configuration, which names the main line
+//! A change to the project's configuration, which gives the main line
 //! and the map's settings, builds it again too.
 
 use ris_core::event::Structure;
@@ -38,7 +38,7 @@ pub struct Shown {
     pub phase: Option<PhaseId>,
     /// The commit the phase's work is at: the tip of its branch, or of
     /// the checkout for a phase with no branch of its own. `None` with
-    /// no phase open, or where git names no commit.
+    /// no phase open, or where git gives no commit.
     pub tip: Option<String>,
     /// The event that recorded the phase's latest risk judgement.
     pub judged: Option<u64>,
@@ -120,7 +120,9 @@ pub fn document(
 /// recorded: the latest, were there two.
 fn merged_at(l: &Loaded, commit: &str) -> Option<(ris_core::ids::ItemId, u64)> {
     l.log.iter().rev().find_map(|e| match &e.structure {
-        Structure::ItemMerged { item, commit: at } if at.0 == commit => Some((*item, e.at)),
+        Structure::ItemMerged {
+            item, commit: at, ..
+        } if at.0 == commit => Some((*item, e.at)),
         _ => None,
     })
 }
@@ -151,7 +153,7 @@ pub struct Follower {
     built: Option<Shown>,
     /// When the document last said it had been looked at.
     said: Option<Moment>,
-    /// The configuration as last read, which names the main line and
+    /// The configuration as last read, which gives the main line and
     /// the map's settings; taken in when it changes.
     config: Reread,
     /// The syntax definitions the map's code is coloured by, loaded
@@ -182,7 +184,7 @@ impl Follower {
     /// what it shows has changed, and the first look always builds it.
     /// The follower as it is after the look, and whether the document
     /// was built. A look that fails, or a build, leaves the document as
-    /// it was, naming why, until a look succeeds.
+    /// it was, saying why, until a look succeeds.
     ///
     /// A look that finds the document still the map says so in it
     /// (`looked_at`), though no oftener than every [`STALE`]: the page

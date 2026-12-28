@@ -196,8 +196,8 @@ fn the_mark_appears_past_the_multiple_and_not_before() {
     assert!(!stuck(u64::MAX, None, 3));
 }
 
-/// Where two seats' work runs the same check at once, each names the
-/// other; a seat running another check names neither.
+/// Where two seats' work runs the same check at once, each cites the
+/// other; a seat running another check cites neither.
 #[test]
 fn two_test_checks_at_once_each_say_so() {
     let records = log(vec![

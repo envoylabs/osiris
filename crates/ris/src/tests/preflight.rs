@@ -12,7 +12,7 @@ fn runner(write: &[&str], network: &[&str]) -> RunnerConfig {
     }
 }
 
-/// The root for a check that names no path, which looks for nothing
+/// The root for a check that gives no path, which looks for nothing
 /// from it.
 const HERE: &str = "";
 
@@ -115,7 +115,7 @@ fn a_program_not_on_path_is_named() {
     );
 }
 
-/// A check that names its program by a path has it looked for there,
+/// A check that gives its program by a path has it looked for there,
 /// from the repository's root, and never on PATH by its file name; the
 /// report gives the cause that applies.
 #[test]
@@ -203,7 +203,7 @@ fn a_check_with_no_known_tool_needs_nothing_but_its_program() {
     let c = checks("[checks.ok]\ncommand = \"make check\"\n");
     let (_d, path) = path_with("no-known-tool", "make");
     assert!(check(&c, &runner(&[], &[]), Some(&path), HERE.as_ref()).is_empty());
-    // Nothing on PATH: `make` is named.
+    // Nothing on PATH: `make` is listed.
     assert_eq!(
         check(&c, &runner(&[], &[]), Some(""), HERE.as_ref()).len(),
         1

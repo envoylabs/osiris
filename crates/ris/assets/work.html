@@ -56,6 +56,14 @@
   }
   #bar button:focus-visible { outline: 1px solid var(--text); outline-offset: 2px; }
   #bar span { margin-left: 8px; color: var(--faint); }
+  /* The supervisor's mark: up in the colour of a seat that is running,
+     down with nothing for it to do in the quiet colour, and at fault in
+     the colour of a seat that has stopped. Each state has a shape of its
+     own too, so the colour is not the only sign. */
+  #bar #supervisor { cursor: default; }
+  #bar #supervisor.up { color: var(--added); }
+  #bar #supervisor.down { color: var(--faint); }
+  #bar #supervisor.fault { color: var(--deleted); }
   /* The progress, leap, backlog, decisions and metrics views are laid
      out as their own pages' bodies are. */
   #progress-view, #leap-view, #backlog-view, #decisions-view, #metrics-view {
@@ -141,6 +149,7 @@
   <button id="tab-backlog" type="button" role="tab" aria-selected="false" aria-controls="backlog-view" tabindex="-1">Backlog</button>
   <button id="tab-decisions" type="button" role="tab" aria-selected="false" aria-controls="decisions-view" tabindex="-1">Decisions</button>
   <button id="tab-metrics" type="button" role="tab" aria-selected="false" aria-controls="metrics-view" tabindex="-1">Metrics</button>
+  <span id="supervisor" role="img"></span>
   <span>&#x2190; &#x2192; move between them; click an id to read it</span>
   <span id="hint-leap" hidden>n p: the next and the previous place; k: nothing is wrong here; w: say what is wrong here</span>
   <span id="hint-decisions" hidden>n p: the next and the previous decision; l: the other list; f: the filters</span>
@@ -280,13 +289,34 @@
     }
   };
 
-  // The page's address names the view shown as `#view=NAME`, a fragment
+  // The supervisor's mark in the bar, which is there whichever view is
+  // shown: the state the progress document gives (`supervisor.state`,
+  // which ris works out and this page does not) as the mark's class,
+  // its shape and its label for a reader who does not see it, and the
+  // line `ris status` prints of the supervisor, with its next step
+  // where it is down, as its title.
+  var MARKS = {
+    up: { shape: "\u25CF", label: "supervisor: up" },
+    down: { shape: "\u25CB", label: "supervisor: down, with nothing for it to do" },
+    fault: { shape: "\u25B2", label: "supervisor: down, at fault" }
+  };
+  var supervisor = function (doc) {
+    var mark = byId("supervisor");
+    var as = MARKS[doc.supervisor.state];
+    mark.className = doc.supervisor.state;
+    mark.textContent = as.shape;
+    mark.setAttribute("aria-label", as.label);
+    mark.title = doc.supervisor.line;
+  };
+  supervisor(JSON.parse(byId("progress-data").textContent));
+
+  // The page's address gives the view shown as `#view=NAME`, a fragment
   // that is no element's id. Set to one that is, the browser scrolls to
   // that element and moves the focus to it, or to the body when it
   // cannot take the focus. A view may keep more of its own after it,
   // each part as `&KEY=VALUE` (the Decisions view keeps the decision it
   // shows), and changing the view keeps those parts. An address that
-  // names no view is the view the page was written to open on.
+  // gives no view is the view the page was written to open on.
   var ADDRESS = "#view=";
   var written = document.body.getAttribute("data-view");
   var named = function (hash) {
@@ -357,7 +387,7 @@
     if (named(where.hash) !== shown) { show(named(where.hash), false); }
   });
 
-  // The page opens on the view its address names, and with none named
+  // The page opens on the view its address gives, and with none given
   // on the one it was written to open on.
   show(named(where.hash), false);
 
@@ -366,9 +396,12 @@
 
   // In the window, each later map document is asked for at its own
   // path. Opened anywhere else, the asking fails and the map stays as
-  // first drawn.
+  // first drawn. The bar asks for the progress document on its own
+  // account, apart from the Progress view's asking, so that neither
+  // script depends on the other's.
   if (typeof follow === "function") {
     follow("map", function (doc) { mapDoc = doc; map(false); }, 1000);
+    follow("progress", supervisor, 1000);
   }}());
 </script>
 </body>

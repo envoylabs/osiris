@@ -1,34 +1,41 @@
 use super::*;
-use ris_core::event::{Event, Salt};
+use ris_core::event::{Event, Salt, TextPart};
 use ris_core::ids::{Actor, AgentName, CheckId, CommitHash, EvidenceId, Hash, ItemId};
 use ris_core::primitives::{MergeReason, RunUsage, Share};
 use ris_core::state::State;
 
+/// I-<id>'s adding in P-<phase>, written as an event before the log
+/// recorded who added an item.
 pub(in crate::render) fn added(id: u32, phase: u32, reworks: Option<ItemId>) -> Structure {
+    adding(id, phase, reworks, None)
+}
+
+/// I-<id>'s adding in P-<phase>, recorded as by `by` where it is some.
+fn adding(id: u32, phase: u32, reworks: Option<ItemId>, by: Option<Actor>) -> Structure {
     Structure::ItemAdded {
         item: ItemId(id),
         phase: Some(PhaseId(phase)),
         reworks,
         checks: vec![],
         depends_on: vec![],
+        by,
     }
 }
 
 /// A log of `events`, each at its sequence number times 100 ms.
 pub(in crate::render) fn loaded(events: Vec<Structure>) -> Loaded {
+    loaded_with_text(events.into_iter().map(|s| (s, TextPart::new())).collect())
+}
+
+/// A log of `events`, each with its text part, at its sequence number
+/// times 100 ms.
+pub(in crate::render) fn loaded_with_text(events: Vec<(Structure, TextPart)>) -> Loaded {
     let log = events
         .into_iter()
-        .fold(Vec::new(), |log: Vec<Event>, structure| {
+        .fold(Vec::new(), |log: Vec<Event>, (structure, text)| {
             let seq = log.len() as u64 + 1;
             let prev = log.last().map_or(Hash::ZERO, |event| event.hash);
-            let event = Event::new(
-                seq,
-                prev,
-                seq * 100,
-                structure,
-                Default::default(),
-                Salt([0; 16]),
-            );
+            let event = Event::new(seq, prev, seq * 100, structure, text, Salt([0; 16]));
             log.into_iter().chain([event]).collect()
         });
     let state = State::fold(&log).unwrap();
@@ -67,6 +74,8 @@ pub(in crate::render) fn two_phases() -> Loaded {
         Structure::ItemMerged {
             item: i,
             commit: CommitHash("abc".into()),
+            lines_added: None,
+            lines_removed: None,
         },
         added(2, 1, Some(i)),
         Structure::PhaseClosed {
@@ -86,6 +95,58 @@ pub(in crate::render) fn two_phases() -> Loaded {
             reason: MergeReason::Conflict,
         },
     ])
+}
+
+/// A phase's added items are counted by who added them, the person
+/// first, then each seat by name, then those that do not record it, with
+/// the items that rework merged work counted apart; an item added to
+/// the backlog while the phase was open is not counted.
+#[test]
+fn a_phase_counts_its_added_items_by_who_added_them() {
+    let p = PhaseId(1);
+    let heron = || Some(Actor::Agent(AgentName("heron".into())));
+    let finch = || Some(Actor::Agent(AgentName("finch".into())));
+    let l = loaded(vec![
+        Structure::PhaseOpened { phase: p },
+        adding(1, 1, None, finch()),
+        adding(2, 1, None, heron()),
+        adding(3, 1, Some(ItemId(1)), heron()),
+        adding(4, 1, Some(ItemId(1)), Some(Actor::Person)),
+        added(5, 1, None),
+        Structure::ItemAdded {
+            item: ItemId(6),
+            phase: None,
+            checks: vec![],
+            depends_on: vec![],
+            reworks: None,
+            by: heron(),
+        },
+    ]);
+    let out = phase(&l, p);
+    assert_eq!(
+        out.json["added_by"],
+        serde_json::json!([
+            {"by": {"kind": "person"}, "items": 0, "reworks": 1},
+            {"by": {"kind": "agent", "seat": "finch"}, "items": 1, "reworks": 0},
+            {"by": {"kind": "agent", "seat": "heron"}, "items": 1, "reworks": 1},
+            {"by": null, "items": 1, "reworks": 0},
+        ])
+    );
+    // The fields follow the lines the text opens with, the first of them
+    // this one.
+    let opening = out.json["opening"].as_array().unwrap().len();
+    let fields = out.text.lines().skip(opening).join("\n");
+    assert!(
+        fields.starts_with("added by\n  by\n    kind: person\n  items: 0\n  reworks: 1\n"),
+        "{}",
+        out.text
+    );
+    assert!(
+        out.text
+            .contains("\n  by: not recorded\n  items: 1\n  reworks: 0\n"),
+        "{}",
+        out.text
+    );
 }
 
 #[test]
@@ -209,6 +270,8 @@ fn finished(id: u32) -> Vec<Structure> {
         Structure::ItemMerged {
             item,
             commit: CommitHash("abc".into()),
+            lines_added: None,
+            lines_removed: None,
         },
     ]
 }
@@ -415,7 +478,7 @@ fn phase_counts_whole_runs_once_when_their_output_is_shared() {
         added(1, 1, None),
         added(2, 1, None),
     ];
-    // A run is named by the place in the log of the event that starts
+    // A run is cited by the place in the log of the event that starts
     // it: each run here is two events, after those of the opening.
     let before = opening.len();
     let runs = [(2, 50, 8), (5, 10, 13)].into_iter().enumerate().flat_map(
@@ -551,6 +614,7 @@ fn stop(name: &str, held_back_until: Option<u64>) -> ris_core::command::Command 
         ended_at: None,
         held_back_until,
         unreachable: false,
+        usage_limit: None,
     }
 }
 
@@ -677,6 +741,7 @@ fn run_stopped(seat: &str, resets_at: Option<u64>, held_back_until: Option<u64>)
         ended_at: None,
         held_back_until,
         unreachable: false,
+        usage_limit: None,
     }
 }
 
@@ -736,6 +801,39 @@ fn limits_phase() -> Loaded {
     ])
 }
 
+/// A stop that records that its run ended on a usage limit and no time
+/// of reset, as one whose tool gave no single instant does, is a stop on
+/// a limit for the restarts as it is for the cost lines: the start at a
+/// reset after it is a restart. A stop that records that its run did not
+/// end on one is not, whatever follows it.
+#[test]
+fn a_start_at_a_reset_after_a_stop_on_a_limit_with_no_time_is_a_restart() {
+    let stopped = |seat: &str, usage_limit| Structure::RunStopped {
+        seat: AgentName(seat.into()),
+        status: Some(1),
+        resets_at: None,
+        ended_at: None,
+        held_back_until: None,
+        unreachable: false,
+        usage_limit: Some(usage_limit),
+    };
+    let l = loaded(vec![
+        Structure::PhaseOpened { phase: PhaseId(1) },
+        run_started("rook", &[], false),
+        stopped("rook", true),
+        run_started("rook", &[], true),
+        run_started("heron", &[], false),
+        stopped("heron", false),
+        run_started("heron", &[], true),
+    ]);
+    let m = phase_metrics(&l, PhaseId(1));
+    assert_eq!(m.usage_limits.restarts, 1);
+    assert_eq!(
+        m.cost.ended_on_limit,
+        BTreeMap::from([(AgentName("rook".into()), 1)])
+    );
+}
+
 #[test]
 fn a_phase_counts_its_restarts_at_a_reset_its_checkpoints_and_its_items_passed_on() {
     let limits = phase_metrics(&limits_phase(), PhaseId(1)).usage_limits;
@@ -762,6 +860,14 @@ fn a_phase_counts_its_restarts_at_a_reset_its_checkpoints_and_its_items_passed_o
             ],
             held_back: BTreeMap::new(),
         }
+    );
+    // The cost lines count the same stop, rook's, as ended on a limit:
+    // the restarts and they read a stop by one function.
+    assert_eq!(
+        phase_metrics(&limits_phase(), PhaseId(1))
+            .cost
+            .ended_on_limit,
+        BTreeMap::from([(AgentName("rook".into()), 1)])
     );
     // The JSON and the text say the same.
     let out = phase(&limits_phase(), PhaseId(1));
@@ -837,4 +943,73 @@ fn a_phase_with_no_stop_or_hold_at_a_limit_says_none() {
         "usage limits\n  checkpoints: 0\n  checkpoints refused: 0\n  held: []\n  \
          held back: {}\n  passed on: 0\n  restarts: 0"
     );
+}
+
+/// The text gives a ratio to a hundredth and the JSON every digit: in
+/// P-1 three items merged and two of them were reworked, two reworks for
+/// each three merged.
+#[test]
+fn the_text_gives_a_ratio_to_a_hundredth_and_the_json_every_digit() {
+    use crate::written::{add, claim, done, merge, open, reworking};
+    use ris_core::command::Tag;
+    let l = crate::written::loaded(
+        [open("first")]
+            .into_iter()
+            .chain((1..=3).map(|n| add(&format!("item {n}"), Tag::Open)))
+            .chain((1..=3).flat_map(|n| [claim(n, "heron"), done(n, "heron"), merge(n)]))
+            .chain([reworking("a fix of one", 1), reworking("a fix of two", 2)]),
+    );
+    let shown = phase(&l, PhaseId(1));
+    assert!(
+        shown
+            .text
+            .lines()
+            .any(|line| line == "  reworks per merged: 0.67"),
+        "{}",
+        shown.text
+    );
+    assert_eq!(
+        shown.json["growth"]["reworks_per_merged"],
+        serde_json::json!(2. / 3.)
+    );
+}
+
+/// A share worked out to a thousandth is given to a thousandth in the
+/// text, beside a ratio the text rounds to a hundredth: the phase of
+/// the test above, with its cache reads 0.973 of its tokens, a seat
+/// with 0.004 of its spend and a turn running 400 ms of its 1100 ms
+/// window.
+#[test]
+fn the_text_gives_a_share_to_a_thousandth_as_it_is_worked_out() {
+    use crate::written::{add, claim, done, merge, open, reworking};
+    use ris_core::command::Tag;
+    let l = crate::written::loaded(
+        [open("first")]
+            .into_iter()
+            .chain((1..=3).map(|n| add(&format!("item {n}"), Tag::Open)))
+            .chain((1..=3).flat_map(|n| [claim(n, "heron"), done(n, "heron"), merge(n)]))
+            .chain([reworking("a fix of one", 1), reworking("a fix of two", 2)]),
+    );
+    let data = phase_metrics(&l, PhaseId(1));
+    let text = phase_text(&PhaseMetrics {
+        cost: Cost {
+            cache_read_share: Measure::Known(0.973),
+            spend_by_seat: [(AgentName("rook".into()), 0.004)].into(),
+            ..data.cost.clone()
+        },
+        where_time_went: WhereTimeWent {
+            line: Measure::Known(LineUse {
+                window_ms: 1_100,
+                busy_ms: 400,
+                busy_share: 400. / 1_100.,
+            }),
+            ..data.where_time_went.clone()
+        },
+        ..data
+    });
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(lines.contains(&"  cache read share: 0.973"), "{text}");
+    assert!(lines.contains(&"    rook: 0.004"), "{text}");
+    assert!(lines.contains(&"  reworks per merged: 0.67"), "{text}");
+    assert!(lines.contains(&"    busy share: 0.36"), "{text}");
 }

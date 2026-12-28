@@ -22,12 +22,12 @@
 A harness for directing several coding agents in four steps: you open a
 phase, bring the agents up, review, and close the phase. Agents build
 and test in between and never wait for you; what needs your judgement
-is queued for the review. Design: `PLAN.md`.
+is queued for the review. Design: `DESIGN.md`.
 
 ## Quickstart
 
 ```
-cargo install --path crates/ris          # --features window: `ris ui` and the map in a native window
+cargo install --locked --path crates/ris # --features window: `ris ui` and the map in a native window
 export RIS_AGENT=person                  # you; agents get their seat's name
 cd your-repo && ris init --local         # nothing tracked changes
 # .osiris/config.toml: the denylist, the seats, what agents may do
@@ -53,7 +53,7 @@ merge can still leave checks to run and phase reviews for the auditor.
 If a seat stops mid-item, use `ris status` to see what it holds and
 `ris logs <seat>` to read its last run. A seat stopped on a usage
 limit is started again by itself once the limit resets, where its tool
-says when as a time that names one instant; `ris status` says when.
+says when as a time that gives one instant; `ris status` says when.
 Otherwise run `ris up <seat>` after the limit resets. The seat resumes
 its item in the same worktree. A seat whose agent tool could not reach
 its service is started again by itself too, a minute later and then at

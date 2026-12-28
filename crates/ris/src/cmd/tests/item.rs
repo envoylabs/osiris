@@ -1,11 +1,13 @@
-//! What `ris claim`, `ris item supersede`, `retire`, `bring-in` and
-//! `changed` give back, against a real store (`cmd::own`). Who may run
+//! What `ris claim`, `ris item depend`, `supersede`, `retire`,
+//! `retire-request`, `bring-in` and `changed` give back, against a real store (`cmd::own`). Who may run
 //! each, and on which items, is the core's and is tested there.
 
 use ris_core::command::Command;
 use ris_core::ids::{Actor, AgentName, ItemId, PhaseId};
 
-use super::{bring_in, changed_in, claim, file_line, release, retire, supersede};
+use super::{
+    bring_in, changed_in, claim, depend, file_line, release, retire, retire_request, supersede,
+};
 use crate::cmd::own::{self, add, merged, open, run};
 use ris::checks::item_of_commit;
 
@@ -19,7 +21,48 @@ fn superseding_says_which_item_replaced_which() {
     assert_eq!(out.text, "I-1 superseded by I-2");
 }
 
-/// The brief `ris claim` prints names the project's rules file while it
+/// `ris item depend` on an item a seat holds says what it now waits on
+/// and that its holder releases it; released, it is out of what a seat
+/// may claim until the dependency merges, and then it is back. A
+/// dependency that would close a cycle is refused.
+#[test]
+fn a_dependency_given_later_holds_the_item_out_of_ready_until_it_merges() {
+    let p = own::project("item-depend");
+    open(&p, "the phase goal");
+    add(&p, "the base");
+    add(&p, "built on the base");
+    let ready = || -> Vec<u32> { p.load().unwrap().state.ready().map(|i| i.id.0).collect() };
+    let wren = Actor::Agent(AgentName("wren".to_owned()));
+    claim(&p, &wren, ItemId(2)).unwrap();
+    let out = depend(&p, &wren, ItemId(2), &[ItemId(1)]).unwrap();
+    assert_eq!(
+        out.text,
+        "I-2 depends on I-1\n  \
+         waits on I-1: `ris ready` leaves it out until it has merged\n  \
+         next: wren holds it, and releases it with `ris release I-2`"
+    );
+    assert_eq!(
+        out.json,
+        serde_json::json!({
+            "item": "I-2",
+            "added": ["I-1"],
+            "depends_on": ["I-1"],
+            "waiting_on": ["I-1"],
+            "holder": "wren",
+        })
+    );
+    release(&p, &wren, ItemId(2)).unwrap();
+    assert_eq!(ready(), [1]);
+    assert_eq!(
+        own::error(depend(&p, &wren, ItemId(1), &[ItemId(2)])).to_string(),
+        "refused: I-2 waits on I-1, so I-1 would wait on itself\n  \
+         next: leave I-2 out; `ris show I-2` lists what it depends on"
+    );
+    merged(&p, 1, "abc");
+    assert_eq!(ready(), [2]);
+}
+
+/// The brief `ris claim` prints cites the project's rules file while it
 /// is there and the built-in rules once it is not, and gives the seat
 /// the role the configuration gives it.
 #[test]
@@ -59,7 +102,7 @@ fn report_usage(p: &ris::project::Project, used: f64, resets_at: u64) {
 }
 
 /// A seat whose five-hour window is at the threshold its binding sets
-/// is refused a claim, naming the window, the share, the threshold and
+/// is refused a claim, giving the window, the share, the threshold and
 /// the reset, while it still hands back what it holds; below the
 /// threshold, or once the window has reset, it claims.
 #[test]
@@ -150,6 +193,7 @@ fn a_seat_at_its_threshold_is_shown_held_back_only_with_nothing_in_hand() {
             ended_at: None,
             held_back_until: None,
             unreachable: false,
+            usage_limit: None,
         },
     );
     let reason = |p: &ris::project::Project| {
@@ -396,7 +440,7 @@ fn an_item_is_added_and_tagged_saying_where_it_is_and_only_a_planner_names_a_lat
     assert_eq!(out.text, "I-1 has no phase (the backlog)");
     assert!(out.json["phase"].is_null(), "{}", out.json);
 
-    // With P-1 open, a writing seat names it, and still no later one.
+    // With P-1 open, a writing seat gives it, and still no later one.
     open(&p, "the first");
     let out = super::add(&p, &seat("heron"), &item_add(&["here", "--phase", "P-1"])).unwrap();
     assert_eq!(out.text, "added I-8");
@@ -421,7 +465,7 @@ fn add_saying(goal: &str, reworks: Option<ItemId>, no_rework: bool) -> crate::It
     }
 }
 
-/// With I-1 merged and M-1 a finding about it, an item naming M-1 is
+/// With I-1 merged and M-1 a finding about it, an item citing M-1 is
 /// refused with neither flag, and each flag reaches the core as what it
 /// says: `--reworks I-1` links the item, `--no-rework` adds it with no
 /// link.
@@ -503,7 +547,7 @@ fn an_item_added_naming_no_checks_gets_every_declared_check_and_no_checks_none()
     );
 }
 
-/// Items retired in one command are named once each, in the order they
+/// Items retired in one command are listed once each, in the order they
 /// were given.
 #[test]
 fn retiring_names_each_item_once_in_the_order_given() {
@@ -515,6 +559,132 @@ fn retiring_names_each_item_once_in_the_order_given() {
     let out = retire(&p, &Actor::Person, &items, "the client dropped it").unwrap();
     assert_eq!(out.text, "retired I-1, I-2");
     assert_eq!(out.json["items"], serde_json::json!(["I-1", "I-2"]));
+}
+
+/// The person's retire of an item a seat has claimed ends the claim, and
+/// the seat is sent a handoff about the item saying so; the ready item
+/// retired with it tells no one.
+#[test]
+fn retiring_a_claimed_item_tells_its_seat_by_a_handoff() {
+    let p = own::project("item-retire-claimed");
+    open(&p, "retire");
+    add(&p, "claimed");
+    add(&p, "ready");
+    run(
+        &p,
+        &Command::Claim {
+            item: ItemId(1),
+            agent: AgentName("heron".to_owned()),
+        },
+    );
+    let out = retire(&p, &Actor::Person, &[ItemId(1), ItemId(2)], "not needed").unwrap();
+    assert_eq!(
+        out.text,
+        "retired I-1, I-2\n  heron held I-1: told by a handoff that its claim ended"
+    );
+    let l = p.load().unwrap();
+    let told: Vec<_> = l
+        .state
+        .messages
+        .iter()
+        .map(|m| (m.to.0.as_str(), m.kind, m.about))
+        .collect();
+    assert_eq!(
+        told,
+        [(
+            "heron",
+            ris_core::primitives::MessageKind::Handoff,
+            Some(ItemId(1))
+        )]
+    );
+    assert_eq!(l.state.in_hand(&AgentName("heron".to_owned())).count(), 0);
+}
+
+/// A seat's request sets the item aside and shows in `ris status`, item,
+/// seat and reason, apart from the decisions; the person's `ris item
+/// retire` closes it. No decision is raised on the way.
+#[test]
+fn a_retire_request_shows_in_status_until_the_person_retires_the_item() {
+    let p = own::project("item-retire-request");
+    open(&p, "retire requests");
+    add(&p, "fix the scan");
+    let heron = own::seat("heron");
+    let out = retire_request(&p, &heron, ItemId(1), "852664e already fixed it", false).unwrap();
+    assert_eq!(
+        out.text,
+        "asked the person to retire I-1; it is set aside until they answer \
+         (`ris item retire I-1 --reason \"<why>\"` retires it; \
+         `ris item retire-request I-1 --refuse --reason \"<why>\"` returns it to ready \
+         and tells the seat)"
+    );
+    assert_eq!(
+        out.json,
+        serde_json::json!({ "item": "I-1", "refused": false, "seat": "heron", "state": "blocked" })
+    );
+    let status = ris::status::render(&p, &p.load().unwrap());
+    assert_eq!(
+        status.json["retire_requests"],
+        serde_json::json!([{
+            "item": "I-1",
+            "seat": "heron",
+            "reason": "852664e already fixed it",
+            "said": "heron asks to retire I-1: 852664e already fixed it",
+        }])
+    );
+    assert!(
+        status.text.contains(
+            "1 retire request(s) wait on you, apart from the decisions\n  \
+             heron asks to retire I-1: 852664e already fixed it\n  next: "
+        ),
+        "{}",
+        status.text
+    );
+    retire(&p, &Actor::Person, &[ItemId(1)], "nothing left to build").unwrap();
+    let l = p.load().unwrap();
+    assert_eq!(l.state.retire_requests().count(), 0);
+    assert!(l.state.decisions.is_empty());
+    let status = ris::status::render(&p, &l);
+    assert_eq!(status.json["retire_requests"], serde_json::json!([]));
+    assert!(!status.text.contains("retire request"), "{}", status.text);
+}
+
+/// The person's refusal returns the item to ready and sends the reason
+/// to the seat that asked, as a handoff about the item.
+#[test]
+fn a_refused_retire_request_returns_the_item_and_tells_the_seat() {
+    let p = own::project("item-retire-refuse");
+    open(&p, "retire requests");
+    add(&p, "fix the scan");
+    let heron = own::seat("heron");
+    retire_request(&p, &heron, ItemId(1), "852664e already fixed it", false).unwrap();
+    let out = retire_request(
+        &p,
+        &Actor::Person,
+        ItemId(1),
+        "the second case is not tested",
+        true,
+    )
+    .unwrap();
+    assert_eq!(
+        out.text,
+        "refused heron's request to retire I-1, and sent it the reason; I-1 is ready"
+    );
+    assert_eq!(
+        out.json,
+        serde_json::json!({ "item": "I-1", "refused": true, "seat": "heron", "state": "ready" })
+    );
+    let l = p.load().unwrap();
+    let told = l.state.messages.last().expect("the seat is told");
+    assert_eq!(
+        (&told.to, told.kind, told.about),
+        (
+            &AgentName("heron".into()),
+            ris_core::primitives::MessageKind::Handoff,
+            Some(ItemId(1))
+        )
+    );
+    assert_eq!(l.text(told.at, "body"), "the second case is not tested");
+    assert!(l.state.decisions.is_empty());
 }
 
 /// In a repository of the test's own, retiring an item and superseding
@@ -541,9 +711,9 @@ fn retiring_and_superseding_remove_the_items_checkpoint_branches() {
     assert_eq!(there, [false, false, true]);
 }
 
-/// In a repository of the test's own, `ris item changed` names the
+/// In a repository of the test's own, `ris item changed` gives the
 /// merged item whose commit last changed a line, and no item for a line
-/// of a commit that is no item's, nor for one whose trailer names an
+/// of a commit that is no item's, nor for one whose trailer cites an
 /// item that has not merged. I-1's commit carries no trailer, as with
 /// trailers off, so it is found by the merge the log records at its
 /// hash alone.
@@ -592,7 +762,7 @@ fn a_line_names_the_merged_item_whose_commit_last_changed_it() {
 }
 
 /// A commit's item is the one merged at it, or else the merged item its
-/// trailer names; a trailer naming an item not merged names none.
+/// trailer cites; a trailer citing an item not merged cites none.
 #[test]
 fn a_commit_s_item_is_the_one_merged_at_it_or_the_merged_one_its_trailer_names() {
     let p = own::project("item-of-commit");

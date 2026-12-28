@@ -1,4 +1,4 @@
-//! The words of a refusal and the step it names next: what `ris` prints
+//! The words of a refusal and the step it gives next: what `ris` prints
 //! when a command is refused. Which command is refused with which
 //! refusal is tested where the command is applied (`command.rs`).
 
@@ -27,7 +27,7 @@ fn every_refusal_opens_with_the_one_opening() {
 }
 
 /// A claim of an item with no phase says where the item is, and its
-/// next step names the command by which the person brings it in.
+/// next step gives the command by which the person brings it in.
 #[test]
 fn a_claim_outside_the_open_phase_names_the_command_that_brings_the_item_in() {
     let refusal = Refusal::NotInOpenPhase {
@@ -118,7 +118,7 @@ fn a_leap_refused_says_whose_it_is_or_which_leap_it_needs() {
     }
 }
 
-/// A supersede that would close a cycle names the two items.
+/// A supersede that would close a cycle cites the two items.
 #[test]
 fn a_replacement_that_cannot_replace_is_named_with_the_item() {
     assert_eq!(
@@ -131,7 +131,7 @@ fn a_replacement_that_cannot_replace_is_named_with_the_item() {
     );
 }
 
-/// A paused seat's claim says who paused it, and its next step names
+/// A paused seat's claim says who paused it, and its next step gives
 /// the command by which the person resumes it.
 #[test]
 fn a_paused_seat_is_told_who_paused_it_and_how_it_is_resumed() {
@@ -157,7 +157,24 @@ fn a_retirement_by_a_seat_or_with_no_reason_is_told_what_it_lacks() {
     assert!(refusal.next_step().contains("--reason"));
 }
 
-/// An item that others left in the work wait on names them, and its next
+/// A seat that refuses a request to retire is told that the answer is
+/// the person's, with both commands that answer as they are accepted:
+/// each takes a reason.
+#[test]
+fn a_seat_that_refuses_a_retire_request_reads_both_answers_with_their_reason() {
+    let refusal = Refusal::RetireRefuseIsForThePerson(ItemId(7));
+    assert_eq!(
+        refusal.to_string(),
+        "refused: only the person answers a request to retire I-7"
+    );
+    assert_eq!(
+        refusal.next_step(),
+        "leave it to the person, who retires I-7 (`ris item retire I-7 --reason \"<why>\"`) or \
+         refuses the request (`ris item retire-request I-7 --refuse --reason \"<why>\"`)"
+    );
+}
+
+/// An item that others left in the work wait on lists them, and its next
 /// step is to retire them with it.
 #[test]
 fn an_item_waited_on_names_what_waits_on_it() {
@@ -173,6 +190,47 @@ fn an_item_waited_on_names_what_waits_on_it() {
     );
 }
 
+/// A retire of an item whose merge is under way says so, and its next
+/// step is to wait for the merge to end and to run the command again.
+#[test]
+fn a_retire_while_the_merge_runs_says_to_run_it_again_once_the_merge_ends() {
+    let refusal = Refusal::RetireWhileMerging(ItemId(4));
+    assert_eq!(
+        refusal.to_string(),
+        "refused: the merge of I-4 is under way, so it is not retired now"
+    );
+    assert_eq!(
+        refusal.next_step(),
+        "wait for the merge to end, which `ris status` shows, and run the command again if I-4 \
+         has not merged"
+    );
+}
+
+/// A retire refused for the item's state says what follows from that
+/// state: an item already retired and one superseded point at the item,
+/// and a merged one at the rework that fixes it forward. That every
+/// refusal of a retire has a next step is held in `command.rs`, on the
+/// refusals the core gives.
+#[test]
+fn a_retire_refused_for_the_items_state_says_what_follows_from_it() {
+    let by_state = |state| Refusal::IllegalItemTransition {
+        item: ItemId(3),
+        state,
+        command: CommandKind::Retire,
+    };
+    assert!(by_state("retired").next_step().contains("`ris show I-3`"));
+    assert!(
+        by_state("superseded")
+            .next_step()
+            .contains("`ris show I-3`")
+    );
+    assert!(
+        by_state("merged")
+            .next_step()
+            .contains("`ris item add --reworks I-3")
+    );
+}
+
 /// A new item that would depend on a retired one is told that it is
 /// retired.
 #[test]
@@ -183,6 +241,46 @@ fn a_dependency_on_a_retired_item_says_it_is_retired() {
         "refused: I-1 is retired and will never merge"
     );
     assert!(refusal.next_step().contains("`ris show I-1`"));
+}
+
+/// A dependency that would make an item wait on itself says through
+/// which item, or that the item is the one given; one the item has
+/// already says there is nothing to do; and a done item says why it
+/// takes none.
+#[test]
+fn a_refused_dependency_says_why_and_what_to_do() {
+    let through = Refusal::WouldWaitOnItself {
+        item: ItemId(1),
+        on: ItemId(3),
+    };
+    assert_eq!(
+        through.to_string(),
+        "refused: I-3 waits on I-1, so I-1 would wait on itself"
+    );
+    assert_eq!(
+        through.next_step(),
+        "leave I-3 out; `ris show I-3` lists what it depends on"
+    );
+    let itself = Refusal::WouldWaitOnItself {
+        item: ItemId(1),
+        on: ItemId(1),
+    };
+    assert_eq!(itself.to_string(), "refused: I-1 cannot depend on itself");
+    let already = Refusal::AlreadyDependsOn(ItemId(1));
+    assert_eq!(
+        already.to_string(),
+        "refused: I-1 already depends on every item given"
+    );
+    assert_eq!(already.next_step(), "nothing to do; `ris show I-1`");
+    let done = Refusal::IllegalItemTransition {
+        item: ItemId(1),
+        state: "done",
+        command: CommandKind::Depend,
+    };
+    assert_eq!(
+        done.next_step(),
+        "nothing to record: a dependency holds back a claim, and it is finished"
+    );
 }
 
 /// An item that would rework work not merged is told so, and sent to
@@ -200,7 +298,7 @@ fn reworking_unmerged_work_names_the_finding_to_send_instead() {
     assert!(next.contains("--kind finding --about I-1"), "{next}");
 }
 
-/// A command an item's state does not accept names the item and the
+/// A command an item's state does not accept gives the item and the
 /// state it is in.
 #[test]
 fn a_command_an_item_s_state_refuses_names_the_state() {
@@ -236,7 +334,7 @@ fn a_seat_that_does_or_raises_a_person_action_is_told_it_is_the_person_s() {
 }
 
 /// A seat that takes a substantive decision is told the person takes it
-/// at review, with `ris decide`; no check-in is named, since none is
+/// at review, with `ris decide`; no check-in is given, since none is
 /// held while the phase runs.
 #[test]
 fn a_seat_that_takes_a_substantive_decision_is_told_the_person_takes_it_at_review() {
@@ -265,7 +363,7 @@ fn a_follow_up_another_seat_holds_names_its_holder() {
 
 /// A decision that fails the standard is refused with each point it
 /// fails, in the standard's own words beside the field that fails it,
-/// and the next step names the skill.
+/// and the next step cites the skill.
 #[test]
 fn a_decision_below_the_standard_is_told_each_point_and_the_skill() {
     let fault = |field: &str, point| Fault {

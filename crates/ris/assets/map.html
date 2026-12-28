@@ -653,7 +653,7 @@ var drawMap = function (doc, open) {
     paneBody.appendChild(p);
   };
   // A unified diff as rows: the file header is left out (the pane's
-  // head names the file), each hunk header starts the old and new line
+  // head gives the file), each hunk header starts the old and new line
   // numbers, and each line after it is added, removed or context. A
   // removed line takes its colours from the file as it was, by its old
   // number; any other from the file as it is, by its new one.
@@ -953,7 +953,7 @@ var drawMap = function (doc, open) {
     b.appendChild(head);
     if (f.lines === null) {
       var note = document.createElement("p");
-      note.textContent = "Two calls from the phase's changes: the map names it and holds no more.";
+      note.textContent = "Two calls from the phase's changes: the map shows it and holds no more.";
       b.appendChild(note);
     } else {
       var changed = new Set(f.changed);

@@ -13,7 +13,7 @@
 //! own on the commit git gives as the head of the phase's work, the
 //! supervisor that starts them and the auditor, and the worktree made
 //! again or refused. What is read of a run is its data. Which check runs
-//! next, what a failure names and what the close and the auditor are told
+//! next, what a failure cites and what the close and the auditor are told
 //! are tested on their functions in `src/tests/after_merge.rs`; a seat's
 //! refusal, a run with no check after merges and the line a hand-over
 //! gives in `src/cmd/tests/check.rs`.
@@ -77,7 +77,7 @@ impl Rig {
     }
 
     /// A file of the test's own, outside the repository, as a check's
-    /// command names it.
+    /// command gives it.
     fn file(&self, name: &str) -> String {
         self.base.join(name).display().to_string()
     }
@@ -452,7 +452,7 @@ fn a_checkout_whose_git_names_another_directory_is_refused_before_git_runs_there
     );
     assert!(!PathBuf::from(&hook_ran).exists(), "the other's hook ran");
 
-    // Pointed at another worktree's entry, whose gitdir names that
+    // Pointed at another worktree's entry, whose gitdir gives that
     // worktree, it is refused as well.
     fs::write(checkout.join(".git"), &own).unwrap();
     let entry = gitdir_entry(&own);
@@ -465,14 +465,14 @@ fn a_checkout_whose_git_names_another_directory_is_refused_before_git_runs_there
     assert!(!Rig::passed(&rig.after_merge()));
     let failed = rig.events("phase_check_ran").last().unwrap().clone();
     let evidence = rig.ok("person", &["show", failed["evidence"].as_str().unwrap()]);
-    assert!(evidence.contains("names another worktree"), "{evidence}");
+    assert!(evidence.contains("gives another worktree"), "{evidence}");
 
     // Its own link back, the run passes.
     fs::write(entry.join("gitdir"), back).unwrap();
     assert!(Rig::passed(&rig.after_merge()));
 }
 
-/// The worktree entry a `.git` file's text names.
+/// The worktree entry a `.git` file's text gives.
 fn gitdir_entry(dot_git: &str) -> PathBuf {
     PathBuf::from(dot_git.trim().strip_prefix("gitdir:").unwrap().trim())
 }

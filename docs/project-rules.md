@@ -2,9 +2,16 @@
 
 This repository is osiris, the harness itself, and it is built with
 itself. What there is to do, and what has been decided, is only in
-`ris`. `PLAN.md` describes the design as built; read its Principles,
+`ris`. `DESIGN.md` describes the design as built; read its Principles,
 Working model and Confidentiality sections for background, but never
 take work from it.
+
+`DESIGN.md` changes only when the design changes: a goal, a principle,
+the cost model, the working model, the architecture, storage,
+confidentiality, a risk or a falsifier. What a command does, prints or
+accepts, and the configuration that sets it, goes in the documentation
+(`docs/quickstart.md`, `docs/json.md`), and `DESIGN.md` points there
+rather than saying it again.
 
 What follows is this repository's own, beside the rules above. The file
 the seats read is rendered from both when a phase closes (`ris phase
@@ -72,7 +79,7 @@ code that read alike but state different facts, and would change for
 different reasons, are not copies, and joining them weaves two jobs
 into one part, which the rule on simple code refuses. Where one fact
 has to be written in two places (a contract and the code that fills
-it, a skill and the commands it names), a check holds the two in
+it, a skill and the commands it cites), a check holds the two in
 agreement, as `crates/ris/src/tests/main.rs` holds each skill to the
 commands that exist.
 
@@ -81,7 +88,7 @@ and is not changed afterwards. Mutation is the exception, and it is
 justified where it stands, every time. The justification is speed, and
 the speed is measured: the mutable form is measurably quicker than the
 immutable one, a benchmark kept in the repository shows it, and a
-comment at the place names the benchmark and what it measured. A
+comment at the place cites the benchmark and what it measured. A
 justification with no measurement is none. Scope is no justification:
 that a mutable value stays inside one function, or inside one closure,
 means nothing, since as much damage is done inside a closure as outside
@@ -114,7 +121,7 @@ Where an interface the code does not own demands a mutable reference in
 what the code must write (the standard library's formatting trait hands
 its implementer a mutable formatter; a handle on a child process must
 be mutable to be waited on or stopped), the place is in the shell, the
-code at the edge that talks to the outside. It carries a comment naming
+code at the edge that talks to the outside. It carries a comment stating
 the interface that demands it, and does no other mutation on the
 strength of it. The core has none.
 
@@ -128,7 +135,7 @@ directly above the declaration the place is part of:
 ```
 
 `crates/ris/tests/mutation.rs` reads the workspace's Rust source, tests
-included, and fails on a place with neither, and on a benchmark named
+included, and fails on a place with neither, and on a benchmark cited
 that is no file under a `benches` directory.
 
 To check the source during a change, run
@@ -136,7 +143,7 @@ To check the source during a change, run
 from the workspace.
 
 The code keeps the core's split between working out and doing, in the
-command line as well as the core (`PLAN.md`, Architecture):
+command line as well as the core (`DESIGN.md`, Architecture):
 
 - `crates/ris/src/main.rs` holds the argument types and the dispatch.
   What a command does is a function named for it, in a module by area
@@ -166,11 +173,11 @@ never guessed from the words of a text: not from how an item's goal
 begins, nor from what a message says it is. Where the log does not hold
 the fact a check needs, the fix is to record it, as a flag on the
 command or a key on the event, and not to infer it from the text. An
-id named in a text, read out of it and then looked up in the log, is a
+id cited in a text, read out of it and then looked up in the log, is a
 recorded fact, and `ris` may decide by it: what the log holds for that
 id decides, not the words around it. What is refused is judging a
 thing by those other words, such as how a goal begins or what a message
-calls itself. For example, an add that refuses an item naming a finding
+calls itself. For example, an add that refuses an item citing a finding
 about a merged item with no reworks link goes by the kind the message
 was sent with and the state the log holds for the item it is about;
 matching goals that begin with "Fix" would be a guess, wrong both ways.
@@ -280,28 +287,56 @@ are kept under `tools/`:
   the tree's build scripts, so only a lead or a builder runs it, in its
   own worktree, and an auditor or an advisor, which has no worktree and
   would build in the checkout it runs from, is refused it.
+- `write-schema`: `sh tools/write-schema.sh`, which writes the schema
+  the worktree's code generates (`cargo run -p ris -- schema`) over
+  `docs/json.schema.json`. Run it after changing an output type, read
+  the file's diff, and commit it with the change. A tree that does not
+  compile leaves the file as it was.
+- `write-golden`: `sh tools/write-golden.sh`, which runs the scripted
+  phase's test (`crates/ris/tests/scripted_phase.rs`) with
+  `UPDATE_GOLDEN` set, so that the test writes its transcript over
+  `crates/ris/tests/golden/scripted_phase.txt`. Run it after changing
+  what a command of the phase prints, read the file's diff, and commit
+  it with the change. Where an assertion of the test fails before the
+  transcript is whole, the file is left as it was.
 
-The lines that declare it:
+Neither of the two is declared `reads_only`, for the reason
+`test-starts` is not: each builds, and each writes a file of the
+worktree. Writing a file with a tool does not make its change a
+mechanical one: a key removed, renamed or reshaped in the schema is
+still a new format, and the diff is where that is seen.
+
+The lines that declare them:
 
 ```toml
 [tools.test-starts]
 command = "bash tools/test-starts.sh"
 about = "times each test program's first and second start; arguments go to cargo test --no-run"
 runs = ["tools/test-starts.sh"]
+
+[tools.write-schema]
+command = "sh tools/write-schema.sh"
+about = "writes the schema the worktree's code generates over docs/json.schema.json"
+runs = ["tools/write-schema.sh"]
+
+[tools.write-golden]
+command = "sh tools/write-golden.sh"
+about = "runs the scripted phase and writes its transcript over crates/ris/tests/golden/scripted_phase.txt"
+runs = ["tools/write-golden.sh"]
 ```
 
-The `runs` line names the script, so a seat is refused the tool while
-its worktree holds `tools/test-starts.sh` other than the phase branch
-does: a change to the script, committed or not, runs through `ris tool`
-once it has merged, and not before. Without the line, ris checks
-nothing, and a seat that changed the script in its worktree would run
-its own copy.
+A `runs` line gives the tool's script, so a seat is refused the tool
+while its worktree holds that script other than the phase branch does:
+a change to the script, committed or not, runs through `ris tool` once
+it has merged, and not before. Without the line, ris checks nothing,
+and a seat that changed the script in its worktree would run its own
+copy.
 
-It reads no process list. Whether a seat's sandbox shows one was not
+`test-starts` reads no process list. Whether a seat's sandbox shows one was not
 checked by running a command: a seat's allow list refuses `ps` and a
 script alike. The description of its sandbox that Claude Code gives a
 seat's session says (read 2026-12-20, on macOS): "a sandboxed command
 can look into and signal only the processes that it started itself, not
 those of an earlier command or of the user".
 `crates/ris/tests/test_starts.rs` runs the script against a stand-in
-for cargo.
+for cargo, and `crates/ris/tests/write_tools.rs` the other two.

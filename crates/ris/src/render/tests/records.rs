@@ -2,8 +2,8 @@
 //! test writes: each id the log holds, of every kind, is answered with
 //! the text and the data `ris show` gives for it, as the person reads
 //! it; the start of an evidence id with what `ris show E-<hash>` gives,
-//! by the rule `ris show` names evidence by; a word that names nothing
-//! with no record; and each answer fits `page.record` of the committed
+//! by the rule `ris show` cites evidence by; a word that refers to
+//! nothing with no record; and each answer fits `page.record` of the committed
 //! schema with every object closed.
 
 use ris_core::command::{Command, Tag};
@@ -74,8 +74,8 @@ fn each_record_is_what_ris_show_gives_the_person() {
     }
 }
 
-/// A word with the form of an id that names nothing the log holds has no
-/// record, and its answer says what was asked.
+/// A word with the form of an id that refers to nothing the log holds
+/// has no record, and its answer says what was asked.
 #[test]
 fn a_word_that_names_no_record_has_none() {
     let l = log();
@@ -100,7 +100,7 @@ fn the_records_are_shown_as_the_person_reads_them() {
     assert!(!as_finch.text.contains("over to you"), "{}", as_finch.text);
 }
 
-/// Evidence is named as `ris show` names it: by its whole id, or by a
+/// Evidence is cited as `ris show` cites it: by its whole id, or by a
 /// start of it of eight hex digits or more, in either case and with or
 /// without the dash, that only one piece held has; and is answered by
 /// its whole id with what `ris show` gives for it.
@@ -126,7 +126,7 @@ fn evidence_is_named_by_the_start_of_its_id_as_ris_show_names_it() {
         assert_eq!(a["record"]["text"], "error: it failed");
         assert_eq!(a["record"]["data"], shown.json, "{asked}");
     }
-    // Seven digits name nothing, and so does a start two pieces share.
+    // Seven digits refer to nothing, and so does a start two pieces share.
     let short = format!("E-{}", &hex[..7]);
     assert_eq!(answer(&l, &held, &short)["record"], Value::Null);
     let twin = EvidenceId(Hash(std::array::from_fn(|i| match i {

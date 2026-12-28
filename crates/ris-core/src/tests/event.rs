@@ -44,6 +44,7 @@ fn sample_log() -> Vec<Event> {
                 checks: vec![CheckId("cargo-test".into())],
                 depends_on: vec![],
                 reworks: None,
+                by: None,
             },
             text(&[("goal", "the event envelope")]),
         ),
@@ -99,6 +100,7 @@ fn a_run_s_stop_writes_unreachable_only_where_it_holds() {
         ended_at: None,
         held_back_until: None,
         unreachable,
+        usage_limit: None,
     };
     let before = serde_json::json!({"event": "run_stopped", "seat": "heron", "status": 1});
     assert_eq!(serde_json::to_value(stop(false)).unwrap(), before);
@@ -112,6 +114,91 @@ fn a_run_s_stop_writes_unreachable_only_where_it_holds() {
         serde_json::from_value::<Structure>(unreachable).unwrap(),
         stop(true)
     );
+}
+
+/// A stop that does not say whether its run ended on a usage limit is
+/// written as it was before `usage_limit` existed, so such an event keeps
+/// its hash, and one written then is read as not saying; a stop that
+/// says, either way, writes the key.
+#[test]
+fn a_run_s_stop_writes_usage_limit_only_where_it_is_known() {
+    let stop = |usage_limit| Structure::RunStopped {
+        seat: AgentName("heron".into()),
+        status: Some(1),
+        resets_at: None,
+        ended_at: None,
+        held_back_until: None,
+        unreachable: false,
+        usage_limit,
+    };
+    let before = serde_json::json!({"event": "run_stopped", "seat": "heron", "status": 1});
+    assert_eq!(serde_json::to_value(stop(None)).unwrap(), before);
+    assert_eq!(
+        serde_json::from_value::<Structure>(before).unwrap(),
+        stop(None)
+    );
+    for known in [true, false] {
+        let written = serde_json::to_value(stop(Some(known))).unwrap();
+        assert_eq!(written["usage_limit"], known);
+        assert_eq!(
+            serde_json::from_value::<Structure>(written).unwrap(),
+            stop(Some(known))
+        );
+    }
+}
+
+/// A setup fault about no item is written as one was before `about`
+/// existed, so such an event keeps its hash, and one written then is
+/// read as about none; a fault about an item writes the key.
+#[test]
+fn a_setup_fault_writes_about_only_where_it_is_about_an_item() {
+    let fault = |about| Structure::SetupFault {
+        seat: AgentName("heron".into()),
+        about,
+    };
+    let before = serde_json::json!({"event": "setup_fault", "seat": "heron"});
+    assert_eq!(serde_json::to_value(fault(None)).unwrap(), before);
+    assert_eq!(
+        serde_json::from_value::<Structure>(before).unwrap(),
+        fault(None)
+    );
+    let written = serde_json::to_value(fault(Some(ItemId(7)))).unwrap();
+    assert_eq!(written["about"], "I-7");
+    assert_eq!(
+        serde_json::from_value::<Structure>(written).unwrap(),
+        fault(Some(ItemId(7)))
+    );
+}
+
+/// A merge that records no count of its lines is written byte for byte
+/// as one was before `lines_added` and `lines_removed` existed, so such
+/// an event keeps its hash, and one written then is read as recording
+/// none; a merge that counted its lines writes both keys, and reads them
+/// back as the lines it changed.
+#[test]
+fn a_merge_writes_its_lines_only_where_it_counted_them() {
+    let merged = |lines: Option<crate::primitives::MergedLines>| Structure::ItemMerged {
+        item: ItemId(1),
+        commit: CommitHash("abc".into()),
+        lines_added: lines.map(|l| l.added),
+        lines_removed: lines.map(|l| l.removed),
+    };
+    let before = r#"{"event":"item_merged","item":"I-1","commit":"abc"}"#;
+    assert_eq!(serde_json::to_string(&merged(None)).unwrap(), before);
+    let read: Structure = serde_json::from_str(before).unwrap();
+    assert_eq!(read, merged(None));
+    assert_eq!(read.merged_lines(), Some(None));
+
+    let lines = crate::primitives::MergedLines {
+        added: 12,
+        removed: 3,
+    };
+    let written = serde_json::to_value(merged(Some(lines))).unwrap();
+    assert_eq!(written["lines_added"], 12);
+    assert_eq!(written["lines_removed"], 3);
+    let read: Structure = serde_json::from_value(written).unwrap();
+    assert_eq!(read.merged_lines(), Some(Some(lines)));
+    assert_eq!(Structure::SupervisorStarted.merged_lines(), None);
 }
 
 /// A run ends at its stop's `ended_at` where the stop records one, and
@@ -131,6 +218,7 @@ fn a_run_ends_at_its_stops_ended_at_or_else_at_the_stop() {
                 ended_at,
                 held_back_until: None,
                 unreachable: false,
+                usage_limit: None,
             },
             text(&[]),
             salt(1),
@@ -145,18 +233,51 @@ fn a_run_ends_at_its_stops_ended_at_or_else_at_the_stop() {
     assert_eq!(not_a_stop.run_ended(), None);
 }
 
+/// Whether a run ended on a usage limit is what its stop's `usage_limit`
+/// says, with or without a time of reset; a stop that does not say is
+/// read by its `resets_at`, as one written before the key existed, and
+/// one with neither is not known; an event that is no stop gives none.
 #[test]
-fn every_kind_this_build_writes_is_known_and_no_other() {
-    for e in sample_log() {
-        let json = serde_json::to_value(&e.structure).unwrap();
-        let kind = json["event"].as_str().unwrap();
-        assert!(known_kind(kind), "{kind}");
+fn a_run_ended_on_a_limit_as_its_stop_says_or_else_by_its_reset() {
+    let heron = AgentName("heron".into());
+    let stop = |usage_limit, resets_at| {
+        Event::new(
+            1,
+            Hash::ZERO,
+            AT,
+            Structure::RunStopped {
+                seat: heron.clone(),
+                status: Some(1),
+                resets_at,
+                ended_at: None,
+                held_back_until: None,
+                unreachable: false,
+                usage_limit,
+            },
+            text(&[]),
+            salt(1),
+        )
+    };
+    let cases = [
+        (Some(true), None, Some(true)),
+        (Some(true), Some(AT), Some(true)),
+        (Some(false), None, Some(false)),
+        (Some(false), Some(AT), Some(false)),
+        (None, Some(AT), Some(true)),
+        (None, None, None),
+    ];
+    for (usage_limit, resets_at, on_limit) in cases {
+        assert_eq!(
+            stop(usage_limit, resets_at).run_ended_on_limit(),
+            Some((&heron, on_limit)),
+            "usage_limit {usage_limit:?}, resets_at {resets_at:?}"
+        );
     }
-    assert!(known_kind("run_stopped"));
-    assert!(!known_kind("a_kind_no_build_has"));
-    // The tag as stored, not the variant's name in the code.
-    assert!(!known_kind("RunStopped"));
-    assert!(!known_kind(""));
+    let not_a_stop = sample_log()
+        .into_iter()
+        .find(|e| !matches!(e.structure, Structure::RunStopped { .. }))
+        .unwrap();
+    assert_eq!(not_a_stop.run_ended_on_limit(), None);
 }
 
 #[test]

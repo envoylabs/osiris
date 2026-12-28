@@ -4,20 +4,22 @@
 // as `ris show` prints it for the person who opened the window. The
 // page asks the window for the record the word clicked names, at
 // `record/` and the word (`crate::records::ONE`); the window answers
-// from the log it holds and names the record by the rule `ris show`
-// names one by, so nothing is run to show one. The page follows
+// from the log it holds and finds the record by the rule `ris show`
+// finds one by, so nothing is run to show one. The page follows
 // `records`, which says when the window last read the log, and asks
 // again for the record it shows when that changes. A click on another
 // id, in a view or in the pane, shows its record in place of the first;
 // Escape and the pane's button close it. Only a click opens one: the
-// pointer passing over an id shows nothing. A click on an id opens its
-// record and does nothing else where it falls.
+// pointer passing over an id shows the hand, as over a row that opens,
+// and asks the window for nothing. A click on an id opens its record
+// and does nothing else where it falls.
 //
-// Which id was clicked is read from where the click fell in the text
-// the browser gives for that point (`caretRangeFromPoint`, or
-// `caretPositionFromPoint` where that is what it has), so a line that
-// writes several ids opens the one under the pointer. A word that has
-// the form of an id and names no record opens nothing.
+// Which id was clicked, or is under the pointer, is read from where the
+// pointer is in the text the browser gives for that point
+// (`caretRangeFromPoint`, or `caretPositionFromPoint` where that is what
+// it has), so a line that writes several ids opens the one under the
+// pointer. A word that has the form of an id and names no record opens
+// nothing.
 
 // The word in `text` that stands at `offset`, or that ends there, where
 // it has the form of an id: a letter, a dash, then digits or the
@@ -77,10 +79,10 @@ function idAt(text, offset) {
       });
   };
 
-  // The text the browser gives for the point the click `event` fell on,
-  // and where in it: `{ text, offset }`, or null where the point is in
-  // no text.
-  var clicked = function (event) {
+  // The text the browser gives for the point the pointer event `event`
+  // is at, and where in it: `{ text, offset }`, or null where the point
+  // is in no text.
+  var pointed = function (event) {
     if (typeof document.caretRangeFromPoint === "function") {
       var r = document.caretRangeFromPoint(event.clientX, event.clientY);
       return r && r.startContainer.nodeType === 3 ?
@@ -93,18 +95,42 @@ function idAt(text, offset) {
     return null;
   };
 
+  // The id under the pointer event `event`, or null where it is on none
+  // or on a field the reader writes in. A click and a pointer move both
+  // go by this one function, so the hand shows where a click opens.
+  var idUnder = function (event) {
+    var t = event.target;
+    if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) { return null; }
+    var at = pointed(event);
+    return at === null ? null : idAt(at.text, at.offset);
+  };
+
   // A click on an id does that and nothing else: the page listens before
   // the elements below it (the capture phase) and stops the click there,
   // so a row that opens, or picks what it writes, is left as it was. The
   // rest of such a row still opens it.
   document.addEventListener("click", function (event) {
-    var t = event.target;
-    if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) { return; }
-    var at = clicked(event);
-    var word = at === null ? null : idAt(at.text, at.offset);
+    var word = idUnder(event);
     if (word === null) { return; }
     event.stopPropagation();
     ask(word, function (held) { if (held !== null) { show(held.id, held); } });
+  }, true);
+
+  // Each move sets the cursor of the element the pointer is on from that
+  // move alone: the hand where the point is on an id, the element's own
+  // cursor where it is not. The element the pointer leaves is given its
+  // own cursor back, so no element keeps the hand, nor passes it to the
+  // elements inside it, once the pointer is off it: the hand shows only
+  // where a click opens.
+  document.addEventListener("mousemove", function (event) {
+    // Mutable by interface: `CSSStyleDeclaration.cursor` is where a page
+    // sets the pointer's cursor, and it is set only on an element.
+    event.target.style.cursor = idUnder(event) === null ? "" : "pointer";
+  }, true);
+  document.addEventListener("mouseout", function (event) {
+    // Mutable by interface: `CSSStyleDeclaration.cursor` is where a page
+    // sets the pointer's cursor, and it is set only on an element.
+    event.target.style.cursor = "";
   }, true);
   byId("record-close").addEventListener("click", function () { asks += 1; show(null, null); });
   // Escape closes the pane before anything below it takes the key, so

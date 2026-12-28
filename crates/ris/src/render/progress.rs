@@ -30,8 +30,10 @@ pub const PROGRESS_EVENTS: usize = 30;
 /// are running now and what their runs say, read by the caller, and
 /// whether the person's review stands at the tip of the phase's work.
 /// `after_merge` is where each check that runs after merges stands on
-/// that tip (`crate::status::after_merge`). `built_at` is the caller's clock, in milliseconds since the Unix
-/// epoch.
+/// that tip (`crate::status::after_merge`), and `supervisor` where the
+/// supervisor stands (`crate::status::supervisor`), as `ris status`
+/// gives it. `built_at` is the caller's clock, in milliseconds since the
+/// Unix epoch.
 ///
 /// With no phase open, the phase and its state are null and the items
 /// empty, and the phase the next `ris phase open` opens is given with
@@ -43,6 +45,7 @@ pub fn progress(
     seats: Vec<schema::SummarySeat>,
     reviewed: bool,
     after_merge: &[schema::AfterMergeCheck],
+    supervisor: &crate::status::Supervisor,
     built_at: u64,
 ) -> schema::Progress {
     let open = l.state.open_phase();
@@ -61,6 +64,7 @@ pub fn progress(
         items: items.iter().map(|i| progress_item(l, i)).collect(),
         graph: crate::graph::Graph::of_scope(l, scope).json(l),
         seats,
+        supervisor: crate::status::supervisor_mark(supervisor),
         decisions: l
             .state
             .queued_decisions()
@@ -110,9 +114,8 @@ fn embed(doc: &serde_json::Value) -> String {
 /// the summary shows it, the seat on it and what it waits on.
 fn progress_item(l: &Loaded, i: &Item) -> schema::ProgressItem {
     let seat = match &i.state {
-        ItemState::Claimed { agent } => Some(agent.clone()),
         ItemState::Done { .. } | ItemState::Merged { .. } => i.author.clone(),
-        _ => None,
+        state => state.claimant().cloned(),
     };
     schema::ProgressItem {
         id: i.id,
@@ -303,7 +306,7 @@ fn progress_event(l: &Loaded, e: &Event) -> Option<schema::ProgressEvent> {
     })
 }
 
-/// Who did something, as an event's line names them: the seat, or the
+/// Who did something, as an event's line gives them: the seat, or the
 /// person.
 fn who(actor: &Actor) -> String {
     match actor {

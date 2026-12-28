@@ -5,7 +5,7 @@
 // text) leaves it nothing to scroll, so its scroll position goes back to
 // the top, as a browser's does once it lays the element out again.
 // Focus is the browser's too: an element with a tabIndex of 0 or more
-// takes it with `focus()`, `document.activeElement` names the one that
+// takes it with `focus()`, `document.activeElement` gives the one that
 // has it, and when that element is taken out by emptying one it is
 // inside, the focus goes back to the body. Setting the page's address
 // to a fragment that is an element's id moves the focus as a browser's

@@ -67,7 +67,7 @@ const PROJECT: common::Build = common::Build {
 /// A repository on `main` with one commit and a project in it with the
 /// builders [`SEATS`], a phase open, and an item of it for each seat,
 /// whose check is `ok`. Its checks file declares only `ok`: the check a
-/// merge is held on names a directory of the test's own, so each test
+/// merge is held on gives a directory of the test's own, so each test
 /// writes the whole file.
 fn project(main: &Path) {
     common::built::repository(main, common::built::README, common::built::Init::Local);
@@ -108,7 +108,7 @@ struct Project {
 
 impl Project {
     fn new(name: &str) -> Self {
-        // Canonical, as the stand-in's command and the project name it.
+        // Canonical, as the stand-in's command and the project give it.
         let base = common::fresh(&format!("merge-line-{name}"));
         let (main, steer) = (PROJECT.copy_to(&base.join("proj")), base.join("steer"));
         fs::create_dir_all(&steer).unwrap();

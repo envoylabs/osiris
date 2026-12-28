@@ -58,7 +58,7 @@ impl Category {
         }
     }
 
-    /// A description for a refusal, naming the category and nothing of
+    /// A description for a refusal, giving the category and nothing of
     /// the match.
     pub fn description(self) -> &'static str {
         match self {

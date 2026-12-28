@@ -30,7 +30,7 @@ var __focused = function () {
   return at < 0 ? null : __lines()[at].getAttribute("data-id");
 };
 
-// The row anywhere on the page that opens what `key` names: an item's
+// The row anywhere on the page that opens what `key` refers to: an item's
 // id, `seat:` and a seat's name, or either with what it holds under it.
 function __opens(key) {
   return __page().having("opens").filter(function (r) {
@@ -75,6 +75,17 @@ function __state() {
     focused: __focused(),
     details: __texts(__section("items").having("detail")),
     seats: __texts(__section("seats").having("seat")),
+    // Each line of a seat's handed-over work, and of the check it runs,
+    // with the states it is drawn in.
+    work: __section("seats").having("row").filter(function (r) {
+      return r.classList.contains("work") || r.classList.contains("check");
+    }).map(function (r) {
+      return {
+        text: r.textContent,
+        running: r.classList.contains("running"),
+        pending: r.classList.contains("pending")
+      };
+    }),
     decisions: __texts(__section("decisions").having("row")),
     failed: __section("failed").having("failed").map(function (r) {
       return { text: r.textContent, passed: r.classList.contains("passed") };

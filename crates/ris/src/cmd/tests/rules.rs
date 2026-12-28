@@ -115,7 +115,7 @@ fn the_check_says_whether_a_rules_file_is_current_and_writes_nothing() {
     assert_eq!(current.json["checked"], RULES_FILE);
 
     // The project's part changes and the file is not rendered again: the
-    // check fails, naming the first line that differs and what renders
+    // check fails, citing the first line that differs and what renders
     // it, and writes nothing.
     fs::write(root.join(SOURCE), "# Ours\n\nAnother rule.\n").unwrap();
     let before = fs::read_to_string(root.join(RULES_FILE)).unwrap();

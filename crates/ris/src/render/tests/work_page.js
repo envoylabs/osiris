@@ -49,21 +49,72 @@ function __expand(path) {
 // with `type` fired there (a `click`, a `mousemove`). False where they
 // write the word nowhere.
 function __pointWord(ids, word, type) {
-  return __pointIn(ids.map(function (id) { return document.getElementById(id); }), word, type);
+  return __pointIn(__byIds(ids), word, type);
+}
+
+// The elements whose ids are `ids`, in turn.
+function __byIds(ids) {
+  return ids.map(function (id) { return document.getElementById(id); });
+}
+
+// The elements a reader points at among the elements `els` and what is
+// drawn in each, in turn: those that hold only text.
+function __textHolders(els) {
+  return [].concat.apply([], els.map(function (el) {
+    return [el].concat(el.all());
+  })).filter(function (e) { return e.childNodes.length === 0; });
 }
 
 // The pointer on the word `word` where the elements `els` (each with
 // what is drawn in it, in turn) first write it, at the word's middle,
 // with `type` fired there. False where they write the word nowhere.
 function __pointIn(els, word, type) {
-  var leaves = [].concat.apply([], els.map(function (el) {
-    return [el].concat(el.all());
-  })).filter(function (e) {
-    return e.childNodes.length === 0 && e.textContent.indexOf(word) >= 0;
+  var leaves = __textHolders(els).filter(function (e) {
+    return e.textContent.indexOf(word) >= 0;
   });
   if (leaves.length === 0) { return false; }
   __pointAt(leaves[0], leaves[0].textContent.indexOf(word) + Math.floor(word.length / 2), type);
   return true;
+}
+
+// The pointer moves onto the word `word` where the elements `ids` first
+// write it, then onto `other` in the same element's text. What a reader
+// sees of the pointer over that element after each move, as the page
+// sets it (`""` where the page leaves it as it is), with the text the
+// element writes: `{ text, on_word, on_other }`, or null where no
+// element writes both.
+function __hover(ids, word, other) {
+  var leaves = __textHolders(__byIds(ids)).filter(function (e) {
+    return e.textContent.indexOf(word) >= 0 && e.textContent.indexOf(other) >= 0;
+  });
+  if (leaves.length === 0) { return null; }
+  var leaf = leaves[0];
+  var middle = function (w) { return leaf.textContent.indexOf(w) + Math.floor(w.length / 2); };
+  __pointAt(leaf, middle(word), "mousemove");
+  var onWord = leaf.style.cursor || "";
+  __pointAt(leaf, middle(other), "mousemove");
+  return { text: leaf.textContent, on_word: onWord, on_other: leaf.style.cursor || "" };
+}
+
+// The pointer moves onto the word `word` where the elements `ids` first
+// write it, then leaves that element for another of them that writes
+// `other`, as a browser has it: `mouseout` at the element left, then a
+// `mousemove` on the next. What a reader sees of the pointer over the
+// first element before and after it leaves (`""` where the page leaves
+// it as it is): `{ on_word, after_leaving }`, or null where no other
+// element writes `other`.
+function __leave(ids, word, other) {
+  var leaves = __textHolders(__byIds(ids));
+  var first = leaves.filter(function (e) { return e.textContent.indexOf(word) >= 0; })[0];
+  var next = leaves.filter(function (e) {
+    return e !== first && e.textContent.indexOf(other) >= 0;
+  })[0];
+  if (!first || !next) { return null; }
+  __pointAt(first, first.textContent.indexOf(word) + Math.floor(word.length / 2), "mousemove");
+  var onWord = first.style.cursor || "";
+  __fire(first, "mouseout", { relatedTarget: next });
+  __pointAt(next, next.textContent.indexOf(other), "mousemove");
+  return { on_word: onWord, after_leaving: first.style.cursor || "" };
 }
 
 // The first row that opens (one with the class `opens`) in the element
@@ -74,7 +125,7 @@ function __openingRow(id) {
   return rows.length === 0 ? null : { row: rows[0], key: rows[0].getAttribute("data-key") };
 }
 
-// Whether the row that opens what `key` names is open, as its
+// Whether the row that opens what `key` refers to is open, as its
 // `aria-expanded` says; null where no row in the element `id` has it.
 function __rowOpen(id, key) {
   var rows = document.getElementById(id).having("opens").filter(function (r) {
@@ -94,7 +145,20 @@ function __clickInRow(id, word) {
   return __pointIn([at.row], word, "click") ? at.key : null;
 }
 
-// What a reader sees of the pane that shows the record an id names.
+// What a reader sees of the supervisor's mark in the bar, and what one
+// who does not see it is told: `{ hidden, class, shape, label, title }`.
+function __supervisor() {
+  var mark = document.getElementById("supervisor");
+  return JSON.stringify({
+    hidden: Boolean(mark.hidden),
+    class: mark.className,
+    shape: mark.textContent,
+    label: mark.getAttribute("aria-label"),
+    title: mark.title
+  });
+}
+
+// What a reader sees of the pane that shows the record an id refers to.
 function __record() {
   return JSON.stringify({
     hidden: document.getElementById("record").hidden,

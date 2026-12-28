@@ -23,6 +23,36 @@ fn the_templates_parse() {
 }
 
 #[test]
+fn the_reviews_a_project_asks_for_are_all_three_unless_its_configuration_says_otherwise() {
+    // The template writes the line with all three on, and a file without
+    // it asks for the same.
+    let template = Config::parse(Config::TEMPLATE).unwrap();
+    assert_eq!(template.reviews, ReviewKind::ALL);
+    assert!(
+        Config::TEMPLATE.contains("\nreviews = [\"code\", \"simplify\", \"security\"]\n"),
+        "the template states the setting"
+    );
+    assert_eq!(Config::parse("").unwrap().reviews, ReviewKind::ALL);
+
+    // The words are those `ris audit --review` takes.
+    let two = Config::parse("reviews = [\"code\", \"security\"]\n").unwrap();
+    assert_eq!(two.reviews, vec![ReviewKind::Code, ReviewKind::Security]);
+    assert!(Config::parse("reviews = []\n").unwrap().reviews.is_empty());
+    for kind in ReviewKind::ALL {
+        let one = Config::parse(&format!("reviews = [\"{}\"]\n", kind.as_str())).unwrap();
+        assert_eq!(one.reviews, vec![kind]);
+    }
+
+    // The spot check is not one of them: its scope sets it.
+    let why = Config::parse("reviews = [\"code\", \"spot_check\"]\n").unwrap_err();
+    assert!(
+        why.contains("the spot check is set by [spot_check] scope"),
+        "{why}"
+    );
+    assert!(Config::parse("reviews = [\"style\"]\n").is_err());
+}
+
+#[test]
 fn a_check_runs_after_merges_only_where_its_when_line_says_so() {
     let k = ChecksConfig::parse(
         "[checks.unit]\ncommand = \"true\"\n\n[checks.e2e]\ncommand = \"true\"\nwhen = \"after-merge\"\n",
@@ -45,8 +75,8 @@ fn a_check_runs_after_merges_only_where_its_when_line_says_so() {
     assert!(ChecksConfig::parse("[checks.x]\ncommand = \"true\"\nwhen = \"later\"\n").is_err());
 }
 
-/// An item that names no checks is held to every declared check; one
-/// that names some is held to those; one that names none at all is held
+/// An item that lists no checks is held to every declared check; one
+/// that lists some is held to those; one that lists none at all is held
 /// to no check.
 #[test]
 fn an_item_naming_no_checks_is_held_to_every_declared_check() {
@@ -90,6 +120,60 @@ fn recording_a_push_is_off_unless_set_and_names_its_branch_whole() {
     let half = Config::parse("[push]\nrecord = \"reflog\"\nremote = \"origin\"\n");
     assert!(half.unwrap_err().contains("both"));
     assert!(Config::parse("[push]\nrecord = \"on\"\n").is_err());
+}
+
+/// A project has no prices unless its configuration gives some, the
+/// template included; a model's table gives all four kinds, in US
+/// dollars for a million tokens, whole or with a fraction, and a model
+/// whose name holds a full stop is written in quotes.
+#[test]
+fn prices_are_none_unless_given_and_a_model_s_are_given_whole() {
+    assert!(Config::parse("").unwrap().prices.is_empty());
+    assert!(Config::parse(Config::TEMPLATE).unwrap().prices.is_empty());
+    let example = Config::TEMPLATE
+        .replace("# [prices.", "[prices.")
+        .replace("# input = ", "input = ")
+        .replace("# output = ", "output = ")
+        .replace("# cache_read = ", "cache_read = ")
+        .replace("# cache_write = ", "cache_write = ");
+    let example = Config::parse(&example).unwrap();
+    assert_eq!(
+        example.prices.keys().collect::<Vec<_>>(),
+        ["model-name"],
+        "the template's example is a table as it stands"
+    );
+    let given = Config::parse(
+        "[prices.\"model-4.5\"]\ninput = 3\noutput = 15.0\ncache_read = 0.3\ncache_write = 3.75\n",
+    )
+    .unwrap();
+    let prices = given.prices["model-4.5"];
+    let million = crate::prices::Kinds {
+        input: 1_000_000,
+        output: 1_000_000,
+        cache_read: 1_000_000,
+        cache_write: 1_000_000,
+    };
+    let cost = crate::prices::Kinds {
+        input: 3_000_000_000,
+        output: 15_000_000_000,
+        cache_read: 300_000_000,
+        cache_write: 3_750_000_000,
+    };
+    assert_eq!(prices.of(million), cost);
+    // Written back, the table reads as it was given.
+    let again = Config::parse(&toml::to_string(&given).unwrap()).unwrap();
+    assert_eq!(again.prices, given.prices);
+    let short = Config::parse("[prices.m]\ninput = 3\noutput = 15\ncache_read = 0.3\n");
+    assert!(short.unwrap_err().contains("cache_write"));
+    let below =
+        Config::parse("[prices.m]\ninput = -3\noutput = 15\ncache_read = 0\ncache_write = 0\n");
+    assert!(below.unwrap_err().contains("nought or more"));
+    assert!(
+        Config::parse(
+            "[prices.m]\ninput = 3\noutput = 15\ncache_read = 0\ncache_write = 0\nreasoning = 1\n"
+        )
+        .is_err()
+    );
 }
 
 /// Passing an item on is off unless set; the key takes `off` or a whole
@@ -211,7 +295,7 @@ fn a_seat_is_appended_with_comments_kept_and_bad_names_refused() {
 }
 
 /// `person` is RIS_AGENT's name for the person and is no seat's: `ris
-/// seat add` refuses it, and so does reading a configuration that names
+/// seat add` refuses it, and so does reading a configuration that gives
 /// it by hand, which every command does first.
 #[test]
 fn no_seat_is_called_person_by_command_or_by_hand() {
@@ -233,7 +317,7 @@ fn a_seat_added_with_a_role_is_read_back_with_it() {
     }
 }
 
-/// Every seat added names its runner, the first one included, and its
+/// Every seat added gives its runner, the first one included, and its
 /// model where one is given; a runner no adapter has is refused with the
 /// names there are.
 #[test]
@@ -401,7 +485,7 @@ fn whether_a_seat_loads_the_person_s_setup_is_written_and_set_with_the_binding()
 }
 
 /// A seat's reasoning level is written into its binding and set like its
-/// model; a seat whose binding names none runs at medium.
+/// model; a seat whose binding gives none runs at medium.
 #[test]
 fn a_reasoning_level_is_written_and_set_with_the_binding() {
     let high = Binding {
@@ -431,9 +515,9 @@ fn a_reasoning_level_is_written_and_set_with_the_binding() {
 }
 
 /// A level Claude Code's `--effort` does not take is refused for a seat
-/// on it when the configuration is read, naming the levels it takes; a
+/// on it when the configuration is read, listing the levels it takes; a
 /// seat on the other tool, whose levels depend on the model, has its
-/// level taken as written. A binding that names none is read as medium,
+/// level taken as written. A binding that gives none is read as medium,
 /// which Claude Code takes.
 #[test]
 fn a_level_claude_code_does_not_take_is_refused_when_the_config_is_read() {
@@ -498,11 +582,11 @@ fn every_binding_naming_no_runner_is_given_the_first() {
     );
     let (again, none) = Config::with_runners_named(&out).unwrap();
     assert!(none.is_empty());
-    assert_eq!(again, out, "nothing left to name");
+    assert_eq!(again, out, "nothing left to give a runner");
 }
 
 /// A configuration with no runner lines still loads, and its seats run
-/// on the first adapter; the template names a runner on every seat.
+/// on the first adapter; the template gives a runner on every seat.
 #[test]
 fn a_binding_with_no_runner_is_read_as_the_first() {
     let c = Config::parse("denylist = []\n[agents.rook]\nrole = \"builder\"\n").unwrap();
@@ -523,7 +607,7 @@ fn a_binding_with_no_runner_is_read_as_the_first() {
 
 /// The starter file's commented `[runner.allow]` lines, with their comment
 /// marks taken off as the file says to, list for every seat the commands
-/// `READ_COMMANDS` names, in its order: the template writes them as a
+/// `READ_COMMANDS` lists, in its order: the template writes them as a
 /// literal, so this holds the two in agreement.
 #[test]
 fn the_templates_read_line_lists_the_read_commands() {
@@ -594,7 +678,7 @@ fn each_seat_is_allowed_its_own_lists_and_the_project_wide_ones() {
 }
 
 /// A write entry on a seat whose role never writes is refused when the
-/// configuration is read, naming the seat.
+/// configuration is read, citing the seat.
 #[test]
 fn a_write_entry_on_a_seat_that_never_writes_is_refused() {
     let refused = Config::parse(&LISTS.replace(

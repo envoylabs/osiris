@@ -8,7 +8,7 @@
 use ris_core::command::{Choice, Command, Tag, apply, seal};
 use ris_core::event::{Event, Salt};
 use ris_core::ids::{ActionId, Actor, AgentName, DecisionId, EvidenceId, Hash, ItemId};
-use ris_core::primitives::{DecisionClass, MessageKind};
+use ris_core::primitives::{DecisionClass, MessageKind, ReviewKind};
 use ris_core::state::State;
 use ris_core::text::{Policy, Text};
 
@@ -28,9 +28,24 @@ pub(crate) fn seat(name: &str) -> AgentName {
     AgentName(name.to_owned())
 }
 
-/// `ris item add <goal>` with nothing else given, tagged as `tag` says.
+/// The person's `ris item add <goal>` with nothing else given, tagged as
+/// `tag` says. Every `ris item add` here is the person's but
+/// [`added_by`]'s.
 pub(crate) fn add(goal: &str, tag: Tag) -> Command {
     depending(goal, tag, &[])
+}
+
+/// `ris item add <goal>` in the open phase, run by `by`.
+pub(crate) fn added_by(goal: &str, by: Actor) -> Command {
+    Command::ItemAdd {
+        tag: Tag::Open,
+        goal: text(goal),
+        checks: vec![],
+        depends_on: vec![],
+        carries: vec![],
+        reworks: ris_core::command::Rework::Unstated,
+        by,
+    }
 }
 
 /// `ris item add <goal>` tagged as `tag` says, with `--depends` on each
@@ -43,6 +58,7 @@ pub(crate) fn depending(goal: &str, tag: Tag, on: &[u32]) -> Command {
         depends_on: on.iter().copied().map(ItemId).collect(),
         carries: vec![],
         reworks: ris_core::command::Rework::Unstated,
+        by: Actor::Person,
     }
 }
 
@@ -59,6 +75,7 @@ pub(crate) fn checked(goal: &str, checks: &[&str]) -> Command {
         depends_on: vec![],
         carries: vec![],
         reworks: ris_core::command::Rework::Unstated,
+        by: Actor::Person,
     }
 }
 
@@ -71,6 +88,7 @@ pub(crate) fn carrying(goal: &str, decision: u32) -> Command {
         depends_on: vec![],
         carries: vec![DecisionId(decision)],
         reworks: ris_core::command::Rework::Unstated,
+        by: Actor::Person,
     }
 }
 
@@ -97,6 +115,7 @@ pub(crate) fn merge(item: u32) -> Command {
     Command::Merge {
         item: ItemId(item),
         commit: ris_core::ids::CommitHash(format!("commit-of-{item}")),
+        lines: None,
     }
 }
 
@@ -115,10 +134,29 @@ pub(crate) fn retire(item: u32, reason: &str) -> Command {
 }
 
 /// The person's `ris item retire <items> --reason <reason>`, the items
-/// named in the order given.
+/// listed in the order given.
 pub(crate) fn retire_all(items: &[u32], reason: &str) -> Command {
     Command::Retire {
         items: items.iter().copied().map(ItemId).collect(),
+        reason: text(reason),
+        actor: Actor::Person,
+    }
+}
+
+/// `<seat>`'s `ris item retire-request I-<item> --reason <reason>`.
+pub(crate) fn retire_request(item: u32, seat: &str, reason: &str) -> Command {
+    Command::RetireRequest {
+        item: ItemId(item),
+        reason: text(reason),
+        actor: agent(seat),
+    }
+}
+
+/// The person's `ris item retire-request I-<item> --refuse --reason
+/// <reason>`.
+pub(crate) fn retire_refuse(item: u32, reason: &str) -> Command {
+    Command::RetireRefuse {
+        item: ItemId(item),
         reason: text(reason),
         actor: Actor::Person,
     }
@@ -133,6 +171,7 @@ pub(crate) fn reworking(goal: &str, of: u32) -> Command {
         depends_on: vec![],
         carries: vec![],
         reworks: ris_core::command::Rework::Of(ItemId(of)),
+        by: Actor::Person,
     }
 }
 
@@ -383,7 +422,7 @@ pub(crate) fn open(goal: &str) -> Command {
 
 /// The log `commands` write to an empty project, loaded. Each command
 /// is applied to the state the ones before it left, and its events are
-/// sealed at one time, later than the command before. Panics, naming
+/// sealed at one time, later than the command before. Panics, giving
 /// the command, where one is refused.
 pub(crate) fn loaded(commands: impl IntoIterator<Item = Command>) -> Loaded {
     loaded_with(SpotScope::Off, commands)
@@ -420,8 +459,19 @@ fn written(l: Loaded, command: &Command, kept: impl Fn(Event) -> Event) -> Loade
         .into_iter()
         .map(kept)
         .collect();
-    let scope = l.spot_scope;
-    with_own(l, &events, scope).expect("the log folds")
+    with_own(l, &events).expect("the log folds")
+}
+
+/// `l`'s log, loaded for a project whose configuration asks for
+/// `reviews` and is otherwise `l`'s.
+pub(crate) fn wanting(l: Loaded, reviews: Vec<ReviewKind>) -> Loaded {
+    Loaded::configured(l.log, l.state, l.spot_scope, reviews, l.prices)
+}
+
+/// `l`'s log, loaded for a project whose configuration gives `prices`
+/// for its models' tokens and is otherwise `l`'s.
+pub(crate) fn priced(l: Loaded, prices: crate::prices::Prices) -> Loaded {
+    Loaded::configured(l.log, l.state, l.spot_scope, l.reviews, prices)
 }
 
 /// `ris item phase` as the person.

@@ -126,9 +126,13 @@ pub enum Structure {
     /// `phase` is the phase open when the item was added, or null when
     /// none was: the item then has no phase, which is the backlog.
     /// `reworks` is the merged item whose work this one corrects, where
-    /// it names one; it holds nothing back, as `depends_on` does. Left
-    /// out of the stored form when absent, so that an event written
-    /// before it existed keeps its hash.
+    /// it cites one; it holds nothing back, as `depends_on` does. `by`
+    /// is who added it: the person or a seat, and for an item the
+    /// harness adds in the course of a command (the docs item of a phase
+    /// opening, an item an import or a finding adds), whoever ran that
+    /// command. Each is left out of the stored form when absent, so that
+    /// an event written before it existed keeps its hash; `by` is absent
+    /// only on such events, which do not record who added the item.
     ItemAdded {
         item: ItemId,
         phase: Option<PhaseId>,
@@ -136,6 +140,8 @@ pub enum Structure {
         depends_on: Vec<ItemId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reworks: Option<ItemId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<Actor>,
     },
     /// An item's phase tag changed: to the open phase, to a later phase
     /// by number (one not opened yet, which has the item when it
@@ -153,6 +159,14 @@ pub enum Structure {
         phase: Option<PhaseId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         by: Option<Actor>,
+    },
+    /// An item nobody has finished was found to wait on the items
+    /// `depends_on`, beside those it waited on before: it is not offered
+    /// for a claim until each has merged. `by` is who recorded it.
+    ItemDependencyAdded {
+        item: ItemId,
+        depends_on: Vec<ItemId>,
+        by: Actor,
     },
     ItemClaimed {
         item: ItemId,
@@ -199,9 +213,19 @@ pub enum Structure {
         commit: CommitHash,
         onto: CommitHash,
     },
+    /// `item`'s merge put `commit` on the branch merges land on.
+    /// `lines_added` and `lines_removed` are the lines the commit adds
+    /// and removes against its parent, as the merge counted them; both
+    /// are written or neither, and both are absent where the merge could
+    /// not count them, and on events written before they existed, which
+    /// keep their hash.
     ItemMerged {
         item: ItemId,
         commit: CommitHash,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lines_added: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lines_removed: Option<u64>,
     },
     /// The merge of a done item was asked for by `seat`, which holds
     /// it. Merges are made one at a time in the order of these records;
@@ -237,7 +261,7 @@ pub enum Structure {
     },
     /// A worker began: the process that does the work of `by`'s `ris
     /// done` or `ris merge` of `item` apart from the command, as it
-    /// named itself, a record that nothing signals by; the latest for an
+    /// stated itself, a record that nothing signals by; the latest for an
     /// item and a kind is the one that stands.
     WorkBegun {
         item: ItemId,
@@ -252,9 +276,29 @@ pub enum Structure {
     },
     /// The person took items that will not be built out of the work,
     /// for good, with nothing to replace them. The text part carries
-    /// `reason`, one for every item named.
+    /// `reason`, one for every item given.
     ItemsRetired {
         items: Vec<ItemId>,
+    },
+    /// `by`, a seat that found nothing left to build in `item`, asked the
+    /// person to retire it. The text part carries `reason`, which says
+    /// what merged work leaves nothing to build. The item is set aside on
+    /// the request by the `ItemBlocked` emitted with it; the person
+    /// answers by retiring the item (`ItemsRetired`) or by refusing the
+    /// request (`RetireRefused`).
+    RetireRequested {
+        item: ItemId,
+        by: AgentName,
+    },
+    /// The person refused the open request to retire `item`: it is no
+    /// longer set aside on the request, and returns to ready by the
+    /// `ItemReady` emitted with it where nothing else holds it. The
+    /// person's reason is the body of `message`, the handoff about the
+    /// item sent with it to the seat that asked; this event has no text
+    /// part.
+    RetireRefused {
+        item: ItemId,
+        message: MessageId,
     },
     /// A person action. The text part carries `what` and `done_when`.
     /// Items it blocks are set aside by `ItemBlocked` events emitted
@@ -284,7 +328,7 @@ pub enum Structure {
     /// from its first message; left out where it held none, and read as
     /// none on events written before it existed, which keep their hash.
     /// `process` is the process that runs the agent and waits for it,
-    /// as it named itself, a record that nothing signals by; absent on
+    /// as it stated itself, a record that nothing signals by; absent on
     /// events written before it existed, which keep their hash.
     /// `at_reset` is true for a run the supervisor started because the
     /// time the seat's previous stop recorded for its usage limit to
@@ -305,7 +349,7 @@ pub enum Structure {
     /// The seat's agent stopped, with its exit status when it had one.
     /// `resets_at` is when the agent tool's usage limit resets, in
     /// milliseconds since the Unix epoch, for a run that stopped on that
-    /// limit where the tool gave a time that names one instant; absent
+    /// limit where the tool gave a time that means one instant; absent
     /// otherwise, and on events written before it existed, which keep
     /// their hash. `ended_at` is when the run ended, in milliseconds
     /// since the Unix epoch, for a stop recorded after the run's process
@@ -321,6 +365,12 @@ pub enum Structure {
     /// could not reach its service, as the tool's adapter read the run's
     /// result; left out where it did not, and read as not so on events
     /// written before it existed, which keep their hash.
+    /// `usage_limit` says whether the run ended on its agent tool's usage
+    /// limit, as the tool's adapter read the run's result: true where it
+    /// did, with or without a time in `resets_at`, and false where the
+    /// result was read and says otherwise; absent where how the run ended
+    /// was not read, and on events written before it existed, which keep
+    /// their hash.
     RunStopped {
         seat: AgentName,
         status: Option<i32>,
@@ -332,6 +382,8 @@ pub enum Structure {
         held_back_until: Option<u64>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         unreachable: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        usage_limit: Option<bool>,
     },
     /// `seat` began to hold back near its usage limit: a run of it
     /// started or stopped holding back where the log had it holding back
@@ -353,9 +405,9 @@ pub enum Structure {
     /// with the `RunStopped` of a run whose output reports any use.
     /// `run` is the `RunStarted` event of the run, whose sequence number
     /// its run file carries. The text part carries `model.{n}` for each
-    /// of `usage.models` whose model the output names. `left_out` lists,
+    /// of `usage.models` whose model the output gives. `left_out` lists,
     /// in order, the positions in `usage.models` of each model the
-    /// output named whose name the text checks refused (the
+    /// output gave whose name the text checks refused (the
     /// confidentiality scan, a length limit), so it is not in the text
     /// part; it is left out when empty, as an event written before it
     /// existed has none.
@@ -369,9 +421,15 @@ pub enum Structure {
     /// A seat reported a fault in its setup: something its sandbox or
     /// permissions do not let it do, for the person to fix in the
     /// configuration. The text part carries `what`. The seat's next run
-    /// start clears it.
+    /// start clears it. `about` is the item the seat held and was working
+    /// when it met the fault; a fault whose item merges after it is over
+    /// (`ris`'s supervisor starts the seat again). It is left out where
+    /// the seat gave none, as an event written before the key existed
+    /// has none.
     SetupFault {
         seat: AgentName,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        about: Option<ItemId>,
     },
     /// ris kept the work `seat` left unfinished when its run ended on its
     /// agent tool's usage limit while it held `item`: `commit`, which ris
@@ -426,7 +484,7 @@ pub enum Structure {
         resets_at: Option<u64>,
     },
     /// The person changed the harness's configuration with one of its
-    /// commands: a seat's binding or an allow list. It names the
+    /// commands: a seat's binding or an allow list. It gives the
     /// command and nothing it wrote: no value from the configuration.
     ConfigChanged {
         command: ConfigCommand,
@@ -515,7 +573,7 @@ pub enum Structure {
     /// review was done. An item merged after it does not undo it, and a
     /// kind recorded again stands beside the earlier record. `raised`
     /// is the items the review added for what it found, as the seat
-    /// named them.
+    /// listed them.
     KindReviewed {
         phase: PhaseId,
         kind: ReviewKind,
@@ -528,6 +586,16 @@ pub enum Structure {
     ReviewSkipped {
         phase: PhaseId,
         kind: ReviewKind,
+    },
+    /// The kinds of review the project's configuration asked of the
+    /// phase when the person closed it, the spot check among them where
+    /// its scope was not off. A kind left out was turned off then.
+    /// Written with the close, before it, so that a closed phase's
+    /// reviews are read from what its close was held to and not from
+    /// the configuration as it reads later.
+    ReviewsAsked {
+        phase: PhaseId,
+        kinds: Vec<ReviewKind>,
     },
     DecisionRaised {
         decision: DecisionId,
@@ -561,7 +629,7 @@ pub enum Structure {
         options: usize,
         recommended: usize,
     },
-    /// An item carries out decisions, named when it was added. Written
+    /// An item carries out decisions, cited when it was added. Written
     /// with its `ItemAdded`.
     ItemCarries {
         item: ItemId,
@@ -590,7 +658,7 @@ pub enum Structure {
     /// or, with none, that nothing is to be queued, the text part then
     /// carrying `why`. Written with the `DecisionTaken` of a decision
     /// about an item still in the work, answered by an offered option,
-    /// naming that item.
+    /// citing that item.
     FollowedUp {
         decision: DecisionId,
         by: Actor,
@@ -743,6 +811,67 @@ impl Event {
             Structure::RunStopped { seat, ended_at, .. } => {
                 Some((seat, ended_at.unwrap_or(self.at)))
             }
+            _ => None,
+        }
+    }
+
+    /// For a `run_stopped`, its seat and whether the run ended on its
+    /// agent tool's usage limit: as the stop's `usage_limit` records it,
+    /// or true for a stop that records when its limit resets
+    /// (`resets_at`), as one written before stops recorded the first
+    /// does; not known where it records neither. `None` for any other
+    /// event. Stated here once, for every count of the runs that ended on
+    /// a limit and of the starts that followed one.
+    pub fn run_ended_on_limit(&self) -> Option<(&AgentName, Option<bool>)> {
+        match &self.structure {
+            Structure::RunStopped {
+                seat,
+                usage_limit,
+                resets_at,
+                ..
+            } => Some((seat, usage_limit.or(resets_at.map(|_| true)))),
+            _ => None,
+        }
+    }
+}
+
+/// How a record moves the line of merges: a merge joins it by the
+/// record that it was asked for, and leaves it by the record of how it
+/// ended, made, refused, or gone with neither. Stated here once, for
+/// the state's set of items in the line and for the line's order
+/// (`ris::merge_line`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineMove<'a> {
+    Join { item: ItemId, seat: &'a AgentName },
+    Leave(ItemId),
+}
+
+impl Structure {
+    /// How this record moves the line of merges, where it does.
+    pub fn line_move(&self) -> Option<LineMove<'_>> {
+        match self {
+            Self::MergeAsked { item, seat } => Some(LineMove::Join { item: *item, seat }),
+            Self::ItemMerged { item, .. }
+            | Self::MergeRefused { item, .. }
+            | Self::MergeLeft { item } => Some(LineMove::Leave(*item)),
+            _ => None,
+        }
+    }
+
+    /// The record of a merge made, `ItemMerged`, with the lines its
+    /// commit changed where it records them: `Some(None)` for a merge
+    /// that records no count, `None` for a record that is no merge.
+    pub fn merged_lines(&self) -> Option<Option<crate::primitives::MergedLines>> {
+        match self {
+            Self::ItemMerged {
+                lines_added,
+                lines_removed,
+                ..
+            } => Some(
+                lines_added
+                    .zip(*lines_removed)
+                    .map(|(added, removed)| crate::primitives::MergedLines { added, removed }),
+            ),
             _ => None,
         }
     }
@@ -1109,43 +1238,6 @@ fn verify_text(
         (Some(_), Some(_)) => Ok(None),
         (None, None) => Ok(Some(seq)),
         _ => Err(ChainError::HalfRedacted { seq }),
-    }
-}
-
-/// Whether `kind` is the `event` tag of one of [`Structure`]'s
-/// variants: a kind of event this build knows. A stored event of a kind
-/// it does not know was written by a newer build.
-///
-/// The answer comes from serde's own derive: the tag alone is offered to
-/// [`Structure`]'s deserializer, whose rejection of a tag it does not
-/// have is the `unknown_variant` call of the error type, so no list of
-/// kinds is kept beside the enum and no error text is read.
-pub fn known_kind(kind: &str) -> bool {
-    let tag_alone =
-        serde::de::value::MapDeserializer::<_, KindProbe>::new(std::iter::once(("event", kind)));
-    !matches!(Structure::deserialize(tag_alone), Err(KindProbe::Unknown))
-}
-
-/// What [`known_kind`]'s deserializer was refused for: a tag
-/// [`Structure`] does not have, or anything else (a known kind offered
-/// without its fields).
-#[derive(Debug, derive_more::Display)]
-enum KindProbe {
-    #[display("a kind of event this build does not know")]
-    Unknown,
-    #[display("not a whole event")]
-    Other,
-}
-
-impl std::error::Error for KindProbe {}
-
-impl serde::de::Error for KindProbe {
-    fn custom<T: std::fmt::Display>(_: T) -> Self {
-        Self::Other
-    }
-
-    fn unknown_variant(_: &str, _: &'static [&'static str]) -> Self {
-        Self::Unknown
     }
 }
 

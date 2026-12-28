@@ -52,7 +52,7 @@ fn walked(p: &Project, actor: &Actor, typed: &str) -> (Result<Output, CliError>,
 
 /// `ris decide` with no decision: only the person walks the queue; the
 /// queue as JSON is each decision's eli5 document; each screen is the
-/// case and then a prompt naming every way to answer; a key that is no
+/// case and then a prompt listing every way to answer; a key that is no
 /// answer is read past; each answer is taken at once, so the end of
 /// input or `q` keeps what was taken; Enter skips the rationale; `o`
 /// takes the person's own answer, an empty one going back to the prompt,
@@ -184,7 +184,7 @@ fn the_person_walks_the_queue_one_decision_at_a_time() {
 }
 
 /// `ris decide D-n` with neither `--choose` nor `--other` is refused,
-/// naming `--choose`; with `--choose` and no rationale it is taken with
+/// citing `--choose`; with `--choose` and no rationale it is taken with
 /// an empty one.
 #[test]
 fn a_named_decision_needs_an_answer_and_its_rationale_is_optional() {
@@ -250,7 +250,7 @@ fn claim_the_work(p: &Project) {
 /// answer: a decision about an item in the work, taken by an option,
 /// puts the item back to ready and is carried by it; one about no item,
 /// or answered outside its options, is queued, and with no seat running
-/// `ris up` is named to take it up. `ris status` counts what is queued,
+/// `ris up` is given to take it up. `ris status` counts what is queued,
 /// held or not, and says nothing of it once each is recorded.
 #[test]
 fn decide_says_whether_the_item_carries_it_or_it_waits_and_status_counts_the_wait() {
@@ -561,7 +561,7 @@ fn a_reading_is_recorded_and_a_failed_one_is_sent_to_the_raiser() {
 /// The walk takes one decision after another, and reads the log before
 /// each: every screen after a decision is taken is read by a process
 /// that has appended. Where a newer ris writes after the first is taken,
-/// the walk stops at the second naming the first, and is not handed over
+/// the walk stops at the second citing the first, and is not handed over
 /// to be walked from its start.
 #[test]
 fn the_walk_carries_each_decision_it_took_to_the_next_screen() {

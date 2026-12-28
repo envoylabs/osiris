@@ -39,9 +39,9 @@ pub fn last_changed(
     }))
 }
 
-/// The commit `git blame --porcelain` output names with the latest
+/// The commit `git blame --porcelain` output gives with the latest
 /// committer time: the last to change any of the lines blamed. `None`
-/// where it names none, or only lines not committed yet, which blame
+/// where it gives none, or only lines not committed yet, which blame
 /// gives as a commit of zeros.
 pub fn latest_blamed(blame: &str) -> Option<&str> {
     let lines: Vec<&str> = blame.lines().collect();

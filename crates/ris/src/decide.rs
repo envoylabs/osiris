@@ -60,7 +60,7 @@ pub enum Key {
 }
 
 /// A key read at the prompt, for a decision with `options` options:
-/// a digit naming one picks it, `o` answers with none of them, `s`
+/// a digit giving one picks it, `o` answers with none of them, `s`
 /// moves on without deciding, `q` quits. Anything else is not an answer
 /// and is read past.
 pub fn key(c: char, options: usize) -> Option<Key> {
@@ -197,7 +197,7 @@ pub fn walk_stdin_to(
     }
 }
 
-/// The prompt under a decision's case. It names every way to answer on
+/// The prompt under a decision's case. It lists every way to answer on
 /// every screen, the person's own answer among them, since the options
 /// offered are never the only answers.
 pub fn prompt(id: DecisionId, options: usize) -> String {

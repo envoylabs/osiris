@@ -11,7 +11,7 @@ use serde_json::Value;
 use super::first_run::first_run;
 use super::{GIT_IDENTITY, Run};
 
-/// The `ris` program under test. No test names it but through this.
+/// The `ris` program under test. No test refers to it but through this.
 pub const RIS: &str = env!("CARGO_BIN_EXE_ris");
 
 /// The bound on the first run of a `ris` in a test binary, which

@@ -43,7 +43,7 @@ pub fn said(item: ItemId, on: &str, state: &str) -> String {
     format!("{item} waits on {on} ({state})")
 }
 
-/// The state of what `b` names, in words; a decision's in the words
+/// The state of what `b` cites, in words; a decision's in the words
 /// [`crate::render::decision_state`] gives it.
 fn blocker_state(l: &Loaded, b: &Blocker) -> String {
     match b {
@@ -57,11 +57,12 @@ fn blocker_state(l: &Loaded, b: &Blocker) -> String {
             Some(ActionState::Open) => "not done".to_owned(),
             None => "not in the log".to_owned(),
         },
+        Blocker::RetireRequest => "for the person to answer".to_owned(),
     }
 }
 
 /// An item's state, in words: one finished and not merged says so, and
-/// a claimed one names its seat; any other is its state as `ris summary`
+/// a claimed one gives its seat; any other is its state as `ris summary`
 /// shows it.
 fn item_state(l: &Loaded, item: ItemId) -> String {
     match l.state.items.get(&item) {

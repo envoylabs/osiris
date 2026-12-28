@@ -12,13 +12,13 @@ reports, and changes nothing. A defect that needs no hostile or
 careless input is the review's (`ris skill osiris-review`), not a
 finding here.
 
-## 1. Name the change set
+## 1. Find the change set
 
 The change set is a range of commits, read with git. Whoever asked for
-the review names it. Where they did not:
+the review gives it. Where they did not:
 
 - A phase's whole change is its branch against the main line:
-  `git diff <main line>...phase/P-n`. `ris summary` names the open
+  `git diff <main line>...phase/P-n`. `ris summary` gives the open
   phase.
 - Your own change, before it is committed, is `git status` and
   `git diff HEAD`; once committed, `git show HEAD`.
@@ -49,7 +49,7 @@ Where it does harm:
   command, a query, a pattern or a template, where the value can add
   words of its own.
 - **A path opened.** A name from outside joined to a directory, which
-  can climb out of it, follow a link, or name a file the program
+  can climb out of it, follow a link, or point at a file the program
   trusts.
 - **Data parsed or deserialised.** A size, a depth or a count the
   value sets with no limit; a type the value chooses; a field trusted
@@ -84,7 +84,7 @@ the source and the use, and the check holds for every path to it.
 A finding is an exposure you can show: an input or a state that
 reaches the place, and what follows. For each:
 
-- Name the source and the path from it to the use. Code that only
+- State the source and the path from it to the use. Code that only
   looks risky, with no input that reaches it, is not a finding.
 - Say who can supply the input: anyone, a signed-in user, another
   program on the machine, or only whoever runs the program already.

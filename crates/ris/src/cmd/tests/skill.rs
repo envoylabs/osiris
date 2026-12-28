@@ -188,7 +188,7 @@ fn check_finds_a_changed_skill_and_install_replaces_it() {
 
 /// A file where a skill's folder would be is the person's to move: the
 /// install leaves it, writes every other skill for every tool found,
-/// says what it did for each, and fails naming the file.
+/// says what it did for each, and fails citing the file.
 #[test]
 fn a_file_at_a_skill_s_path_is_left_named_and_the_rest_installed() {
     let h = Home::new("file-at-path");

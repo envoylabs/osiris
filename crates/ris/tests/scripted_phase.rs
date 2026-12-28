@@ -1,7 +1,9 @@
 //! Drives the built `ris` binary through a scripted phase: two agents,
 //! three items, one mechanical and one substantive decision, a message,
 //! a merging and a close. Output is compared to a golden file with
-//! hashes normalised. Set `UPDATE_GOLDEN=1` to rewrite the golden file.
+//! hashes normalised. `sh tools/write-golden.sh`, which a seat runs as
+//! `ris tool write-golden`, rewrites the golden file: it runs the test
+//! with [`UPDATE_GOLDEN`] set.
 
 use crate::common;
 use common::Run as _;
@@ -120,7 +122,7 @@ impl Sandbox {
         );
         assert!(
             r.stderr.contains("refused:"),
-            "stderr names the refusal: {}",
+            "stderr gives the refusal: {}",
             r.stderr
         );
         assert!(
@@ -180,6 +182,26 @@ fn hashes(s: &str) -> String {
 fn golden_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/scripted_phase.txt")
 }
+
+/// The variable of the environment that, where it is set, has the test
+/// below write its transcript over the golden file.
+pub(crate) const UPDATE_GOLDEN: &str = "UPDATE_GOLDEN";
+
+/// The test below as `cargo test` takes it for this test program: the
+/// module `integration.rs` declares this file as, then the function's
+/// name. Stated here as text, and not read from the compiler, because
+/// the standard library specifies the format of neither `module_path!`
+/// nor `std::any::type_name`. Its source for the pinned toolchain,
+/// 1.98.1, read 2026-12-28, says of `module_path!`, in
+/// `library/core/src/macros/mod.rs`: "The current module path can be
+/// thought of as the hierarchy of modules leading back up to the crate
+/// root. The first component of the path returned is the name of the
+/// crate currently being compiled.", and gives no separator; and of
+/// `type_name`, in `library/core/src/any.rs`: "The exact contents and
+/// format of the string returned are not specified". The Rust
+/// reference was not read for this. `write_tools.rs` holds the text to
+/// the function in this file, and `tools/write-golden.sh` to it.
+pub(crate) const GOLDEN_TEST: &str = "scripted_phase::scripted_phase_matches_the_golden_transcript";
 
 #[test]
 fn scripted_phase_matches_the_golden_transcript() {
@@ -321,7 +343,7 @@ fn scripted_phase_matches_the_golden_transcript() {
         None,
         &["decide", "D-2", "--choose", "0", "--reason", "again"],
     );
-    // An old spelling of the reason is refused in one line, which names
+    // An old spelling of the reason is refused in one line, which gives
     // the new one and so is its own next step.
     let old = sb.ris(
         None,
@@ -365,16 +387,16 @@ fn scripted_phase_matches_the_golden_transcript() {
         .unwrap();
     assert_eq!(i4["state"], "claimed");
 
-    // A merge is of a done item; a hand-over needs a commit naming the
+    // A merge is of a done item; a hand-over needs a commit citing the
     // item at the head of the worktree.
     sb.refused(None, &["merge", "I-2"]); // not done
     let r = sb.ris(heron, &["done", "I-1"]);
     assert_eq!(r.status, 1, "no commit for I-1 yet: {}", r.stderr);
-    assert!(r.stderr.contains("names I-4, not I-1"), "{}", r.stderr);
+    assert!(r.stderr.contains("cites I-4, not I-1"), "{}", r.stderr);
     sb.commit("feat: the envelope", "Item: I-3\nAgent: heron");
     let r = sb.ris(heron, &["done", "I-1"]);
     assert_eq!(r.status, 1);
-    assert!(r.stderr.contains("names I-3, not I-1"), "{}", r.stderr);
+    assert!(r.stderr.contains("cites I-3, not I-1"), "{}", r.stderr);
     // Co-authorship is the agent's alias, and it must be the item's
     // author: the merge the hand-over's work makes vets it.
     sb.commit("feat: the envelope", "Item: I-1");
@@ -411,7 +433,7 @@ fn scripted_phase_matches_the_golden_transcript() {
     // claimed afresh; with no checks it needs attached evidence.
     sb.ok(heron, &["claim", "I-3"]);
     // The exit scan: a commit that adds an identifying path is refused
-    // at merge, naming the file and line and not the text; `ris scan`
+    // at merge, citing the file and line and not the text; `ris scan`
     // finds the same thing in the tree.
     fs::write(
         sb.dir.join("notes.txt"),
@@ -546,7 +568,7 @@ fn scripted_phase_matches_the_golden_transcript() {
         "golden is clean"
     );
     let golden = golden_path();
-    if std::env::var_os("UPDATE_GOLDEN").is_some() || !golden.exists() {
+    if std::env::var_os(UPDATE_GOLDEN).is_some() || !golden.exists() {
         fs::create_dir_all(golden.parent().unwrap()).unwrap();
         fs::write(&golden, &got).unwrap();
     }

@@ -13,8 +13,8 @@ use super::{Checked, Outcome, check, close_checked, done, raise};
 use crate::cmd::own::{self, add, open};
 
 /// A seat cannot raise an action, with a check or without, and nothing
-/// is written; the person's raise names what it sets aside, and the
-/// person's done names what is ready again.
+/// is written; the person's raise lists what it sets aside, and the
+/// person's done lists what is ready again.
 #[test]
 fn only_the_person_raises_an_action_and_done_names_what_is_ready_again() {
     let p = own::project("action-raise");
@@ -226,7 +226,7 @@ fn close_checked_gives_each_outcome_as_its_value() {
 /// A raise with a check writes the raise and then the check, and `ris
 /// action check` writes the check and then reads the log to run it:
 /// what follows the first write is done by a process that has appended.
-/// Where a newer ris writes in between, each stops naming its first
+/// Where a newer ris writes in between, each stops citing its first
 /// write, and is not handed over to be run from its start.
 #[test]
 fn a_raise_with_a_check_and_a_check_given_carry_what_they_appended() {
@@ -264,7 +264,7 @@ fn a_raise_with_a_check_and_a_check_given_carry_what_they_appended() {
 
 /// The person's `ris summary`, `ris inbox` and `ris up` run the checks
 /// of the open actions and then read the log. Where a check has closed
-/// its action and a newer ris has written since, each stops naming the
+/// its action and a newer ris has written since, each stops citing the
 /// close: its read was given what the checks appended.
 #[test]
 fn the_person_s_check_in_reads_on_as_a_process_that_has_appended() {

@@ -35,7 +35,7 @@ const SEATS: &[(&str, Role)] = &[
     ("wren", Role::Auditor),
 ];
 
-/// One command's data, as the schema names the command.
+/// One command's data, as the schema calls the command.
 type Data = (&'static str, Value);
 
 /// `ris show <id>` as the person reads it.
@@ -267,6 +267,7 @@ fn every_view() -> Vec<Data> {
             Command::Merge {
                 item: ItemId(1),
                 commit: CommitHash("c1".to_owned()),
+                lines: None,
             },
         ],
     );
@@ -429,6 +430,7 @@ fn the_keys_of_the_data_a_client_reads_most_are_pinned() {
             "show I-1",
             shown(&l, "I-1"),
             &[
+                "added_by",
                 "audited_by",
                 "blocked_on",
                 "check_runs",

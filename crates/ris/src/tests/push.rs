@@ -1,7 +1,7 @@
 use super::*;
 
 /// A push as recorded is measured from the phase's close: a time before
-/// the close was recorded is not known, and one recorded by hand names
+/// the close was recorded is not known, and one recorded by hand gives
 /// no branch. What `ris phase open` says of each is one line.
 #[test]
 fn a_push_is_measured_from_the_close_and_said_with_how_it_was_learned() {
@@ -39,7 +39,7 @@ fn a_push_is_measured_from_the_close_and_said_with_how_it_was_learned() {
     assert!(crate::render::push::recorded(&by_hand).ends_with(": recorded by hand"));
 }
 
-/// The ref `[push]` reads is the one it names, where it names a remote
+/// The ref `[push]` reads is the one it gives, where it gives a remote
 /// and a branch, with no git asked.
 #[test]
 fn a_remote_and_branch_named_in_the_configuration_are_read_without_an_upstream() {

@@ -15,6 +15,7 @@ use ris_core::refusal::{Refusal, refused};
 use ris_core::state::State;
 use ris_core::store::{Store, StoreError};
 use ris_core::text::{Policy, Text};
+use ris_core::unknown::Unknown;
 use ris_store_sqlite::SqliteStore;
 
 use crate::config::{CHECKS_FILE, CONFIG_FILE, ChecksConfig, Config};
@@ -39,11 +40,11 @@ pub const PERSON: &str = "person";
 /// startup sets this, so a seat's commands stay the seat's.
 pub const SEAT_MARK: &str = "RIS_SEAT";
 
-/// The variable that names who runs a command: a seat's name, or
+/// The variable that says who runs a command: a seat's name, or
 /// [`PERSON`].
 pub const AGENT_VAR: &str = "RIS_AGENT";
 
-/// The variable that names the project a seat's run was started in.
+/// The variable that gives the project a seat's run was started in.
 pub const ROOT_VAR: &str = "RIS_ROOT";
 
 /// The store's file, in `.osiris/`.
@@ -69,9 +70,7 @@ pub fn exclude_locally(root: &Path, lines: &[&str]) -> Result<(), CliError> {
         ],
     )
     .ok_or_else(|| CliError::Other("cannot find git's info/exclude".into()))?;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
+    crate::parent_dir::made(&path)?;
     let existing = fs::read_to_string(&path).unwrap_or_default();
     fs::write(&path, with_lines(&existing, lines))?;
     Ok(())
@@ -139,7 +138,7 @@ pub enum CliError {
     /// Two writers kept colliding; the caller may retry.
     Contended,
     /// The exit scan found something in a commit or in files. Exit
-    /// status 2, like any confidentiality refusal. Hits name a place and
+    /// status 2, like any confidentiality refusal. Hits give a place and
     /// a category, never the text.
     Leak {
         /// What was scanned: a commit's short hash, or "working tree".
@@ -166,21 +165,21 @@ pub enum CliError {
     Io(std::io::Error),
     /// Anything else, in one line.
     Other(String),
-    /// The log holds event `seq`, of a `kind` this build does not know,
-    /// and the command is handed over (`crate::newer`) with `args` in
-    /// place of its own: for a seat's process, which carries on from
-    /// where it was rather than starting again.
+    /// The log holds event `seq`, which holds what this build does not
+    /// know (`unknown`), and the command is handed over (`crate::newer`)
+    /// with `args` in place of its own: for a seat's process, which
+    /// carries on from where it was rather than starting again.
     HandOver {
-        kind: String,
+        unknown: Unknown,
         seq: u64,
         args: Vec<String>,
     },
-    /// The log holds event `seq`, of a `kind` this build does not know,
-    /// and this process had already appended `recorded`: the command is
-    /// not handed over (`crate::newer`), since run from the start it
-    /// would append them a second time.
+    /// The log holds event `seq`, which holds what this build does not
+    /// know (`unknown`), and this process had already appended
+    /// `recorded`: the command is not handed over (`crate::newer`), since
+    /// run from the start it would append them a second time.
     Interrupted {
-        kind: String,
+        unknown: Unknown,
         seq: u64,
         recorded: Vec<String>,
     },
@@ -233,23 +232,24 @@ impl CliError {
         }
     }
 
-    /// For a failure because the log holds an event of a kind this build
-    /// does not know: the event as the command met it.
+    /// For a failure because the log holds an event a newer build wrote,
+    /// with what this build does not know in it: the event as the
+    /// command met it.
     pub fn newer_log(&self) -> Option<crate::newer::Met<'_>> {
-        let met = |kind, seq, own, recorded| crate::newer::Met {
-            kind,
+        let met = |unknown, seq, own, recorded| crate::newer::Met {
+            unknown,
             seq,
             own,
             recorded,
         };
         match self.cause() {
-            Self::Store(StoreError::UnknownKind { seq, kind }) => Some(met(kind, *seq, None, &[])),
-            Self::HandOver { kind, seq, args } => Some(met(kind, *seq, Some(args), &[])),
+            Self::Store(StoreError::Newer { seq, unknown }) => Some(met(unknown, *seq, None, &[])),
+            Self::HandOver { unknown, seq, args } => Some(met(unknown, *seq, Some(args), &[])),
             Self::Interrupted {
-                kind,
+                unknown,
                 seq,
                 recorded,
-            } => Some(met(kind, *seq, None, recorded)),
+            } => Some(met(unknown, *seq, None, recorded)),
             _ => None,
         }
     }
@@ -380,14 +380,9 @@ impl std::fmt::Display for CliError {
             Self::Io(e) => write!(f, "{e}"),
             Self::Other(e) => write!(f, "{e}"),
             Self::Next { error, next } => write!(f, "{error}\n  next: {next}"),
-            Self::HandOver { kind, seq, .. } | Self::Interrupted { kind, seq, .. } => write!(
-                f,
-                "{}",
-                StoreError::UnknownKind {
-                    seq: *seq,
-                    kind: kind.clone()
-                }
-            ),
+            Self::HandOver { unknown, seq, .. } | Self::Interrupted { unknown, seq, .. } => {
+                write!(f, "{}", crate::newer::met(unknown, *seq))
+            }
         }
     }
 }
@@ -416,13 +411,45 @@ impl From<std::io::Error> for CliError {
 pub struct Loaded {
     pub spot_scope: crate::config::SpotScope,
     pub spot_check_due: Option<ris_core::ids::PhaseId>,
+    /// The reviews of a phase the project asks for, as its configuration
+    /// gives them (`Config::reviews`), as [`Loaded::configured`] is
+    /// given them: all three from [`Loaded::new`].
+    pub reviews: Vec<ris_core::primitives::ReviewKind>,
+    /// The prices of tokens the project's configuration gives
+    /// (`Config::prices`), as [`Loaded::configured`] is given them:
+    /// none from [`Loaded::new`].
+    pub prices: crate::prices::Prices,
     pub state: State,
     pub log: Vec<Event>,
     by_seq: BTreeMap<u64, usize>,
 }
 
 impl Loaded {
+    /// `log` and its fold `state`, for a project whose configuration
+    /// gives no reviews or prices of its own: all three reviews, and no
+    /// prices.
     pub(crate) fn new(log: Vec<Event>, state: State, scope: crate::config::SpotScope) -> Self {
+        Self::configured(
+            log,
+            state,
+            scope,
+            crate::config::default_reviews(),
+            crate::prices::Prices::new(),
+        )
+    }
+
+    /// `log` and its fold `state`, for a project whose configuration
+    /// gives the spot check `scope`, asks for `reviews` and prices its
+    /// models' tokens at `prices`. Every Loaded is built here, so each
+    /// part of the configuration it carries is given at every place
+    /// that builds one.
+    pub(crate) fn configured(
+        log: Vec<Event>,
+        state: State,
+        scope: crate::config::SpotScope,
+        reviews: Vec<ris_core::primitives::ReviewKind>,
+        prices: crate::prices::Prices,
+    ) -> Self {
         let by_seq = log.iter().enumerate().map(|(i, e)| (e.seq, i)).collect();
         let spot_check_due = state.open_phase().map(|p| p.id).filter(|id| {
             scope != crate::config::SpotScope::Off
@@ -436,17 +463,25 @@ impl Loaded {
             by_seq,
             spot_scope: scope,
             spot_check_due,
+            reviews,
+            prices,
         }
     }
 
     /// The log as it stood when event `seq` was its last, folded again;
-    /// the whole log where it has no such event. `scope` is the
-    /// project's spot-check scope, as [`Project::load`] uses it.
-    pub fn as_at(&self, seq: u64, scope: crate::config::SpotScope) -> Result<Self, StoreError> {
+    /// the whole log where it has no such event. The configuration is
+    /// this one's.
+    pub fn as_at(&self, seq: u64) -> Result<Self, StoreError> {
         let end = self.by_seq.get(&seq).map_or(self.log.len(), |i| i + 1);
         let log = self.log[..end].to_vec();
         let state = State::fold(&log).map_err(StoreError::Inconsistent)?;
-        Ok(Self::new(log, state, scope))
+        Ok(Self::configured(
+            log,
+            state,
+            self.spot_scope,
+            self.reviews.clone(),
+            self.prices.clone(),
+        ))
     }
 
     /// The event at `seq`, if the log has it.
@@ -616,7 +651,7 @@ pub struct Project {
 /// one with its own events after it, and each read that can follow a
 /// write is given the newest ([`Project::load_after`]). With any event
 /// in it, a read that meets a kind this build does not know fails as
-/// [`CliError::Interrupted`] and names what was appended; with none,
+/// [`CliError::Interrupted`] and says what was appended; with none,
 /// the command is handed to a newer ris (`crate::newer`), which is
 /// right only where nothing was written. So a read given an older
 /// record than the newest would have the command run twice.
@@ -830,7 +865,13 @@ impl Project {
         let log = self.store.read_all().map_err(|e| unread(appended, e))?;
         ris_core::event::verify(&log).map_err(StoreError::Corrupt)?;
         let state = State::fold(&log).map_err(StoreError::Inconsistent)?;
-        Ok(Loaded::new(log, state, self.config.spot_check.scope))
+        Ok(Loaded::configured(
+            log,
+            state,
+            self.config.spot_check.scope,
+            self.config.reviews.clone(),
+            self.config.prices.clone(),
+        ))
     }
 
     /// Apply a standalone command and return the state and events it produced.
@@ -884,9 +925,9 @@ impl Project {
         events: &[Event],
     ) -> Result<Loaded, CliError> {
         match self.load_after(appended) {
-            Err(CliError::Interrupted { seq, kind, .. }) => {
-                eprintln!("{}", crate::newer::appended_unread(&kind, seq));
-                with_own(before, events, self.config.spot_check.scope)
+            Err(CliError::Interrupted { seq, unknown, .. }) => {
+                eprintln!("{}", crate::newer::appended_unread(&unknown, seq));
+                with_own(before, events)
             }
             after => after,
         }
@@ -899,13 +940,13 @@ impl Project {
 }
 
 /// A failure `e` to read the log, as a process that has appended
-/// `appended` fails with it: an event of a kind this build does not
-/// know, met once the process has appended, is
-/// [`CliError::Interrupted`], naming what it appended.
+/// `appended` fails with it: an event a newer build wrote, met once the
+/// process has appended, is [`CliError::Interrupted`], saying what it
+/// appended.
 fn unread(appended: &Appended, e: StoreError) -> CliError {
     match e {
-        StoreError::UnknownKind { seq, kind } if !appended.0.is_empty() => CliError::Interrupted {
-            kind,
+        StoreError::Newer { seq, unknown } if !appended.0.is_empty() => CliError::Interrupted {
+            unknown,
             seq,
             recorded: appended.0.iter().map(crate::newer::recorded).collect(),
         },
@@ -914,19 +955,19 @@ fn unread(appended: &Appended, e: StoreError) -> CliError {
 }
 
 /// The log `before` with a command's own `events` after it, folded: the
-/// state just after the command, as this build reads it.
-pub(crate) fn with_own(
-    before: Loaded,
-    events: &[Event],
-    scope: crate::config::SpotScope,
-) -> Result<Loaded, CliError> {
-    let log: Vec<Event> = before
-        .log
-        .into_iter()
-        .chain(events.iter().cloned())
-        .collect();
+/// state just after the command, as this build reads it, under
+/// `before`'s configuration.
+pub(crate) fn with_own(before: Loaded, events: &[Event]) -> Result<Loaded, CliError> {
+    let Loaded {
+        log,
+        spot_scope,
+        reviews,
+        prices,
+        ..
+    } = before;
+    let log: Vec<Event> = log.into_iter().chain(events.iter().cloned()).collect();
     let state = State::fold(&log).map_err(StoreError::Inconsistent)?;
-    Ok(Loaded::new(log, state, scope))
+    Ok(Loaded::configured(log, state, spot_scope, reviews, prices))
 }
 
 /// Who is acting in the project at `root`, configured by `config`:
@@ -939,7 +980,7 @@ pub(crate) fn with_own(
 ///
 /// A mark is a run's, and a run is of one project: a command a seat's
 /// run makes against another project (a test's own scratch project,
-/// which it names by leaving `RIS_ROOT` out) is read by `RIS_AGENT`
+/// which it means by leaving `RIS_ROOT` out) is read by `RIS_AGENT`
 /// there.
 pub fn actor_from(
     mark: Option<&str>,

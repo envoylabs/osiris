@@ -19,5 +19,7 @@ pub(crate) fn merged(item: u32) -> Structure {
     Structure::ItemMerged {
         item: ItemId(item),
         commit: CommitHash("abc".into()),
+        lines_added: None,
+        lines_removed: None,
     }
 }

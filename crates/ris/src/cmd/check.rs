@@ -28,7 +28,7 @@ pub(crate) fn check(p: &Project, names: &[String], styling: Styling) -> Result<O
         .iter()
         .map(|name| {
             let check = named_check(p, name)?;
-            let (passed, output) = checks::run_check_quietly(&p.work, &check)?;
+            let (passed, output) = checks::run_check_quietly(&p.work, &check, &[])?;
             let result = schema::CheckResult {
                 check: name.clone(),
                 passed,
@@ -132,14 +132,15 @@ fn after_merge_held(p: &Project, again: ris::after_merge::Again) -> Result<Outpu
         ));
     }
     let dir = ris::status::after_merge_dir(&p.root);
-    let remade = remove_unmarked(&p.root)?;
+    let remade = checks::remove_unmarked(&dir, &ris::status::after_merge_mark(&p.root))?;
+    let env = checks::persons_environment(&p.root)?;
     let checkout = ris::checkout::detached(&p.root, &dir, &tip.0).and_then(|()| {
         std::fs::write(ris::status::after_merge_mark(&p.root), "").map_err(|e| e.to_string())
     });
     let (runs, appended) =
         ris::project::try_each_after(&Appended::none(), &due, |appended, name| {
-            let unready = checkout.as_ref().err();
-            run_after_merge(p, appended, phase, name, &tip, &dir, unready)
+            let ready = checkout.as_ref().map(|()| env.as_slice());
+            run_after_merge(p, appended, phase, name, &tip, &dir, ready)
         })?;
     let l = p.load_after(&appended)?;
     let standing = ris::after_merge::standing(&l, phase, &due, Some(&tip));
@@ -152,20 +153,6 @@ fn after_merge_held(p: &Project, again: ris::after_merge::Again) -> Result<Outpu
             remade,
         },
     ))
-}
-
-/// Remove the worktree the checks after merges run in, in the project at
-/// `root`, where it is there without the mark ris writes in it
-/// (`ris::status::after_merge_mark`), so that it is made again: one made
-/// before seats were denied it may hold what a seat planted in its build
-/// cache, which `git clean` keeps as ignored. Whether it was removed.
-fn remove_unmarked(root: &Path) -> std::io::Result<bool> {
-    let dir = ris::status::after_merge_dir(root);
-    let unmarked = dir.exists() && !ris::status::after_merge_mark(root).exists();
-    if unmarked {
-        std::fs::remove_dir_all(&dir)?;
-    }
-    Ok(unmarked)
 }
 
 /// What `ris after-merge` says when it runs nothing, on `commit` where
@@ -183,10 +170,11 @@ fn none_ran(commit: Option<CommitHash>, why: &str) -> Output {
 }
 
 /// Run the check `name`, which runs after merges, on `tip` in `phase`,
-/// in the worktree at `dir`, and record the run with the merges since
-/// its last pass. Where `tip` could not be checked out there
-/// (`unready`, what git said), the run fails, and its evidence says why.
-/// `appended` is what the process had appended before; what it has
+/// in the worktree at `dir`, with the variables of the person's checks
+/// (`ready`, from `checks::persons_environment`), and record the run with
+/// the merges since its last pass. Where `tip` could not be checked out
+/// there (`ready` is what git said), the run fails, and its evidence says
+/// why. `appended` is what the process had appended before; what it has
 /// appended with the run recorded is given back beside the run.
 fn run_after_merge(
     p: &Project,
@@ -195,15 +183,15 @@ fn run_after_merge(
     name: &str,
     tip: &CommitHash,
     dir: &Path,
-    unready: Option<&String>,
+    ready: Result<&[(&str, std::path::PathBuf)], &String>,
 ) -> Result<(schema::AfterMergeRun, Appended), CliError> {
     let check = named_check(p, name)?;
-    let (passed, evidence) = match unready {
-        None => {
-            let outcome = checks::run_check(dir, name, &check, &p.evidence)?;
+    let (passed, evidence) = match ready {
+        Ok(env) => {
+            let outcome = checks::run_check(dir, name, &check, env, &p.evidence)?;
             (outcome.passed, outcome.evidence)
         }
-        Some(why) => (
+        Err(why) => (
             false,
             p.evidence.put(
                 format!(
@@ -264,7 +252,7 @@ pub(crate) fn scan(p: &Project, paths: &[String]) -> Result<Output, CliError> {
 }
 
 /// `ris done`: run the item's checks and, when all pass, record it done
-/// with their output and the files named as evidence. What it says, each
+/// with their output and the files cited as evidence. What it says, each
 /// check's line written with `styling`, and what the process has
 /// appended with the item recorded done, `appended` being what it had
 /// before.
@@ -327,7 +315,7 @@ pub(crate) fn done(
     Ok((Output::of(text, &data), appended))
 }
 
-/// The line that names the checks left for after the merge, which ris
+/// The line that lists the checks left for after the merge, which ris
 /// runs on the phase branch once it lands; none where there are none.
 fn left_for_after(after: &[String]) -> Option<String> {
     let (them, they) = if after.len() == 1 {
@@ -465,7 +453,7 @@ fn run_recorded(
             stage,
         },
     )?;
-    let outcome = checks::run_check(&p.work, name, &check, &p.evidence)?;
+    let outcome = checks::run_check(&p.work, name, &check, &[], &p.evidence)?;
     let (_, _, appended) = p.run_after(
         &appended,
         &Command::CheckRan {

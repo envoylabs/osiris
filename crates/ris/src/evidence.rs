@@ -13,14 +13,14 @@ use std::path::{Path, PathBuf};
 use ris_core::ids::{EvidenceId, Hash};
 use sha2::{Digest, Sha256};
 
-/// The fewest hex digits of a hash that name evidence by its start.
+/// The fewest hex digits of a hash that cite evidence by its start.
 pub const SHORTEST_START: usize = 8;
 
-/// The hex by which `id`, as `ris show` and the window take an id, names
+/// The hex by which `id`, as `ris show` and the window take an id, cites
 /// evidence: `E-<hex>` or `E<hex>`, in either case, where the hex is the
 /// whole hash or its start of at least [`SHORTEST_START`] digits; given
 /// in lower case, as the store names its blobs. None for an id that
-/// names no evidence so.
+/// cites no evidence so.
 pub fn named_start(id: &str) -> Option<String> {
     id.strip_prefix(['E', 'e'])
         .map(|r| r.strip_prefix('-').unwrap_or(r))
@@ -41,16 +41,16 @@ pub enum Starting {
 
 /// The one of `ids` whose hash begins with the lower-case hex `start`,
 /// or how many do where that is not one. Only where exactly one does is
-/// an id named.
+/// an id given.
 ///
-/// What `ids` holds decides what a start names: `ris show` looks among
+/// What `ids` holds decides what a start cites: `ris show` looks among
 /// every blob of the store ([`EvidenceStore::find`]), the window among
 /// the evidence its views list (`crate::render::record`), since that is
 /// all it holds. The Progress view writes a failed run's evidence as
 /// `E-` and the first eight digits of its hash (`assets/progress.html`),
-/// so a start the view shows can name that run's evidence in the window
+/// so a start the view shows can cite that run's evidence in the window
 /// while `ris show` finds it shared with another blob of the store and
-/// names none. The window opens the evidence of the run the view lists,
+/// cites none. The window opens the evidence of the run the view lists,
 /// which is the one among those it shows that the start was cut from.
 pub fn starting(ids: impl IntoIterator<Item = EvidenceId>, start: &str) -> Starting {
     match ids

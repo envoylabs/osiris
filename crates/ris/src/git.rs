@@ -59,6 +59,30 @@ pub fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     git_given(dir, args, &[])
 }
 
+/// What git reports of the worktree at `dir` that its HEAD does not
+/// hold, as `git status --porcelain` gives it with `args` after (which
+/// untracked files to list): the one way ris reads a worktree's state.
+/// It writes nothing, so it takes no lock that a git resetting or
+/// committing in the same worktree at the same time would fail on, as
+/// putting a worktree back does while another seat's start reads every
+/// worktree (`crate::status::seats`). git-status(1), section BACKGROUND
+/// REFRESH, git 2.50.1, read 2026-12-28: "By default, git status will
+/// automatically refresh the index, updating the cached stat
+/// information from the working tree and writing out the result. [...]
+/// When status is run in the background, the lock held during the write
+/// may conflict with other simultaneous processes, causing them to fail.
+/// Scripts running status in the background should consider using git
+/// --no-optional-locks status". git(1), OPTIONS, same date:
+/// "--no-optional-locks: Do not perform optional operations that require
+/// locks."
+pub fn status(dir: &Path, args: &[&str]) -> Result<String, String> {
+    let all: Vec<&str> = ["--no-optional-locks", "status", "--porcelain"]
+        .into_iter()
+        .chain(args.iter().copied())
+        .collect();
+    git(dir, &all)
+}
+
 /// [`git`], with each of `given` set in git's environment: the one
 /// place git's stdout becomes text, trimmed, with what is not UTF-8
 /// replaced.
@@ -122,9 +146,9 @@ pub fn git_with_index(dir: &Path, index: &Path, args: &[&str]) -> Result<String,
     git_given(dir, args, &[("GIT_INDEX_FILE", index)])
 }
 
-/// The full hash of the commit `name` names in the repository at `dir`
+/// The full hash of the commit `name` refers to in the repository at `dir`
 /// (a branch, a tag, a hash, or any of them with `^1` and the like
-/// after it); an error where it names none.
+/// after it); an error where it refers to none.
 pub fn commit(dir: &Path, name: &str) -> Result<String, String> {
     git(
         dir,
@@ -215,7 +239,57 @@ pub fn records(out: &[u8]) -> Vec<String> {
         .collect()
 }
 
-/// A commit as ris names it to a reader: its first twelve characters.
+/// The lines `commit` adds and removes against its first parent, in the
+/// repository at `dir`, as git counts them: none where git cannot say
+/// (a commit with no parent, or one git does not hold).
+pub fn lines_changed(dir: &Path, commit: &str) -> Option<ris_core::primitives::MergedLines> {
+    numstat(&git(dir, &["diff", "--numstat", &format!("{commit}^"), commit]).ok()?)
+}
+
+/// One file's record in what `git diff --numstat` prints: the lines it
+/// adds and removes, and its path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NumstatRecord<'a> {
+    pub added: u64,
+    pub removed: u64,
+    pub path: &'a str,
+}
+
+/// One record of `git diff --numstat`, a line without `-z` or a record
+/// with it: the lines added, the lines removed and the path, apart by
+/// tabs, where a binary file's counts are `-`, which count none. None
+/// where the record is not of that form.
+pub fn numstat_record(record: &str) -> Option<NumstatRecord<'_>> {
+    let count = |n: &str| match n {
+        "-" => Some(0),
+        n => n.parse::<u64>().ok(),
+    };
+    match record.splitn(3, '\t').collect::<Vec<_>>()[..] {
+        [added, removed, path] => Some(NumstatRecord {
+            added: count(added)?,
+            removed: count(removed)?,
+            path,
+        }),
+        _ => None,
+    }
+}
+
+/// The lines `git diff --numstat` printed as `out` adds and removes,
+/// summed over its files, each line read by [`numstat_record`]. None
+/// where a line is not of that form.
+pub fn numstat(out: &str) -> Option<ris_core::primitives::MergedLines> {
+    let files: Vec<NumstatRecord> = out
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(numstat_record)
+        .collect::<Option<_>>()?;
+    Some(ris_core::primitives::MergedLines {
+        added: files.iter().map(|file| file.added).sum(),
+        removed: files.iter().map(|file| file.removed).sum(),
+    })
+}
+
+/// A commit as ris shows it to a reader: its first twelve characters.
 pub fn short(commit: &str) -> &str {
     &commit[..commit.len().min(12)]
 }

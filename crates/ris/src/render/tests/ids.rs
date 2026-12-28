@@ -1,7 +1,7 @@
 use super::*;
 
 /// Where each kind's form and word stand in `text`, in the list's order;
-/// fails naming the kind `text` leaves out.
+/// fails giving the kind `text` leaves out.
 fn places(text: &str) -> Vec<usize> {
     kinds()
         .iter()
@@ -20,7 +20,7 @@ fn places(text: &str) -> Vec<usize> {
 }
 
 /// The help, the person's inbox and the refusal of a text that is no id
-/// each name every kind of id, with its word, in one order: a kind added
+/// each list every kind of id, with its word, in one order: a kind added
 /// to the list, or left out of one text, fails here.
 #[test]
 fn each_text_names_every_kind_of_id_in_the_list_s_order() {
@@ -31,7 +31,7 @@ fn each_text_names_every_kind_of_id_in_the_list_s_order() {
     });
 }
 
-/// The refusal names an action's id, which `ris show` takes, and keeps
+/// The refusal lists an action's id, which `ris show` takes, and keeps
 /// its words around the list.
 #[test]
 fn the_refusal_of_a_text_that_is_no_id_names_every_kind() {

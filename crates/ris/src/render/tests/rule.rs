@@ -12,7 +12,7 @@ const MODULE: &str = "crates/ris/src/render/";
 
 /// The file at `rel` under `root` with its text, or every Rust file and
 /// manifest below it when it is a directory. `rel` is the path from the
-/// repository's root, as git names it.
+/// repository's root, as git gives it.
 fn collect(root: &Path, rel: &str) -> Vec<(String, String)> {
     let at = root.join(rel);
     if at.is_dir() {

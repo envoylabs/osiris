@@ -115,18 +115,18 @@ impl Rig {
         }
     }
 
-    /// The process named in the lock file `name` under `.osiris/runs/`,
+    /// The process given in the lock file `name` under `.osiris/runs/`,
     /// once one is: a seat's run (`<seat>.lock`) or the supervisor
     /// (`supervisor.lock`).
     fn pid(&self, name: &str) -> String {
         let lock = self.repo.join(".osiris/runs").join(name);
-        self.until(&format!("{name} names its process"), |_| {
+        self.until(&format!("{name} gives its process"), |_| {
             fs::read_to_string(&lock).is_ok_and(|s| !s.trim().is_empty())
         });
         fs::read_to_string(&lock).unwrap().trim().to_owned()
     }
 
-    /// Kill the process named in the lock file `name` outright, so that
+    /// Kill the process given in the lock file `name` outright, so that
     /// it records nothing.
     fn kill(&self, name: &str) {
         let pid = self.pid(name);
@@ -282,7 +282,7 @@ fn a_wait_ends_as_soon_as_its_condition_holds() {
     assert!(start.elapsed() < common::DEADLINE);
 }
 
-/// A wait for a condition that never holds still fails, naming what it
+/// A wait for a condition that never holds still fails, saying what it
 /// waited for. Its bound here is short so the test is: the deadline the
 /// other tests use is the same wait with a longer bound.
 #[test]
@@ -357,7 +357,7 @@ fn up_does_only_the_difference_and_down_stops_without_losing_work() {
     assert!(!rig.repo.with_file_name("repo-wren").exists());
     rig.until("all three running", |r| running(r).len() == 3);
     // The runner's program is on PATH and the test's home holds no
-    // skills: up says so, writes nothing, and names the command.
+    // skills: up says so, writes nothing, and gives the command.
     assert!(
         out.contains("skills osiris ships are missing or differ for claude (.claude/skills:"),
         "{out}"
@@ -398,7 +398,7 @@ fn up_does_only_the_difference_and_down_stops_without_losing_work() {
         "down is idempotent: {out}"
     );
 
-    // Up after down resumes and starts again; only the named seat.
+    // Up after down resumes and starts again; only the seat given.
     for seat in ["heron", "rook", "wren"] {
         fs::remove_file(common::stop_file(&rig.repo, seat)).unwrap();
     }
@@ -558,7 +558,7 @@ fn up_rebases_a_seat_over_a_rules_file_change() {
     rig.git(&["worktree", "remove", "--force", side.to_str().unwrap()]);
 
     // Its agent is running: left alone, as `rebase_held_back` says, the
-    // rules file named as git finds it changed.
+    // rules file cited as git finds it changed.
     let out = rig.ok(None, &["up", "rook"]);
     assert!(
         out.contains("rook: 1 behind phase/P-1, which changed AGENTS.md"),
@@ -677,7 +677,7 @@ fn a_supervisor_started_again_records_a_run_that_ended_without_it_and_starts_the
             .count()
     };
     rig.ok(None, &["up"]);
-    // The lock names the process before it starts the agent: wait for
+    // The lock gives the process before it starts the agent: wait for
     // the agent's first line, so the kill leaves an agent behind.
     rig.until("rook's agent has started", |r| {
         r.ok(None, &["logs", "rook"]).contains("hello from rook")
@@ -749,6 +749,41 @@ fn up_twice_leaves_one_supervisor_and_only_it_starts_the_seats() {
     assert_eq!(printed().matches(": started (").count(), SEATS.len());
     let v: Value = serde_json::from_slice(&rig.ris(None, &["--json", "summary"]).stdout).unwrap();
     assert_eq!(v["data"]["supervisor"]["alive"], true);
+}
+
+/// A supervisor killed outright records no end, and `ris status` shows
+/// what it printed last, found in its output file by the start the log
+/// records for it. The supervisor prints that start itself
+/// (`ris::supervisor_out::start_line`, in `round_lock`), so a
+/// supervisor that printed no start line, another number than the
+/// log's, or printed it where the file does not receive it, leaves
+/// status with nothing to show and fails this test.
+#[test]
+fn status_finds_what_a_supervisor_killed_outright_printed_by_its_logged_start() {
+    let rig = Rig::new("up-supervisor-said", WAITING_AGENT);
+    rig.ok(None, &["up"]);
+    let printed =
+        || fs::read_to_string(rig.repo.join(".osiris/runs/supervisor.out")).unwrap_or_default();
+    let started_rook = "rook: started (brought up by the person)";
+    rig.until("the supervisor says it started rook", |_| {
+        printed().contains(started_rook)
+    });
+    let started = rig
+        .events("supervisor_started")
+        .last()
+        .expect("up records the supervisor's start")["seq"]
+        .clone();
+    rig.kill("supervisor.lock");
+    let v: Value = serde_json::from_slice(&rig.ris(None, &["--json", "status"]).stdout).unwrap();
+    let run = &v["data"]["supervisor"]["latest_run"];
+    assert_eq!(run["started"], started, "{v}");
+    assert_eq!(run["end"], Value::Null, "{v}");
+    let said = run["said"].as_array().expect("said is a list");
+    assert!(
+        said.iter().any(|l| l.as_str() == Some(started_rook)),
+        "status shows what the supervisor printed after its start: {v}\n{}",
+        printed()
+    );
 }
 
 /// A run whose process is gone does not count as running in `ris
@@ -1101,7 +1136,7 @@ const TELLING_AGENT: &str = concat!(
 
 /// A seat's run can end in the middle of the rebase it does before `ris
 /// merge`, leaving its worktree on a detached head with a conflict. The
-/// worktree is still the seat's: status reads it with the rebase named,
+/// worktree is still the seat's: status reads it with the rebase stated,
 /// and up starts the seat in it, makes no other, and tells it the rebase
 /// is unfinished.
 #[test]
@@ -1183,7 +1218,7 @@ fn a_worktree_with_an_unfinished_rebase_is_still_the_seats() {
 
 /// A path at a seat's place that is no worktree of the repository is
 /// refused and left as it was; and a seat that cannot be started does
-/// not stop the others named with it.
+/// not stop the others given with it.
 #[test]
 fn up_refuses_a_plain_directory_at_a_seats_place_and_starts_the_others() {
     let rig = Rig::new("up-plain-dir", TELLING_AGENT);
@@ -1299,7 +1334,7 @@ fn forge(repo: &std::path::Path, structures: Vec<Structure>) {
 /// `ris down --now` signals no process by a number it has read (D-285).
 /// The test does what a seat could: it appends to the log a
 /// `run_started` of rook and a `work_begun` of rook's `ris done I-1`,
-/// each naming a process that leads a group of its own and is no part
+/// each giving a process that leads a group of its own and is no part
 /// of rook's run, writes that process's id in the run's held lock file,
 /// and makes a work directory for the `ris done` whose lock it holds.
 /// That process runs on, and rook's own run is ended all the same.
@@ -1328,7 +1363,7 @@ fn down_now_stops_no_process_that_the_log_or_a_file_names() {
     assert!(common::locked(&lock), "the run still holds its lock");
 
     // A work directory no command made, said to be rook's, whose worker
-    // the log is made to name.
+    // the log is made to give.
     let work = rig.repo.join(".osiris/work/I-1.done");
     fs::create_dir_all(&work).unwrap();
     fs::write(work.join("seat"), "rook").unwrap();
@@ -1367,7 +1402,7 @@ fn down_now_stops_no_process_that_the_log_or_a_file_names() {
     assert_eq!(
         bystander.try_wait().unwrap(),
         None,
-        "the process the log and the files named runs on"
+        "the process the log and the files gave runs on"
     );
 
     // The stop of the run was recorded while the work made by hand still
@@ -1381,7 +1416,7 @@ fn down_now_stops_no_process_that_the_log_or_a_file_names() {
     assert_eq!(
         bystander.try_wait().unwrap(),
         None,
-        "the process the log and the files named runs on"
+        "the process the log and the files gave runs on"
     );
     drop(bystander.stdin.take());
     let ended = common::finish(bystander, "the bystander, its input closed");
@@ -1392,7 +1427,7 @@ fn down_now_stops_no_process_that_the_log_or_a_file_names() {
 /// it over: `ris done` says the merge waits for `ris up`, and the work it
 /// starts records the item done and makes no merge, with words that say
 /// the commit is kept and the merge waits for `ris up`. After `ris up`,
-/// the seat's inbox names `ris done` for the item, which hands it over
+/// the seat's inbox gives `ris done` for the item, which hands it over
 /// again, and it lands.
 #[test]
 fn down_at_commit_keeps_the_commit_and_the_merge_waits_for_up() {
@@ -1420,7 +1455,7 @@ fn down_at_commit_keeps_the_commit_and_the_merge_waits_for_up() {
     );
 
     // The agent ends its session; `ris up` starts it again, and its inbox
-    // names the hand-over as next.
+    // gives the hand-over as next.
     fs::write(common::stop_file(&rig.repo, "rook"), "").unwrap();
     rig.until_seats(&["rook"], "rook's run to stop", |r| {
         r.events("run_stopped").len() == 1
@@ -1498,7 +1533,7 @@ fn checkpoint_branches(rig: &Rig) -> String {
 /// a branch named for the item, whose commit holds the changed and the
 /// new files of the seat's worktree, which stay there uncommitted; a
 /// seat that holds nothing leaves none. `ris status` says so, the brief
-/// of the item names the branch for the seat that claims it next, which
+/// of the item gives the branch for the seat that claims it next, which
 /// builds on it, and the branch is gone once the item has merged. What
 /// the commit holds in each state of a worktree is `checkpoint::make`'s,
 /// and the words `checkpoint::said`'s, tested beside them.
@@ -1522,7 +1557,7 @@ fn a_run_that_ends_on_a_limit_holding_an_item_leaves_a_checkpoint_until_the_item
     assert_eq!(held("README"), "changed");
     assert_eq!(held("new.txt"), "new");
 
-    // The seat's worktree is as its run left it, and status names the
+    // The seat's worktree is as its run left it, and status gives the
     // checkpoint.
     let rook = status_seat(&rig, "rook");
     assert_eq!(rook["uncommitted"], 2, "{rook}");
@@ -1537,7 +1572,7 @@ fn a_run_that_ends_on_a_limit_holding_an_item_leaves_a_checkpoint_until_the_item
         "{status}"
     );
 
-    // Released, the item is claimed by heron, whose brief names the
+    // Released, the item is claimed by heron, whose brief gives the
     // branch; heron takes its files and finishes the item.
     rig.ok(Some("rook"), &["release", "I-1"]);
     let brief = rig.ok(Some("heron"), &["claim", "I-1"]);
@@ -1591,19 +1626,24 @@ fn a_limit_too_far_off_passes_the_item_on_to_a_seat_that_builds_on_its_checkpoin
     assert!(shown.starts_with("I-1 ready "), "{shown}");
     assert!(shown.contains("\n  passed on: from rook at "), "{shown}");
 
-    // rook holds nothing, and its worktree is on the phase branch with
-    // nothing of the work in it.
-    let rook_tree = rig.repo.with_file_name("repo-rook");
-    assert_eq!(git(&rook_tree, &["status", "--porcelain"]), "");
-    assert_eq!(
-        git(&rook_tree, &["rev-parse", "HEAD"]),
-        git(&rig.repo, &["rev-parse", "phase/P-1"])
-    );
+    // rook holds nothing, its handoff says its worktree was put back (or
+    // git's words where it was not), and the worktree is on the phase
+    // branch with nothing of the work in it.
     let inbox = rig.ok(Some("rook"), &["inbox"]);
     assert!(inbox.contains("holding nothing"), "{inbox}");
     assert!(
         inbox.contains("I-1 was returned to ready when your run stopped on its usage limit"),
         "{inbox}"
+    );
+    assert!(
+        inbox.contains("Your worktree was put back on phase/P-1, holding nothing of it."),
+        "{inbox}"
+    );
+    let rook_tree = rig.repo.with_file_name("repo-rook");
+    assert_eq!(git(&rook_tree, &["status", "--porcelain"]), "");
+    assert_eq!(
+        git(&rook_tree, &["rev-parse", "HEAD"]),
+        git(&rig.repo, &["rev-parse", "phase/P-1"])
     );
 
     // heron claims it, is given the note, and builds on the checkpoint.

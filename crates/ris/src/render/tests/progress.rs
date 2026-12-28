@@ -93,8 +93,11 @@ fn the_document_carries_only_the_latest_events() {
         .into_iter()
         .chain((0..PROGRESS_EVENTS + 2).flat_map(turn)),
     );
-    let doc = progress(&l, &[], Vec::new(), false, &[], 0);
+    let supervisor = crate::written::never_run(&l, &[]).supervisor;
+    let doc = progress(&l, &[], Vec::new(), false, &[], &supervisor, 0);
     assert_eq!(doc.events.len(), PROGRESS_EVENTS);
+    // The supervisor's mark is what `ris status` works out of it.
+    assert_eq!(doc.supervisor, crate::status::supervisor_mark(&supervisor));
     let newest = serde_json::to_value(&doc.events[0]).unwrap();
     assert_eq!(newest["seq"].as_u64(), Some(l.log.len() as u64 - 1));
 }

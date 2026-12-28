@@ -12,6 +12,7 @@ use ris_core::ids::{AgentName, CheckId, ItemId};
 use ris_core::primitives::ItemState;
 use ris_core::state::State;
 use ris_core::text::{Policy, Text};
+use ris_core::unknown::Unknown;
 use std::path::PathBuf;
 
 /// A store's path in a directory of its own, named for the test: each
@@ -42,6 +43,7 @@ fn scripted(store: &SqliteStore) {
             depends_on: vec![],
             carries: vec![],
             reworks: ris_core::command::Rework::Unstated,
+            by: ris_core::ids::Actor::Person,
         },
         Command::Claim {
             item: ItemId(1),
@@ -113,6 +115,7 @@ fn concurrent_claimers_from_separate_connections_get_one_winner() {
                 depends_on: vec![],
                 carries: vec![],
                 reworks: ris_core::command::Rework::Unstated,
+                by: ris_core::ids::Actor::Person,
             },
         )
         .unwrap();
@@ -291,9 +294,35 @@ fn an_event_of_a_kind_this_build_does_not_know_is_named_as_such() {
         .unwrap();
     assert_eq!(
         store.read_all(),
-        Err(StoreError::UnknownKind {
+        Err(StoreError::Newer {
             seq: 3,
-            kind: "a_kind_no_build_has".into()
+            unknown: Unknown::Kind("a_kind_no_build_has".into())
+        })
+    );
+    assert_eq!(store.read_from(1).unwrap_err(), store.load().unwrap_err());
+}
+
+#[test]
+fn an_event_of_a_known_kind_with_a_field_this_build_does_not_know_is_named_as_such() {
+    let store = SqliteStore::in_memory().unwrap();
+    scripted(&store);
+    // A newer build's event, as it would be stored: a kind this build
+    // knows, with a key the newer build added to it.
+    store
+        .conn
+        .execute(
+            "UPDATE events SET structure = ?1 WHERE seq = 3",
+            [r#"{"event":"run_stopped","seat":"heron","status":0,"a_field_no_build_has":1}"#],
+        )
+        .unwrap();
+    assert_eq!(
+        store.read_all(),
+        Err(StoreError::Newer {
+            seq: 3,
+            unknown: Unknown::Field {
+                kind: "run_stopped".into(),
+                field: "a_field_no_build_has".into()
+            }
         })
     );
     assert_eq!(store.read_from(1).unwrap_err(), store.load().unwrap_err());
@@ -377,13 +406,13 @@ fn the_merge_lock_is_waited_for_while_it_is_held() {
     MergeLock::acquire(&path, Duration::from_millis(0)).unwrap();
 }
 
-/// The variable that names, to [`hold_the_merge_lock_until_killed`], the
+/// The variable that gives, to [`hold_the_merge_lock_until_killed`], the
 /// lock to take.
 const HOLD_LOCK_AT: &str = "RIS_TEST_HOLD_MERGE_LOCK_AT";
 
 /// Not a test of its own: the child process of
 /// [`the_merge_lock_is_let_go_when_its_holder_dies`]. It takes the lock
-/// named by [`HOLD_LOCK_AT`], writes a file beside it to say so, and
+/// given by [`HOLD_LOCK_AT`], writes a file beside it to say so, and
 /// blocks on its standard input, which is never closed, until killed.
 /// Run with no such variable, as in a run of every test with the ignored
 /// ones included, it is not that child, and returns at once.
@@ -508,6 +537,7 @@ fn append_path_has_headroom() {
                 depends_on: vec![],
                 carries: vec![],
                 reworks: ris_core::command::Rework::Unstated,
+                by: ris_core::ids::Actor::Person,
             }
         };
         let events = seal(&state, apply(&state, &c).unwrap(), AT, salt_at);

@@ -18,9 +18,7 @@ pub fn detached(root: &Path, dir: &Path, commit: &str) -> Result<(), String> {
         own_link(root, dir)?;
         step(dir, &["checkout", "-q", "--detach", "--force", commit])?;
     } else {
-        if let Some(parent) = dir.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
+        crate::parent_dir::made(dir).map_err(|e| e.to_string())?;
         // A checkout removed by hand leaves its registration behind.
         step(root, &["worktree", "prune"])?;
         let to = dir.to_string_lossy();
@@ -34,9 +32,9 @@ pub fn detached(root: &Path, dir: &Path, commit: &str) -> Result<(), String> {
 
 /// That the `.git` in `dir` is the link git made when it added the
 /// worktree to the repository at `root`: a file, not a directory or a
-/// symbolic link, naming an entry in the repository's own `worktrees/`,
-/// whose `gitdir` names this `.git` back. Git run in a worktree whose
-/// `.git` names another git directory reads that directory's
+/// symbolic link, giving an entry in the repository's own `worktrees/`,
+/// whose `gitdir` gives this `.git` back. Git run in a worktree whose
+/// `.git` gives another git directory reads that directory's
 /// configuration and runs its hooks, so any other `.git` is refused
 /// before git runs there, and the error says what was found there and
 /// what to do.
@@ -56,7 +54,7 @@ fn own_link(root: &Path, dir: &Path) -> Result<(), String> {
     let named = std::fs::read_to_string(&dot_git)
         .ok()
         .and_then(|text| gitdir_of(&text).map(|to| dir.join(to)))
-        .ok_or_else(|| refused("names no git directory".to_owned()))?;
+        .ok_or_else(|| refused("gives no git directory".to_owned()))?;
     let common = crate::git::git(
         root,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
@@ -65,7 +63,7 @@ fn own_link(root: &Path, dir: &Path) -> Result<(), String> {
     let entry = canonical(&named);
     if entry.as_ref().and_then(|e| e.parent()) != worktrees.as_deref() {
         return Err(refused(format!(
-            "names {}, which is not an entry in the repository's worktrees",
+            "gives {}, which is not an entry in the repository's worktrees",
             named.display()
         )));
     }
@@ -79,14 +77,14 @@ fn own_link(root: &Path, dir: &Path) -> Result<(), String> {
         .and_then(|to| canonical(&to));
     if back != canonical(&dot_git) {
         return Err(refused(format!(
-            "names {}, whose gitdir names another worktree",
+            "gives {}, whose gitdir gives another worktree",
             named.display()
         )));
     }
     Ok(())
 }
 
-/// The git directory a worktree's `.git` file names (`gitdir: <path>`),
+/// The git directory a worktree's `.git` file gives (`gitdir: <path>`),
 /// as written. [`own_link`] takes a relative one from the directory that
 /// holds the file; a link it reads wrongly that way is refused, never
 /// followed.
@@ -103,7 +101,7 @@ fn canonical(path: &Path) -> Option<PathBuf> {
 }
 
 /// One step of [`detached`]: git with `args` in `dir`, run as the library
-/// runs it (`crate::git::git`), its failure naming the command.
+/// runs it (`crate::git::git`), its failure giving the command.
 fn step(dir: &Path, args: &[&str]) -> Result<(), String> {
     crate::git::git(dir, args)
         .map(|_| ())

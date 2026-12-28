@@ -79,10 +79,10 @@ fn a_run_that_could_not_reach_its_service_is_told_apart_by_its_result_s_api_erro
         RunEnd::Unreachable
     );
     // By the field, not the words: the same words under another kind of
-    // error, or with none named, are an error of another kind.
+    // error, or with none given, are an error of another kind.
     assert_eq!(run_end(&api_error("no_response", said)), RunEnd::Error);
     assert_eq!(run_end(&result(true, said)), RunEnd::Error);
-    // A usage limit names its own kind, and stays a usage limit.
+    // A usage limit gives its own kind, and stays a usage limit.
     assert!(matches!(
         run_end(&api_error(
             "usage_limit_reached",
@@ -318,10 +318,10 @@ fn the_person_s_setup_is_left_out_only_when_the_seat_says() {
     assert_eq!(rest, loaded.iter().collect::<Vec<_>>());
 }
 
-/// A run names what it loaded of the person's setup on its init line:
+/// A run lists what it loaded of the person's setup on its init line:
 /// each plugin and MCP server by name, and nothing of their paths. A
-/// run with no such line names nothing; an init line with neither list
-/// names none of either.
+/// run with no such line lists nothing; an init line with neither list
+/// lists none of either.
 #[test]
 fn a_run_names_its_plugins_and_mcp_servers_on_its_init_line() {
     assert!(Claude.names_setup());
@@ -343,7 +343,7 @@ fn a_run_names_its_plugins_and_mcp_servers_on_its_init_line() {
     );
 }
 
-/// The levels a binding may name for this tool are the ones its help
+/// The levels a binding may give for this tool are the ones its help
 /// lists for `--effort`, medium among them.
 #[test]
 fn the_reasoning_levels_are_those_effort_takes() {
@@ -374,10 +374,10 @@ fn a_stream_reads_as_what_was_said_and_done() {
     assert_eq!(render_line("plain text").unwrap(), "plain text");
 }
 
-/// A run names its model on its first line, the `system` line of
+/// A run gives its model on its first line, the `system` line of
 /// subtype `init`, in the shape Claude Code writes it (keys from a run
 /// in this project, with the ones that hold a path or an account left
-/// out). A run with no such line, or one naming no model, names none.
+/// out). A run with no such line, or one giving no model, gives none.
 #[test]
 fn a_run_names_its_model_on_its_init_line() {
     assert!(Claude.names_model());

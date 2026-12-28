@@ -10,7 +10,7 @@ use super::{BRIEF_MAX, Rules, brief};
 use crate::project::Loaded;
 use crate::written::{add, agent, depending, loaded, open, raise_action, send, supersede, text};
 
-/// A project's rules file, as the brief names one.
+/// A project's rules file, as the brief cites one.
 const RULES: Rules = Rules {
     path: Some("OSIRIS.md"),
     content: "the rules",
@@ -87,7 +87,7 @@ fn the_brief_puts_what_never_changes_first_and_carries_the_decisions_that_touch_
     assert!(brief_text.contains("D-1 a choice in the base → b (because b)"));
     assert!(!brief_text.contains("a choice elsewhere"), "{brief_text}");
 
-    // With no rules file, the brief names the built-in rules rather than
+    // With no rules file, the brief cites the built-in rules rather than
     // a file that is not there.
     let none = Rules {
         path: None,
@@ -199,7 +199,7 @@ fn a_carried_over_items_brief_names_the_open_phase() {
     assert!(body.contains("project: P-2 the next goal"), "{body}");
 }
 
-/// The brief of an item a person action informs names the action, that
+/// The brief of an item a person action informs cites the action, that
 /// it informs, and that it is still open.
 #[test]
 fn a_brief_names_the_person_action_that_informs_the_item() {

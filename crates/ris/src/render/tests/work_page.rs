@@ -32,10 +32,17 @@ const METRICS_HELPERS: &str = include_str!("metrics_page.js");
 const HELPERS: &str = include_str!("work_page.js");
 
 /// The following script's stand-in: it keeps what each view hands it,
-/// by the path the view asks at. Also a count of the map's drawings,
+/// by the path the view asks at, and where two parts of the page ask at
+/// one path (the Progress view and the bar), a document handed over
+/// there reaches both. Also a count of the map's drawings,
 /// kept from when `__counted` is called.
 const FOLLOW: &str = "var __follows = {};\n\
-                      function follow(asks, draw, every) { __follows[asks] = draw; }\n\
+                      function follow(asks, draw, every) {\n\
+                        var before = __follows[asks];\n\
+                        __follows[asks] = before\n\
+                          ? function (doc) { before(doc); draw(doc); }\n\
+                          : draw;\n\
+                      }\n\
                       var __draws = 0;\n\
                       function __counted() {\n\
                         var show = window.showMap;\n\
@@ -52,7 +59,8 @@ fn progress(goal: &str) -> Value {
         "phase_state": {
             "phase": "P-2", "line": "0 of 1 items merged; 1 not started",
             "items": 1, "merged": 0, "in_progress": [], "set_aside": [], "not_started": 1,
-            "open_decisions": [], "sent_back": [], "follow_ups": 0, "faults": [], "running": [],
+            "open_decisions": [], "retire_requests": [], "sent_back": [], "follow_ups": 0,
+            "faults": [], "running": [],
             "ready_to_close": false, "reviewed": false, "reviews": [],
             "spot_check": {"state": "missing"}, "after_merge": []
         },
@@ -61,7 +69,9 @@ fn progress(goal: &str) -> Value {
                    "waits_on": [], "audited_by": [], "decisions": [], "messages": []}],
         "graph": {"nodes": [{"id": "I-1", "kind": "item", "state": "ready", "phase": null}],
                   "edges": [], "unlinked": 1},
-        "seats": [], "decisions": [], "failed_checks": [], "events": [],
+        "seats": [],
+        "supervisor": {"state": "up", "line": "supervisor: running; it starts the seats"},
+        "decisions": [], "failed_checks": [], "events": [],
         "built_at": AT, "stale_after_seconds": 60, "look_error": null,
         "config_unreadable": false
     })
@@ -256,6 +266,12 @@ fn decisions() -> Value {
         "follow_ups": 0,
         "decisions": [d3, d2, d1],
         "sent_back": [sent_back()],
+        "retire_requests": [{
+            "item": "I-8", "seat": "heron", "reason": "I-6 already does it",
+            "said": "heron asks to retire I-8: I-6 already does it"
+        }],
+        "retire_line": "1 retire request(s) wait on you, apart from the decisions",
+        "retire_answers": crate::render::retire::answers_to_any(),
         "phases": [
             phase("P-2", "show the work", "open"),
             phase("P-1", "the first work", "closed")
@@ -537,7 +553,7 @@ fn draws(page: &Page) -> u64 {
 }
 
 /// A time as the page's clock shows it, which is the reader's own: the
-/// page's engine says what that is here, so no test names a time zone.
+/// page's engine says what that is here, so no test gives a time zone.
 fn clock(page: &Page, ms: u64) -> String {
     page.eval(&format!(
         "(function () {{ var d = new Date({ms}); \
@@ -699,6 +715,97 @@ fn the_test_documents_fit_the_schema() {
     fits("records", &records());
 }
 
+/// The progress document with the supervisor in `state`, said of as
+/// `line`.
+fn supervised(state: &str, line: &str) -> Value {
+    set(
+        &progress("show the work"),
+        "/supervisor",
+        json!({"state": state, "line": line}),
+    )
+}
+
+/// The bar marks where the supervisor stands, as the progress document
+/// gives it: the state as the mark's class, which colours it, a shape
+/// and a label of the state's own, and as its title the line `ris
+/// status` prints, with the next step where it is down. The mark is in
+/// the bar, so it is drawn with the Map view open as with Progress, and
+/// a later document changes it whichever view is shown.
+#[test]
+fn the_bar_marks_where_the_supervisor_stands_in_every_view() {
+    const UP: &str = "supervisor: running; it starts the seats";
+    const DOWN: &str = "supervisor: not running; `ris up` starts it\n  \
+                        last recorded exit: nothing left to do";
+    const FAULT: &str = "supervisor: not running, so no seat will be started or started again\n  \
+                         next: `ris up` brings it back\n  \
+                         supervisor ended with no record";
+    let marked = |class: &str, shape: &str, label: &str, title: &str| {
+        json!({
+            "hidden": false, "class": class, "shape": shape,
+            "label": label, "title": title
+        })
+    };
+    // The mark is the bar's own, outside every view: the stand-in keeps
+    // no element inside another, so the markup is read for it.
+    let bar = between(SHELL, "<nav id=\"bar\"", "</nav>");
+    assert!(bar.contains("<span id=\"supervisor\" role=\"img\"></span>"));
+    let up = marked("up", "\u{25CF}", "supervisor: up", UP);
+    let down = marked(
+        "down",
+        "\u{25CB}",
+        "supervisor: down, with nothing for it to do",
+        DOWN,
+    );
+    let fault = marked("fault", "\u{25B2}", "supervisor: down, at fault", FAULT);
+    let mark = |page: &Page| read(page, "__supervisor()");
+
+    // The first document's state, on the view the page opens on.
+    let page = open(&supervised("up", UP), &first_map(), "");
+    assert_eq!(work(&page)["selected"], json!(["progress"]));
+    assert_eq!(mark(&page), up);
+    // A later document changes the mark.
+    hand(&page, "progress", &supervised("fault", FAULT));
+    assert_eq!(mark(&page), fault);
+
+    // With the Map view open, the mark is drawn as before, and follows
+    // the progress document as it did.
+    page.act("__tabClick('map');");
+    assert_eq!(work(&page)["selected"], json!(["map"]));
+    assert_eq!(work(&page)["hidden"]["progress"], true);
+    assert_eq!(mark(&page), fault);
+    hand(&page, "progress", &supervised("down", DOWN));
+    assert_eq!(mark(&page), down);
+    hand(&page, "progress", &supervised("up", UP));
+    assert_eq!(mark(&page), up);
+
+    // A page opened on the Map view marks its first document's state.
+    for (state, line, drawn) in [("down", DOWN, &down), ("fault", FAULT, &fault)] {
+        let page = open(&supervised(state, line), &first_map(), &at("map"));
+        assert_eq!(work(&page)["selected"], json!(["map"]));
+        assert_eq!(mark(&page), *drawn, "{state}");
+    }
+}
+
+/// Each state's mark has a colour of its own in the bar: the colour of a
+/// seat that is running for up, the quiet colour for down, and the
+/// colour of a seat that has stopped for a fault.
+#[test]
+fn each_state_of_the_supervisor_has_its_colour() {
+    for (state, colour) in [
+        ("up", "--added"),
+        ("down", "--faint"),
+        ("fault", "--deleted"),
+    ] {
+        let rule = format!("#bar #supervisor.{state} {{ color: var({colour}); }}");
+        assert!(SHELL.contains(&rule), "{rule}");
+    }
+    // Those are the colours the Progress view draws a seat in.
+    let progress = super::super::progress::PAGE;
+    assert!(progress.contains("#page .seat .running { color: var(--added); }"));
+    assert!(progress.contains("#page .seat .stopped { color: var(--deleted); }"));
+    assert!(progress.contains("#page .quiet { color: var(--faint); }"));
+}
+
 #[test]
 fn each_view_draws_its_own_document_and_asks_for_it_at_its_own_path() {
     let page = open(&progress("show the work"), &first_map(), "");
@@ -774,7 +881,7 @@ fn the_page_opens_on_the_view_its_address_names() {
     assert_eq!(w["hidden"]["progress"], true);
     assert_eq!(w["address"], at("map"));
     assert_eq!(w["map_title"], "P-2: change set over the source");
-    // An address that names neither is the progress, and then says so.
+    // An address that gives neither is the progress, and then says so.
     for elsewhere in ["#elsewhere", "#map", "#view=", &at("nothing")] {
         let page = open(&progress("show the work"), &first_map(), elsewhere);
         let w = work(&page);
@@ -784,7 +891,7 @@ fn the_page_opens_on_the_view_its_address_names() {
 
     // With no view in its address, the page opens on the one it was
     // written to open on, and its address then says which; an address
-    // that names a view is still what decides.
+    // that gives a view is still what decides.
     let (p, m) = (progress("show the work"), first_map());
     let page = open_on(&p, &m, "", View::Map);
     let w = work(&page);
@@ -1248,7 +1355,7 @@ fn the_backlog_view_draws_its_document() {
 
 /// A row opens for its detail and closes again with a click, Enter or
 /// Space: its whole goal, what it depends on, and the command that
-/// brings it into the open phase, which the page names and never runs.
+/// brings it into the open phase, which the page gives and never runs.
 #[test]
 fn a_backlog_row_opens_and_closes() {
     let page = on_backlog(&backlog("Later work."));
@@ -1372,6 +1479,16 @@ fn the_decisions_view_draws_its_document() {
              Which way for D-4?  (unclear: What does this way change?)"
         ])
     );
+    // A request to retire an item is drawn apart from the decisions,
+    // with its item, seat and reason, and how it is answered.
+    assert_eq!(
+        s["retire_requests"],
+        json!([
+            "1 retire request(s) wait on you, apart from the decisions",
+            "heron asks to retire I-8: I-6 already does it",
+            format!("answer: {}", crate::render::retire::answers_to_any())
+        ])
+    );
     assert_eq!(
         s["rows"],
         json!([
@@ -1442,7 +1559,7 @@ fn the_decisions_view_draws_its_document() {
 
 /// The next and the previous decision are reached by a key each and by
 /// a click, which the address keeps; the keys are the view's only while
-/// it is shown, and the bar names them then.
+/// it is shown, and the bar lists them then.
 #[test]
 fn the_keys_and_a_click_move_between_decisions() {
     let page = on_decisions(&at("decisions"));
@@ -1472,7 +1589,7 @@ fn the_keys_and_a_click_move_between_decisions() {
     assert_eq!(picked(&page).0, "D-2");
 
     // In another view the keys are not this view's, and the bar does not
-    // name them; the decision shown stays in the address all the same.
+    // list them; the decision shown stays in the address all the same.
     page.act("__tabClick('progress'); __key('n');");
     let w = work(&page);
     assert_eq!(w["hidden"]["decisions_hint"], true);
@@ -1517,8 +1634,8 @@ fn a_later_list_of_decisions_is_drawn_with_the_decision_shown_kept() {
     assert_eq!(s["detail_scroll"], 0);
 }
 
-/// The page opens on the decision its address names, in the view it
-/// names or once that view is shown, and with none named on the newest.
+/// The page opens on the decision its address gives, in the view it
+/// gives or once that view is shown, and with none given on the newest.
 #[test]
 fn the_page_opens_on_the_decision_its_address_names() {
     let page = on_decisions(&format!("{}&decision=D-1", at("decisions")));
@@ -1682,8 +1799,8 @@ fn moving_between_decisions_keeps_to_the_narrowed_list() {
     assert_eq!(decisions_state(&page)["picked"], "D-2");
 }
 
-/// The page opens on the filters its address names, and on the
-/// decision it names among those they list; a filter on a seat that
+/// The page opens on the filters its address gives, and on the
+/// decision it gives among those they list; a filter on a seat that
 /// took nothing keeps that seat as a choice and lists nothing.
 #[test]
 fn the_page_opens_on_the_filters_its_address_names() {
@@ -1789,7 +1906,7 @@ fn go(page: &Page, address: &str) {
 }
 
 /// Back and Forward draw the decision and the filters the address then
-/// names, and leave the address as it is.
+/// gives, and leave the address as it is.
 #[test]
 fn a_changed_address_draws_the_decision_and_filters_it_names() {
     let page = on_decisions(&at("decisions"));
@@ -1801,11 +1918,11 @@ fn a_changed_address_draws_the_decision_and_filters_it_names() {
     assert_eq!(decisions_state(&page)["picked"], "D-2");
     assert_eq!(work(&page)["address"], back);
 
-    // An address that names no decision shows the first listed.
+    // An address that gives no decision shows the first listed.
     go(&page, &at("decisions"));
     assert_eq!(decisions_state(&page)["picked"], "D-3");
 
-    // Filters named: set, and the decision named shown where they list
+    // Filters given: set, and the decision given shown where they list
     // it, the first listed where they do not.
     let narrowed = format!(
         "{}&decision=D-3&kind=substantive&phase=P-1",
@@ -2042,7 +2159,7 @@ fn the_control_and_the_keys_move_between_the_lists_and_through_each() {
     assert_eq!(place(&page).0, "waiting");
 
     // Back and Forward show the list that holds the decision the address
-    // names, or the list it names.
+    // gives, or the list it gives.
     go(&page, &format!("{}&decision=D-1", at("decisions")));
     assert_eq!(place(&page), with("taken", "D-1"));
     go(&page, &format!("{}&decision=D-6", at("decisions")));
@@ -2055,7 +2172,7 @@ fn the_control_and_the_keys_move_between_the_lists_and_through_each() {
     );
 }
 
-/// A list with no decision in it says so, and the address then names
+/// A list with no decision in it says so, and the address then gives
 /// the list, there being no decision to say which is shown.
 #[test]
 fn a_list_with_no_decision_says_so_and_is_kept_in_the_address() {
@@ -2626,6 +2743,22 @@ fn the_metrics_view_draws_the_phase_it_opens_on() {
         s["heading"].as_str().unwrap().starts_with("P-2  open"),
         "{s}"
     );
+    // The sums open with the lines `ris metrics P-2` opens with: what
+    // the phase cost, the phase before beside it.
+    let lines: Vec<String> = serde_json::from_value(s["sums"].clone()).unwrap();
+    assert_eq!(lines[0], "what P-2 cost, with P-1 beside it:");
+    assert_eq!(
+        lines[1],
+        "spend: not known (no run of the phase reported a spend), over 0 run(s); P-1: not known \
+         (no run of the phase reported a spend), over 0 run(s)"
+    );
+    assert_eq!(
+        lines[9],
+        "cost of the tokens by kind: not known (no run of the phase reported its tokens of every \
+         kind), over 0 run(s); P-1: not known (no run of the phase reported its tokens of every \
+         kind), over 0 run(s)"
+    );
+    assert_eq!(lines[11], "tokens and spend");
     // The sums, as `ris metrics P-2 --json` gives them.
     assert_eq!(sum_line(&s, "runs"), "runs: 0");
     assert_eq!(sum_line(&s, "failed checks"), "failed checks: 0");
@@ -2651,6 +2784,48 @@ fn the_metrics_view_draws_the_phase_it_opens_on() {
     assert!(
         unknown.contains(&"not known (item has not merged)".to_owned()),
         "{unknown:?}"
+    );
+}
+
+/// Above the phases, the Metrics view draws how each phase grew against
+/// how it merged, from the growth each phase's entry carries: the heads,
+/// the open phase's row first and marked, then each closed one, a rate
+/// to one decimal place and one not known said so, with why. With no
+/// phase, it says so.
+#[test]
+fn the_metrics_view_draws_how_each_phase_grew() {
+    let l = super::super::growth::tests::closed_and_open();
+    let docs = Docs {
+        metrics: serde_json::to_value(super::super::metrics::view(&l, AT)).unwrap(),
+        ..Docs::of(&progress("show the work"), &first_map())
+    };
+    let page = open_all(&docs, &at("metrics"), View::Progress);
+    let row = |cells: [&str; 8], open: bool| json!({"cells": cells, "open": open});
+    assert_eq!(
+        metrics_state(&page)["growth"],
+        json!({
+            "rows": [
+                row(["phase", "opened with", "added to it", "merged", "still in the work",
+                     "merged for each opened with", "reworks for each merged",
+                     "longest rework chain"], false),
+                row(["P-2 (open)", "0", "0", "0", "0",
+                     "not known (the phase opened with no items)",
+                     "not known (no item of the phase has merged)", "0"], true),
+                row(["P-1", "2", "5", "2", "5", "1.0", "1.5", "3"], false)
+            ],
+            "said": []
+        })
+    );
+
+    let none = json!({
+        "line": "no phase has opened, so there is nothing to measure yet",
+        "opens_on": null, "phases": [],
+        "built_at": AT, "stale_after_seconds": 60, "look_error": null
+    });
+    hand(&page, crate::metrics_view::ASKS, &none);
+    assert_eq!(
+        metrics_state(&page)["growth"],
+        json!({"rows": [], "said": ["no phase has opened"]})
     );
 }
 
@@ -2689,7 +2864,7 @@ fn choosing_a_phase_shows_its_sums_and_its_items() {
     assert_eq!(sum_line(&s, "within the phase"), "within the phase: 1");
     assert_eq!(sum_line(&s, "after it"), "after it: 1");
 
-    // Opened at an address that names a phase, the view shows it; the
+    // Opened at an address that gives a phase, the view shows it; the
     // Decisions view's filter of the same address is left to it.
     let address = format!("{}&phase=P-2&metrics_phase=P-1", at("metrics"));
     let page = open(&progress("show the work"), &first_map(), &address);
@@ -2964,7 +3139,7 @@ fn the_metrics_view_draws_the_figures_by_seats_running() {
 }
 
 /// The page written to open on the Metrics view, as `ris ui --view
-/// metrics` writes it, opens on it where its address names no view.
+/// metrics` writes it, opens on it where its address gives no view.
 #[test]
 fn the_page_written_for_the_metrics_view_opens_on_it() {
     let page = open_on(
@@ -3025,7 +3200,7 @@ fn the_leap_view_draws_the_place_its_document_gives() {
 
 /// `n` and `p`, and the view's two controls, step through the places of
 /// the leap and stop at either end; the place shown is kept in the
-/// page's address, and Back and Forward show the place it then names.
+/// page's address, and Back and Forward show the place it then gives.
 /// With another view shown the keys are not this one's.
 #[test]
 fn the_keys_and_the_controls_step_through_the_places_of_a_leap() {
@@ -3057,7 +3232,7 @@ fn the_keys_and_the_controls_step_through_the_places_of_a_leap() {
     page.act("__fire(document.getElementById('leap-previous'), 'click');");
     assert_eq!(heading(&page), doc["shown"][0]["heading"]);
 
-    // Back and Forward: the place the address names is drawn.
+    // Back and Forward: the place the address gives is drawn.
     go(&page, &at_place(2));
     assert_eq!(heading(&page), doc["shown"][1]["heading"]);
 
@@ -3066,7 +3241,7 @@ fn the_keys_and_the_controls_step_through_the_places_of_a_leap() {
     assert_eq!(heading(&page), doc["shown"][1]["heading"]);
 }
 
-/// The page opens on the place its address names.
+/// The page opens on the place its address gives.
 #[test]
 fn the_page_opens_on_the_place_of_the_leap_its_address_names() {
     let page = open(&progress("show the work"), &first_map(), &at_place(2));
@@ -3366,7 +3541,7 @@ fn records() -> Value {
 }
 
 /// What the window answers when the page asks for the record `asked`
-/// names in [`held_records`].
+/// refers to in [`held_records`].
 fn record_answer(asked: &str) -> Value {
     serde_json::to_value(crate::records::answer(&held_records(), asked)).unwrap()
 }
@@ -3474,7 +3649,7 @@ fn record_asks(page: &Page) -> Value {
     read(page, "JSON.stringify(__recordAsks)")
 }
 
-/// Each kind of id, where a view writes it, opens the record it names
+/// Each kind of id, where a view writes it, opens the record it refers to
 /// beside the view, as `ris show` prints it for the person: the page asks
 /// the window for the word clicked, under `crate::records::ONE`, and
 /// shows what the window answers, which is what `ris show --json`
@@ -3520,7 +3695,7 @@ fn a_click_on_an_id_on_any_view_opens_its_record_beside_it() {
 }
 
 /// The pointer passing over an id opens nothing; a word with the form
-/// of an id that names no record opens nothing, and leaves a record
+/// of an id that refers to no record opens nothing, and leaves a record
 /// open as it was.
 #[test]
 fn only_a_click_on_an_id_with_a_record_opens_one() {
@@ -3536,6 +3711,50 @@ fn only_a_click_on_an_id_with_a_record_opens_one() {
     let r = record(&page);
     assert_eq!(r["hidden"], false);
     assert_eq!(r["id"], "M-1");
+}
+
+/// The pointer over an id shows the hand, which a click there would
+/// open, and over other text of the same line it shows the hand no
+/// longer; neither move asks the window for a record.
+#[test]
+fn the_pointer_over_an_id_shows_the_hand_and_asks_for_nothing() {
+    let page = open_naming();
+    let hover = |ids: &[&str], word: &str, other: &str| {
+        read(
+            &page,
+            &format!(
+                "JSON.stringify(__hover({}, {word:?}, {other:?}))",
+                json!(ids)
+            ),
+        )
+    };
+    let seen = hover(PROGRESS_DRAWN, "I-1", "about");
+    assert_eq!(seen["on_word"], "pointer", "{seen}");
+    assert_eq!(seen["on_other"], "", "{seen}");
+    page.act("__tabClick('backlog');");
+    let seen = hover(BACKLOG_DRAWN, "M-1", "after");
+    assert_eq!(seen["on_word"], "pointer", "{seen}");
+    assert_eq!(seen["on_other"], "", "{seen}");
+    assert_eq!(record_asks(&page), json!([]), "a pointer move asks nothing");
+    assert_eq!(record(&page)["hidden"], true);
+}
+
+/// An element given the hand keeps it no longer once the pointer leaves
+/// it for another element, so the hand is not left on it, nor on what
+/// is inside it, where a click opens nothing.
+#[test]
+fn an_element_the_pointer_leaves_keeps_no_hand() {
+    let page = open_naming();
+    page.act("__tabClick('backlog');");
+    let seen = read(
+        &page,
+        &format!(
+            "JSON.stringify(__leave({}, \"M-1\", \"I-6\"))",
+            json!(BACKLOG_DRAWN)
+        ),
+    );
+    assert_eq!(seen["on_word"], "pointer", "{seen}");
+    assert_eq!(seen["after_leaving"], "", "{seen}");
 }
 
 /// Escape and the pane's button close it, and a click on another id

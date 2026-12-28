@@ -4,7 +4,7 @@
 //! operating system holds back the first run of a program file it has
 //! not run before (`tests/common/stand_in.rs` has the figures). The
 //! helper is tested here, and the test sources are read for a change of
-//! a file's permissions made anywhere but where this file names.
+//! a file's permissions made anywhere but where this file lists.
 
 use crate::common;
 use common::Run;
@@ -67,7 +67,7 @@ const PERMITTED: [(&str, &str); 1] = [(
 )];
 
 /// The lines of `source` that change a file's permissions: a call of
-/// one of [`CHANGES`], however it is named.
+/// one of [`CHANGES`], however it is written.
 fn permission_changes(source: &str) -> Vec<usize> {
     common::calls(source)
         .iter()
@@ -108,10 +108,10 @@ fn no_test_makes_a_file_executable() {
     assert!(
         found.is_empty(),
         "changes a file's permissions; a stand-in for a program is made with common::stand_in, \
-         and a file that changes permissions for another reason is named in PERMITTED with \
+         and a file that changes permissions for another reason is listed in PERMITTED with \
          the reason: {found:?}"
     );
-    // The list names only files that still do.
+    // The list holds only files that still do.
     for (file, why) in PERMITTED {
         assert!(
             sources

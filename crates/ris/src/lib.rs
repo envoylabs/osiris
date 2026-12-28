@@ -21,6 +21,7 @@ pub mod drill;
 pub mod evidence;
 pub mod exits;
 pub mod export;
+pub mod fault;
 pub mod follow;
 pub mod git;
 pub mod graph;
@@ -43,8 +44,10 @@ pub mod merge_lock;
 pub mod metrics_view;
 pub mod newer;
 pub mod onmain;
+pub mod parent_dir;
 pub mod pass_on;
 pub mod preflight;
+pub mod prices;
 pub mod process;
 pub mod progress;
 pub mod project;
@@ -53,6 +56,7 @@ pub mod random;
 pub mod records;
 pub mod render;
 pub mod repeat;
+pub mod retired;
 pub mod review;
 pub mod reviews;
 pub mod rules_file;
@@ -67,6 +71,7 @@ pub mod status;
 pub mod steps;
 pub mod style;
 pub mod supervise;
+pub mod supervisor_out;
 pub mod syntax;
 pub mod tools;
 pub mod ui;
@@ -100,6 +105,10 @@ pub(crate) mod written;
 #[cfg(test)]
 #[path = "tests/scratch.rs"]
 pub(crate) mod scratch;
+
+#[cfg(test)]
+#[path = "tests/release.rs"]
+mod release;
 
 #[cfg(test)]
 #[path = "tests/git_apart.rs"]

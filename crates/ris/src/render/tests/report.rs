@@ -47,15 +47,29 @@ fn the_report_counts_what_carries_over_while_open_and_what_did_once_closed() {
     let l = one_merged_of_three();
     let text = report(&l, Styling::PLAIN).text;
     assert!(
-        text.contains("P-1: opened with 0, 3 planned, 1 merged, 2 carry over if closed now"),
+        text.contains(
+            "P-1: opened with 0, 3 planned, 3 of them added to it, 1 merged, \
+             2 of its own still in the work, 2 carry over if closed now, \
+             the backlog included\n"
+        ),
         "{text}"
+    );
+    // The tally is the second line, under the phase's own.
+    assert!(
+        text.lines()
+            .nth(1)
+            .unwrap()
+            .starts_with("P-1: opened with 0,")
     );
     assert_eq!(counted(&l), (3, 1, 2));
 
     let l = after(l, [Command::PhaseClose]);
     let text = report(&l, Styling::PLAIN).text;
     assert!(
-        text.contains("P-1: opened with 0, 3 planned, 1 merged, 2 carried over"),
+        text.contains(
+            "P-1: opened with 0, 3 planned, 3 of them added to it, 1 merged, \
+             2 of its own still in the work, 2 carried over, the backlog included\n"
+        ),
         "{text}"
     );
     assert_eq!(counted(&l), (3, 1, 2));
@@ -86,6 +100,98 @@ fn a_brought_in_item_is_planned_where_it_was_added_and_merged_where_it_merged() 
     assert_eq!(counted(&l), (1, 1, 2));
     let first = tally(&l, PhaseId(1));
     assert_eq!((first.planned, first.merged), (3, 1));
+}
+
+/// P-1 opened with I-1, and while it was open I-2 was added to it, I-3
+/// for the next phase and I-4 to the backlog; I-1 merged.
+fn added_three_ways() -> Loaded {
+    loaded([
+        add("opened with", Tag::Phase(PhaseId(1))),
+        open("first"),
+        add("found in flight", Tag::Open),
+        add("for later", Tag::Phase(PhaseId(2))),
+        add("some day", Tag::None),
+        claim(1, "heron"),
+        done(1, "heron"),
+        merge(1),
+    ])
+}
+
+/// Of the items added while a phase was open, the tally counts apart
+/// those added to the phase itself: one added for a later phase or to
+/// the backlog is planned and not added to it. What is still in the
+/// work is what is tagged for the phase and not settled.
+#[test]
+fn the_tally_counts_apart_the_items_added_to_the_phase_itself() {
+    let l = added_three_ways();
+    let t = tally(&l, PhaseId(1));
+    assert_eq!(
+        (
+            t.opened_with,
+            t.planned,
+            t.added_to_phase,
+            t.merged,
+            t.in_the_work
+        ),
+        (1, 3, 1, 1, 1)
+    );
+    assert_eq!(super::added_to(&l, PhaseId(1)), [ItemId(2)]);
+    let json = &report(&l, Styling::PLAIN).json["tally"];
+    assert_eq!(
+        (&json["added_to_phase"], &json["in_the_work"]),
+        (&1.into(), &1.into())
+    );
+
+    // An item added to the phase and moved out of it by the person
+    // afterwards was still added to it; it is no longer in its work.
+    let moved = after(added_three_ways(), [retag(2, None)]);
+    let t = tally(&moved, PhaseId(1));
+    assert_eq!((t.added_to_phase, t.in_the_work), (1, 0));
+}
+
+/// The line says what each of its two last counts covers, since they
+/// differ: the phase's own item I-2 is still in its work, while what
+/// would carry over also holds I-3, tagged for the next phase, and I-4,
+/// in the backlog.
+#[test]
+fn the_tally_line_says_what_each_unsettled_count_covers() {
+    let text = report(&added_three_ways(), Styling::PLAIN).text;
+    assert!(
+        text.contains(
+            "P-1: opened with 1, 3 planned, 1 of them added to it, 1 merged, \
+             1 of its own still in the work, 3 carry over if closed now, \
+             the backlog included\n"
+        ),
+        "{text}"
+    );
+}
+
+/// A closed phase keeps its counts: what was still in its work is what
+/// its close found, though the close cleared those tags, and the next
+/// phase counts its own.
+#[test]
+fn a_closed_phase_keeps_what_its_close_found_in_the_work() {
+    let l = after(
+        added_three_ways(),
+        [Command::PhaseClose, open("second"), add("new", Tag::Open)],
+    );
+    assert_eq!(l.state.items[&ItemId(2)].phase, None);
+    let first = tally(&l, PhaseId(1));
+    assert_eq!(
+        (first.opened_with, first.added_to_phase, first.in_the_work),
+        (1, 1, 1)
+    );
+    let second = tally(&l, PhaseId(2));
+    assert_eq!(
+        (
+            second.opened_with,
+            second.planned,
+            second.added_to_phase,
+            second.in_the_work
+        ),
+        (1, 1, 1, 2)
+    );
+    assert_eq!(tally(&l, PhaseId(3)), super::Tally::default());
 }
 
 /// The report lists each item merged, and counts the finished items an
@@ -146,7 +252,7 @@ fn the_tally_keeps_what_the_phase_opened_with_when_a_tag_moves() {
     assert_eq!((with(&l), counted(&l).0), (2, 1));
     let text = report(&l, Styling::PLAIN).text;
     assert!(
-        text.contains("P-1: opened with 2, 1 planned, 0 merged,"),
+        text.contains("P-1: opened with 2, 1 planned, 1 of them added to it, 0 merged,"),
         "{text}"
     );
 }
@@ -203,7 +309,7 @@ fn the_report_counts_retired_items_and_lists_none_of_them() {
 }
 
 /// An item that a person action informs, merged before the action was
-/// done, is named as merged ahead of the person, and stays named once
+/// done, is listed as merged ahead of the person, and stays listed once
 /// the action is done.
 #[test]
 fn an_item_merged_before_the_action_it_waited_to_hear_from_stays_flagged() {

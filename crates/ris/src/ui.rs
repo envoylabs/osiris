@@ -56,7 +56,7 @@ impl View {
     ];
 
     /// The view's name: as `--view` takes it, as the page's address
-    /// keeps it, and as the page's own script names it.
+    /// keeps it, and as the page's own script calls it.
     pub fn as_str(self) -> &'static str {
         match self {
             View::Progress => "progress",
@@ -101,9 +101,7 @@ pub fn held(file: &Path) -> bool {
 /// are not there (`crate::lock::own`). The lock is held for as long as
 /// what is returned lives; `None` when another process holds it.
 pub fn take(file: &Path) -> std::io::Result<Option<File>> {
-    if let Some(dir) = file.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
+    crate::parent_dir::made(file)?;
     crate::lock::own(file)
 }
 

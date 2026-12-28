@@ -5,7 +5,7 @@
 //! without anyone patching that file by hand, and a seat still never
 //! writes its own rules.
 //!
-//! A rendered file's first line names its source and itself, so the
+//! A rendered file's first line cites its source and itself, so the
 //! file is found and rendered again with nothing configured: the
 //! closing merge of a phase does that ([`rerender`]), and `ris rules
 //! --render ... --check` says whether a file is current ([`stale`])
@@ -16,7 +16,7 @@ use std::{fs, io::Write};
 
 use crate::project::{CliError, DIR, RULES, RULES_FILE};
 
-/// How a rendered file opens, up to the source it names.
+/// How a rendered file opens, up to the source it cites.
 const HEADER: &str = "<!-- Rendered by `ris rules --render ";
 
 /// Seed the project's editable source once, including when two callers
@@ -24,9 +24,7 @@ const HEADER: &str = "<!-- Rendered by `ris rules --render ";
 pub fn seed(dir: &Path, source: &Path) -> Result<bool, CliError> {
     named(source)?;
     let path = dir.join(source);
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
+    crate::parent_dir::made(&path)?;
     match fs::File::create_new(path) {
         // Mutable by interface: `std::io::Write::write_all` writes
         // through `&mut self`.
@@ -39,7 +37,7 @@ pub fn seed(dir: &Path, source: &Path) -> Result<bool, CliError> {
     }
 }
 
-/// Reuse the source named by an existing rendered rules file, including
+/// Reuse the source cited by an existing rendered rules file, including
 /// projects that keep it somewhere other than the quickstart's location.
 fn existing_source(root: &Path) -> Option<String> {
     rendered_files(root)
@@ -50,7 +48,7 @@ fn existing_source(root: &Path) -> Option<String> {
 
 /// The rendered rules files at the root of `dir`, in the order the agent
 /// tools' files are listed: each file an agent tool loads from there
-/// whose first line names it and a source inside `dir`, as its source
+/// whose first line cites it and a source inside `dir`, as its source
 /// and its own name.
 fn rendered_files(dir: &Path) -> Vec<(String, String)> {
     crate::adapter::rules_files()
@@ -63,7 +61,7 @@ fn rendered_files(dir: &Path) -> Vec<(String, String)> {
 }
 
 /// Where the project's own part of the rules is kept, unless a rendered
-/// file names another place.
+/// file cites another place.
 const PROJECT_RULES: &str = "docs/project-rules.md";
 
 pub(crate) fn init(root: &Path, local: bool) -> Result<(), CliError> {
@@ -90,7 +88,7 @@ pub(crate) fn init(root: &Path, local: bool) -> Result<(), CliError> {
     Ok(())
 }
 
-/// The rendered file: a comment naming the command that renders it and
+/// The rendered file: a comment giving the command that renders it and
 /// its sources, the rules template, and `project` as it is written.
 /// `source` and `to` are the paths the command was given, which the
 /// comment repeats, so the file says how to render it again.
@@ -104,7 +102,7 @@ pub fn render(source: &str, to: &str, project: &str) -> String {
     )
 }
 
-/// A path as the rendered file may name it: relative, with no `..` and
+/// A path as the rendered file may cite it: relative, with no `..` and
 /// no backslash, so the file never carries where a checkout lives.
 pub fn named(path: &Path) -> Result<String, CliError> {
     let plain = path
@@ -140,7 +138,7 @@ pub fn write(dir: &Path, source: &Path, to: &Path) -> Result<bool, CliError> {
     Ok(true)
 }
 
-/// The source and the rules file that `text`, a rendered file, names
+/// The source and the rules file that `text`, a rendered file, cites
 /// in its first line. `None` for a file that was not rendered.
 pub fn sources(text: &str) -> Option<(String, String)> {
     let command = text.lines().next()?.strip_prefix(HEADER)?;
@@ -180,9 +178,9 @@ pub fn stale(dir: &Path, source: &Path, to: &Path) -> Result<Option<String>, Cli
 }
 
 /// Render again every rendered rules file at the root of `dir`: each
-/// file an agent tool loads from there whose first line names it and
+/// file an agent tool loads from there whose first line cites it and
 /// its source. Returns the rules file and the source of each one that
-/// changed. A file that names another file, or a source outside `dir`,
+/// changed. A file that cites another file, or a source outside `dir`,
 /// is left as it is.
 pub fn rerender(dir: &Path) -> Result<Vec<(String, String)>, CliError> {
     let changed = rendered_files(dir)

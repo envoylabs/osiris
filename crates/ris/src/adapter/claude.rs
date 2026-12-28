@@ -26,7 +26,7 @@ impl Adapter for Claude {
         "claude"
     }
 
-    /// `[runner] program`, which is `claude` unless the project names
+    /// `[runner] program`, which is `claude` unless the project gives
     /// another.
     fn program(&self, runner: &RunnerConfig) -> String {
         runner.program.clone()
@@ -100,6 +100,16 @@ impl Adapter for Claude {
         run_usage(text, holding)
     }
 
+    /// Apart, as a run's closing report shows: the `modelUsage` of one
+    /// seat's run of this repository (read 2026-12-28) gave
+    /// `inputTokens` 48 beside `cacheReadInputTokens` 1,490,684 and
+    /// `cacheCreationInputTokens` 62,624, and a count that held the
+    /// cache reads or writes within it could not be the smaller. The
+    /// tool's documentation of these keys was not read.
+    fn counts_apart(&self) -> bool {
+        true
+    }
+
     fn usage_windows(&self, line: &str) -> Option<Vec<crate::usage_windows::Window>> {
         usage_windows(line)
     }
@@ -145,7 +155,7 @@ const AUDIT: &[&str] = &[
 
 /// The names of Claude Code's own tools that a role's list allows:
 /// every built-in entry that is a tool and not a command. A skill
-/// osiris ships names none of them, since a seat on another agent tool
+/// osiris ships cites none of them, since a seat on another agent tool
 /// has other tools; a test holds the shipped skills to that.
 pub fn tool_names() -> Vec<&'static str> {
     READ.iter()
@@ -470,7 +480,7 @@ pub fn usage_windows(line: &str) -> Option<Vec<crate::usage_windows::Window>> {
 /// first line of type `system` and subtype `init`, which Claude Code
 /// writes as the first line of a run (seen in this project's run files,
 /// beside `claude_code_version` and `session_id`). `None` where no such
-/// line names one.
+/// line gives one.
 pub fn run_model(text: &str) -> Option<String> {
     init_line(text)?["model"].as_str().map(str::to_owned)
 }

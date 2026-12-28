@@ -4,7 +4,7 @@
 //! the closing merge, and a close left to the git server. An open under
 //! a name git refuses, or one a branch has, creates nothing.
 //!
-//! What is here is git's. That the summary and the report name the
+//! What is here is git's. That the summary and the report give the
 //! branch, and keep the name once the phase is closed, is tested on
 //! their functions in `src/render/tests/summary_views.rs`; the words of
 //! each refusal of a name, and of a close left to the server, in

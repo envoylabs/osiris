@@ -4,7 +4,7 @@ use ris_core::primitives::ReviewKind;
 
 use super::*;
 use crate::config::SpotScope;
-use crate::written::{add, after, claim, done, loaded_with, open, seat};
+use crate::written::{add, after, claim, done, loaded_with, open, seat, wanting};
 
 /// heron claims I-<item> and its hand-over lands at the commit `at`.
 fn merged(item: u32, at: &str) -> [Command; 3] {
@@ -14,11 +14,12 @@ fn merged(item: u32, at: &str) -> [Command; 3] {
         Command::Merge {
             item: ItemId(item),
             commit: CommitHash(at.to_owned()),
+            lines: None,
         },
     ]
 }
 
-/// wren records a review of `kind` at `tip`, naming the items it raised.
+/// wren records a review of `kind` at `tip`, citing the items it raised.
 fn recorded(kind: ReviewKind, tip: &str, raised: &[u32]) -> Command {
     Command::RecordReview {
         by: seat("wren"),
@@ -49,7 +50,7 @@ fn a_close_is_refused_while_a_kind_is_missing_and_goes_without_only_those_skippe
     };
     let l = phase_with(SpotScope::Codebase, 1);
 
-    // None recorded: the refusal names the three and the spot check,
+    // None recorded: the refusal lists the three and the spot check,
     // each with its flag, and the auditor that does them.
     let why = close(&l, &[], false).unwrap_err();
     assert!(
@@ -121,6 +122,13 @@ fn with_the_three_recorded_and_the_spot_check_off_a_close_goes_without_none() {
 }
 
 #[test]
+fn the_spot_check_row_is_off_only_where_the_configuration_turns_it_off() {
+    assert!(spot_check(&phase_with(SpotScope::Off, 1), P1).off);
+    assert!(!spot_check(&phase_with(SpotScope::Codebase, 1), P1).off);
+    assert!(!spot_check(&phase_with(SpotScope::Changeset, 1), P1).off);
+}
+
+#[test]
 fn a_review_stays_when_items_merge_after_it_and_says_how_many_did() {
     let l = after(
         phase_with(SpotScope::Off, 2),
@@ -169,7 +177,7 @@ fn the_kinds_are_due_once_every_item_has_merged_and_an_item_they_raised_asks_for
     );
     assert_eq!(due(&l), vec![ReviewKind::Simplify, ReviewKind::Security]);
 
-    // The simplify pass raises I-3, and is recorded naming it; the item
+    // The simplify pass raises I-3, and is recorded citing it; the item
     // merges after its kind was recorded and asks for no kind again.
     let l = after(
         l,
@@ -219,7 +227,213 @@ fn standing_of(
         tip: done.map(|(_, tip, _)| tip.to_owned()),
         merged_since: done.map(|(_, _, n)| n),
         skipped,
+        off: false,
+        off_from: schema::OffFrom::Configuration,
     }
+}
+
+#[test]
+fn a_project_that_sets_no_reviews_asks_for_all_three() {
+    // A log loaded with no `wanting`, as a project whose configuration
+    // has no `reviews` line loads it (`config::default_reviews`).
+    let l = phase_with(SpotScope::Off, 1);
+    assert_eq!(l.reviews, crate::config::default_reviews());
+    assert_eq!(l.reviews, ReviewKind::ALL);
+    assert_eq!(missing(&l, P1), ReviewKind::ALL);
+    assert_eq!(due(&l), ReviewKind::ALL);
+    let why = for_close(&l, P1, &[], false, &[]).unwrap_err();
+    assert!(
+        why.starts_with(
+            "refused: P-1 has had no code review, no simplify pass, no security review\n"
+        ),
+        "{why}"
+    );
+    assert!(standing(&l, P1).iter().all(|r| !r.off));
+}
+
+#[test]
+fn a_kind_the_configuration_turns_off_is_neither_due_nor_asked_and_the_others_are() {
+    let wanted = vec![ReviewKind::Code, ReviewKind::Security];
+    let l = wanting(phase_with(SpotScope::Off, 1), wanted.clone());
+    assert_eq!(missing(&l, P1), wanted);
+    assert_eq!(due(&l), wanted);
+
+    // The close asks for the two that are on, not the one turned off.
+    let why = for_close(&l, P1, &[], false, &[]).unwrap_err();
+    assert!(
+        why.starts_with("refused: P-1 has had no code review, no security review\n"),
+        "{why}"
+    );
+    assert!(!why.contains("simplify"), "{why}");
+
+    // A kind that is on is still skipped by its flag for one close, and
+    // the one turned off is not recorded as gone without.
+    let l = after(l, [recorded(ReviewKind::Code, "c1", &[])]);
+    assert_eq!(due(&l), vec![ReviewKind::Security]);
+    assert!(for_close(&l, P1, &[], false, &[]).is_err());
+    assert_eq!(
+        for_close(&l, P1, &[ReviewKind::Security], false, &[]),
+        Ok(vec![ReviewKind::Security])
+    );
+    // --skip-reviews goes without the one on and missing alone.
+    assert_eq!(
+        for_close(&l, P1, &ReviewKind::ALL, false, &[]),
+        Ok(vec![ReviewKind::Security])
+    );
+
+    // With the two on recorded, nothing is due and the close asks for none.
+    let l = after(l, [recorded(ReviewKind::Security, "c1", &[])]);
+    assert!(due(&l).is_empty());
+    assert_eq!(for_close(&l, P1, &[], false, &[]), Ok(Vec::new()));
+
+    // `ris status`, `ris summary` and `ris phase review` say it is turned
+    // off, not missing.
+    let standing = standing(&l, P1);
+    assert_eq!(
+        standing.iter().map(|r| (r.kind, r.off)).collect::<Vec<_>>(),
+        vec![
+            (ReviewKind::Code, false),
+            (ReviewKind::Simplify, true),
+            (ReviewKind::Security, false),
+        ]
+    );
+    assert_eq!(
+        line(&standing),
+        "reviews: code review: done by wren at c1; \
+         simplify pass: turned off in the configuration; \
+         security review: done by wren at c1"
+    );
+    assert!(
+        block(&standing, &[]).contains("  simplify pass: turned off in the configuration\n"),
+        "{}",
+        block(&standing, &[])
+    );
+}
+
+#[test]
+fn a_log_folded_again_keeps_the_reviews_its_project_asks_for() {
+    let l = wanting(phase_with(SpotScope::Off, 1), vec![ReviewKind::Code]);
+    let seq = l.log.last().expect("written").seq;
+    assert_eq!(l.as_at(seq).unwrap().reviews, vec![ReviewKind::Code]);
+    assert_eq!(
+        after(l, [add("more", Tag::Open)]).reviews,
+        vec![ReviewKind::Code]
+    );
+}
+
+/// P-1 closed as `ris phase close` closes it, from `l`: the kinds the
+/// configuration asks of it recorded, then those in `skip` gone without.
+fn closed(l: Loaded, skip: &[ReviewKind]) -> Loaded {
+    let asked = asked_by_configuration(&l);
+    after(
+        l,
+        [
+            Command::AskReviews { kinds: asked },
+            Command::SkipReviews {
+                kinds: skip.to_vec(),
+            },
+            Command::PhaseClose,
+        ],
+    )
+}
+
+/// `l` loaded again with a configuration that asks for `reviews`, its
+/// spot check with `scope`.
+fn read_with(l: &Loaded, scope: SpotScope, reviews: &[ReviewKind]) -> Loaded {
+    let seq = l.log.last().expect("written").seq;
+    let again = l.as_at(seq).expect("folds");
+    Loaded::configured(
+        again.log,
+        again.state,
+        scope,
+        reviews.to_vec(),
+        again.prices,
+    )
+}
+
+fn offs(standing: &[schema::KindReview]) -> Vec<(ReviewKind, bool, schema::OffFrom)> {
+    standing
+        .iter()
+        .map(|r| (r.kind, r.off, r.off_from))
+        .collect()
+}
+
+#[test]
+fn a_closed_phase_is_read_by_the_reviews_its_close_was_asked_for_and_not_by_a_later_configuration()
+{
+    use schema::OffFrom::Close;
+    let simplify_and_security = [ReviewKind::Simplify, ReviewKind::Security];
+
+    // P-1 closes while the configuration leaves out the code review and
+    // turns the spot check off; it goes without the other two.
+    let at_close = wanting(
+        phase_with(SpotScope::Off, 1),
+        simplify_and_security.to_vec(),
+    );
+    assert_eq!(
+        asked_by_configuration(&at_close),
+        simplify_and_security.to_vec()
+    );
+    let l = closed(at_close, &simplify_and_security);
+
+    // Read with a configuration that asks for all three and the spot
+    // check, the code review and the spot check were off all the same.
+    let now = read_with(&l, SpotScope::Codebase, &ReviewKind::ALL);
+    let rows = standing(&now, P1);
+    assert_eq!(
+        offs(&rows),
+        vec![
+            (ReviewKind::Code, true, Close),
+            (ReviewKind::Simplify, false, Close),
+            (ReviewKind::Security, false, Close),
+        ]
+    );
+    assert_eq!(
+        line(&rows),
+        "reviews: code review: turned off in the configuration at the close; \
+         simplify pass: skipped at the close; security review: skipped at the close"
+    );
+    let spot = spot_check(&now, P1);
+    assert_eq!((spot.off, spot.off_from), (true, Close));
+
+    // The other way: a phase closed asking for all three and the spot
+    // check is not read as having had one off once a later configuration
+    // leaves it out.
+    let l = closed(phase_with(SpotScope::Codebase, 1), &ReviewKind::ALL);
+    let now = read_with(&l, SpotScope::Off, &[ReviewKind::Security]);
+    assert!(standing(&now, P1).iter().all(|r| !r.off));
+    assert!(!spot_check(&now, P1).off);
+}
+
+#[test]
+fn a_phase_whose_close_recorded_no_kinds_is_read_by_the_configuration_of_today_and_says_so() {
+    use schema::OffFrom::{Configuration, ConfigurationAfterClose};
+    // Open, the reading is the configuration's, as the close will record.
+    let open = wanting(phase_with(SpotScope::Off, 1), vec![ReviewKind::Security]);
+    assert_eq!(
+        offs(&standing(&open, P1)),
+        vec![
+            (ReviewKind::Code, true, Configuration),
+            (ReviewKind::Simplify, true, Configuration),
+            (ReviewKind::Security, false, Configuration),
+        ]
+    );
+
+    // Closed by a ris that recorded nothing of what it asked.
+    let l = after(open, [Command::PhaseClose]);
+    let standing = standing(&l, P1);
+    assert_eq!(
+        offs(&standing),
+        vec![
+            (ReviewKind::Code, true, ConfigurationAfterClose),
+            (ReviewKind::Simplify, true, ConfigurationAfterClose),
+            (ReviewKind::Security, false, ConfigurationAfterClose),
+        ]
+    );
+    assert_eq!(
+        lines(&standing)[0],
+        "code review: turned off in the configuration as it reads now; the close recorded none"
+    );
 }
 
 #[test]
@@ -258,7 +472,7 @@ fn every_kind_has_its_own_skill_word_and_flag() {
     assert_eq!(distinct(skill), 3);
     assert_eq!(distinct(said), 3);
     assert_eq!(distinct(skip_flag), 3);
-    // Each skill named is one osiris ships.
+    // Each skill given is one osiris ships.
     for kind in ReviewKind::ALL {
         assert!(
             crate::skills::named(skill(kind)).is_some(),

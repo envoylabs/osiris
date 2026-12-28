@@ -18,6 +18,7 @@ mod scratch;
 mod seat;
 mod sources;
 mod stand_in;
+mod tool_script;
 // As for dead code above: each test file uses its own part.
 #[allow(unused_imports)]
 pub use built::Build;
@@ -47,6 +48,8 @@ pub use sources::{
 pub use stand_in::{AGENT_PROGRAM, stand_in, stop_file, until_ready};
 #[allow(unused_imports)]
 pub(crate) use stand_in::{stop_file_before_seat, until_stopped};
+#[allow(unused_imports)]
+pub use tool_script::{tool_scratch, tool_script};
 
 /// The tests' one wait and its deadline, from the file the library's
 /// unit tests use too, so that both are stated once.
@@ -98,7 +101,7 @@ fn closed_schema() -> &'static Value {
     SCHEMA.get_or_init(page_schema::closed_schema)
 }
 
-/// The command a list of arguments runs, as the schema names it: the
+/// The command a list of arguments runs, as the schema calls it: the
 /// subcommand path, such as `phase open`. `None` when the schema has no
 /// such command.
 pub fn command_of(args: &[&str]) -> Option<String> {
@@ -119,7 +122,7 @@ pub fn command_of(args: &[&str]) -> Option<String> {
 
 /// Check one envelope that `ris --json <args>` printed against the
 /// schema: the envelope against the document, and a success's `data`
-/// against the data of the command the arguments name. Panics, naming
+/// against the data of the command the arguments give. Panics, saying
 /// what does not fit, when it does not.
 pub fn validate(args: &[&str], envelope: &Value) {
     let schema = closed_schema();
@@ -165,7 +168,7 @@ pub fn validate_output(args: &[&str], stdout: &str) {
 }
 
 /// Check the document a page draws against `page.<page>` of the
-/// schema, with every object closed. Panics, naming what does not fit,
+/// schema, with every object closed. Panics, saying what does not fit,
 /// when it does not.
 pub fn validate_page(page: &str, document: &Value) {
     page_schema::validate_page_in(closed_schema(), page, document)

@@ -12,12 +12,12 @@ pub(super) use ris::git::{
 };
 
 pub(super) fn tracked_changes(dir: &Path) -> Result<String, String> {
-    git(dir, &["status", "--porcelain", "--untracked-files=no"])
+    ris::git::status(dir, &["--untracked-files=no"])
 }
 
 /// The rules files (`ris::adapter::rules_files`, from the top of the
 /// tree) that differ between `from` and `to`, one to a line as git
-/// names them.
+/// lists them.
 pub(crate) fn rules_changed(dir: &Path, from: &str, to: &str) -> Result<String, String> {
     let specs: Vec<String> = ris::adapter::rules_files()
         .iter()
@@ -34,7 +34,7 @@ pub(crate) fn rules_changed(dir: &Path, from: &str, to: &str) -> Result<String, 
 /// identity to commit with there. `git var GIT_COMMITTER_IDENT` fails
 /// exactly when a commit would, so the person is told what is missing
 /// and how to set it, instead of reading the failed merge or rebase as
-/// a conflict. `what` names the step that commits.
+/// a conflict. `what` says which step commits.
 pub(crate) fn require_git_identity(dir: &Path, what: &str) -> Result<(), CliError> {
     refuse_without_identity(git_identity_missing(dir, what))
 }

@@ -37,12 +37,13 @@ pub enum StoreError {
     /// The engine failed: I/O, locking, a schema this build cannot read.
     #[display("store: {_0}")]
     Backend(String),
-    /// Event `seq` is of a kind this build does not know
-    /// ([`crate::event::known_kind`]): a newer build wrote it.
-    #[display(
-        "event {seq} of the log is of a kind this ris does not know (`{kind}`): a newer ris wrote it"
-    )]
-    UnknownKind { seq: u64, kind: String },
+    /// Event `seq` holds what this build does not know
+    /// ([`crate::unknown::unknown_in`]): a newer build wrote it.
+    #[display("event {seq} of the log is {unknown}: a newer ris wrote it")]
+    Newer {
+        seq: u64,
+        unknown: crate::unknown::Unknown,
+    },
 }
 
 impl std::error::Error for StoreError {}

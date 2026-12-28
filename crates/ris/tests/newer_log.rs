@@ -20,13 +20,37 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 /// Records the arguments it was run with, one to a line, beside itself:
-/// the last run's in `handed`, and every run's in `handed-all`, each
-/// ended by an empty line, since more than one process can be handed
-/// over at once (a seat's, and the supervisor's). Then says it ran.
+/// the last run's in `handed`, and every run's in a directory of its own
+/// under [`RUNS`], since more than one process can be handed over at once
+/// (a seat's, and the supervisor's). Then says it ran.
+///
+/// A test reads these while a run may still be writing, so each is
+/// written under another name and renamed into place: a reader finds all
+/// of a run's arguments or none. A run's directory is made by `mktemp -d`
+/// and stays, so no later run is given its name.
 const INSTALLED: &str = "\
-    printf '%s\\n' \"$@\" > \"$(dirname \"$0\")/handed\"\n\
-    printf '%s\\n' \"$@\" '' >> \"$(dirname \"$0\")/handed-all\"\n\
+    d=$(dirname \"$0\")\n\
+    run=$(mktemp -d \"$d/runs/XXXXXX\")\n\
+    printf '%s\\n' \"$@\" > \"$run/.part\"\n\
+    cp \"$run/.part\" \"$d/.handed-${run##*/}\"\n\
+    mv \"$d/.handed-${run##*/}\" \"$d/handed\"\n\
+    mv \"$run/.part\" \"$run/args\"\n\
     echo 'the installed ris ran'\n";
+
+/// The directory beside the stand-in for the installed program that
+/// holds a directory for each of its runs ([`INSTALLED`]).
+const RUNS: &str = "runs";
+
+/// The arguments of each run under `runs` whose record is whole, in no
+/// order: a run whose `args` is not yet in place is left out.
+fn whole_runs(runs: &Path) -> Vec<Vec<String>> {
+    fs::read_dir(runs)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| fs::read_to_string(entry.ok()?.path().join("args")).ok())
+        .map(|args| args.lines().map(str::to_owned).collect())
+        .collect()
+}
 
 /// Runs until the test writes its stop file, then finishes normally.
 const AGENT: &str = concat!(
@@ -77,13 +101,13 @@ struct Rig {
 }
 
 impl Rig {
-    /// A copy of [`PROJECT`]. With `installed`, `[install]` names the
+    /// A copy of [`PROJECT`]. With `installed`, `[install]` gives the
     /// stand-in for the installed program; without, there is none.
     fn new(name: &str, installed: bool) -> Self {
         let base = common::scratch(&format!("newer-{name}"));
         let repo = PROJECT.copy_to(&base.join("repo"));
         let bin = base.join("bin");
-        fs::create_dir_all(&bin).unwrap();
+        fs::create_dir_all(bin.join(RUNS)).unwrap();
         for (file, body) in [(AGENT_PROGRAM, AGENT), ("installed-ris", INSTALLED)] {
             common::stand_in(&bin.join(file), body);
         }
@@ -136,13 +160,19 @@ impl Rig {
     /// Append an event of [`KIND`] after the last, as a newer build
     /// would store it, and return its number.
     fn plant(&self) -> u64 {
+        self.plant_structure(&format!("{{\"event\":\"{KIND}\"}}"))
+    }
+
+    /// Append an event whose structure is `structure` after the last, as
+    /// a newer build would store it, and return its number.
+    fn plant_structure(&self, structure: &str) -> u64 {
         let store = self.store();
         store
             .execute(
                 "INSERT INTO events (seq, version, prev, at, structure, text_hash, salt, text, hash)
                  SELECT seq + 1, version, hash, at, ?1, text_hash, NULL, NULL, hash
                  FROM events ORDER BY seq DESC LIMIT 1",
-                [format!("{{\"event\":\"{KIND}\"}}")],
+                [structure],
             )
             .unwrap();
         store
@@ -184,15 +214,10 @@ impl Rig {
             .map(|t| t.lines().map(str::to_owned).collect())
     }
 
-    /// The arguments of every command handed over so far, in the order
-    /// they were.
+    /// The arguments of every command handed over so far whose record is
+    /// whole ([`whole_runs`]).
     fn handovers(&self) -> Vec<Vec<String>> {
-        fs::read_to_string(self.bin.join("handed-all"))
-            .unwrap_or_default()
-            .split("\n\n")
-            .filter(|run| !run.trim().is_empty())
-            .map(|run| run.lines().map(str::to_owned).collect())
-            .collect()
+        whole_runs(&self.bin.join(RUNS))
     }
 
     /// The handed-over command whose arguments begin, after the flag,
@@ -223,6 +248,23 @@ impl Drop for Rig {
     fn drop(&mut self) {
         let _ = fs::write(common::stop_file(&self.repo, "rook"), "");
     }
+}
+
+/// A run still writing its arguments is not read as handed over: only
+/// the runs whose record is whole are given, each with all its arguments.
+#[test]
+fn a_run_part_way_through_its_record_is_not_read_as_handed_over() {
+    let runs = common::scratch("newer-whole-runs").join(RUNS);
+    let whole = runs.join("whole");
+    let part = runs.join("part");
+    fs::create_dir_all(&whole).unwrap();
+    fs::create_dir_all(&part).unwrap();
+    fs::write(whole.join("args"), "--handed-over\nseat\nstart\nrook\n").unwrap();
+    fs::write(part.join(".part"), "--handed-over\nseat\nstart\n").unwrap();
+    assert_eq!(
+        whole_runs(&runs),
+        vec![vec!["--handed-over", "seat", "start", "rook"]]
+    );
 }
 
 /// rook's I-1 committed in its worktree `tree`, with its trailers, with
@@ -266,6 +308,24 @@ fn a_command_meeting_an_unknown_kind_is_handed_to_the_installed_program() {
     );
 }
 
+/// A newer ris adds a field to a kind this one knows, as it may at any
+/// time: the command meeting it is handed over as for a kind.
+#[test]
+fn a_command_meeting_a_field_it_does_not_know_is_handed_to_the_installed_program() {
+    let rig = Rig::new("field", true);
+    rig.plant_structure(r#"{"event":"phase_opened","phase":"P-9","a_field_no_build_has":1}"#);
+    let out = rig.ris(&["status"]);
+    assert!(out.status.success(), "{}", said(&out));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "the installed ris ran\n"
+    );
+    assert_eq!(
+        rig.handed().unwrap(),
+        vec!["--handed-over".to_owned(), "status".to_owned()]
+    );
+}
+
 #[test]
 fn a_command_whose_events_were_appended_is_done_and_not_handed_over() {
     // With `[install]`, a hand-over runs the stand-in, which records it.
@@ -293,7 +353,7 @@ fn a_command_that_cannot_be_handed_to_a_ris_that_knows_the_kind_says_so_plainly(
     let seq = rig.plant();
     let out = rig.ris(&["status"]);
     assert_eq!(out.status.code(), Some(1), "{}", said(&out));
-    // The words are `newer::after_unknown_kind`'s, tested beside it; the
+    // The words are `newer::after_unknown`'s, tested beside it; the
     // process shows the event's number, the kind, the branch taken, and
     // that the store's own error does not reach the person.
     let text = said(&out);
@@ -362,8 +422,8 @@ fn done_that_has_recorded_a_check_is_not_handed_over_and_says_what_it_recorded()
     assert_eq!(rig.stored("check_ran"), 1, "{text}");
     assert_eq!(rig.stored(KIND), 1, "{text}");
     assert_eq!(rig.stored("item_done"), 0, "{text}");
-    // What the work had recorded, as `newer::recorded` names each, and
-    // the words around them, `newer::after_unknown_kind`'s.
+    // What the work had recorded, as `newer::recorded` calls each, and
+    // the words around them, `newer::after_unknown`'s.
     assert!(
         text.contains("this command had recorded check_started of first (event ")
             && text.contains(", check_ran of first (event ")
@@ -483,7 +543,7 @@ fn a_merge_stopped_after_the_phase_branch_moved_is_recorded_when_run_again() {
     });
     let text = said(&out);
     assert!(rig.bin.join("moved").exists(), "{text}");
-    // The merge stopped where it was, naming what it had recorded and
+    // The merge stopped where it was, saying what it had recorded and
     // the command that finishes it, without the worker's own flags.
     assert!(!out.status.success(), "{text}");
     assert_eq!(rig.handed(), None, "{text}");

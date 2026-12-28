@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
+use crate::fault::Fault;
 use crate::written::running_test;
 
 /// A paused seat that is not running says it is paused on its line,
@@ -161,6 +162,7 @@ fn a_stop_s_reason_is_written_in_json_as_its_word() {
     for (reason, word) in [
         (StopReason::UsageLimit, "usage_limit"),
         (StopReason::SetupFault, "setup_fault"),
+        (StopReason::FaultOver, "fault_over"),
         (StopReason::Paused, "paused"),
         (StopReason::WorkReady, "work_ready"),
         (StopReason::NothingLeft, "nothing_left"),
@@ -193,6 +195,7 @@ fn each_stop_reason_has_words_of_its_own() {
         StopReason::NoResult,
         StopReason::Error,
         StopReason::Waiting,
+        StopReason::FaultOver,
     ];
     let words: Vec<String> = reasons
         .iter()
@@ -274,7 +277,7 @@ fn a_stop_read_from_its_run_file_has_its_reason_and_last_line() {
         ),
     ] {
         std::fs::write(dir.join("rook-1.jsonl"), format!("{output}\n")).unwrap();
-        let st = stop_of(&dir, "rook", reads, false, false, holds, Vec::new()).unwrap();
+        let st = stop_of(&dir, "rook", reads, Fault::Clear, false, holds, Vec::new()).unwrap();
         assert_eq!(st.reason, reason, "{output}");
         assert_eq!(
             st.words,
@@ -291,7 +294,7 @@ fn a_stop_read_from_its_run_file_has_its_reason_and_last_line() {
     }
     // A run that said and did nothing has no last line.
     std::fs::write(dir.join("rook-1.jsonl"), "").unwrap();
-    let st = stop_of(&dir, "rook", claude, false, false, false, Vec::new()).unwrap();
+    let st = stop_of(&dir, "rook", claude, Fault::Clear, false, false, Vec::new()).unwrap();
     assert_eq!((st.reason, st.last), (StopReason::NoResult, None));
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -378,6 +381,7 @@ fn a_run_s_stop_time_is_its_latest_stop_after_its_latest_start() {
         ended_at: None,
         held_back_until: None,
         unreachable: false,
+        usage_limit: None,
     };
     let never = loaded([open("limits")]);
     assert_eq!(stopped_at(&never, &seat("rook")), None);
@@ -422,6 +426,7 @@ fn a_stop_recorded_late_is_dated_at_its_run_s_end() {
         ended_at: Some(ended),
         held_back_until: None,
         unreachable: false,
+        usage_limit: None,
     };
     let l = after(loaded([open("limits")]), [start, late]);
     let recorded = crate::supervise::latest_stop(&l.log, &seat("rook"))
@@ -440,88 +445,103 @@ fn a_stop_s_reason_is_the_first_that_holds() {
         resets_at: Some(1_794_540_000_000),
     };
     let work = || vec!["I-3".to_owned(), "I-5".to_owned()];
-    let reason = |end, faulted, paused, holds| stopped(end, faulted, paused, holds, work()).reason;
-    let idle =
-        |end, faulted, paused, holds| stopped(end, faulted, paused, holds, Vec::new()).reason;
+    let reason = |end, fault, paused, holds| stopped(end, fault, paused, holds, work()).reason;
+    let idle = |end, fault, paused, holds| stopped(end, fault, paused, holds, Vec::new()).reason;
+    let (clear, stands, over) = (Fault::Clear, Fault::Stands, Fault::Over);
     // The limit is the run's own ending, whatever else holds.
-    assert_eq!(reason(limit(), true, true, true), StopReason::UsageLimit);
+    assert_eq!(reason(limit(), stands, true, true), StopReason::UsageLimit);
     assert_eq!(
-        reason(RunEnd::Finished, true, true, false),
+        reason(RunEnd::Finished, stands, true, false),
         StopReason::SetupFault
     );
-    assert_eq!(reason(RunEnd::Error, false, true, true), StopReason::Paused);
+    assert_eq!(reason(RunEnd::Error, clear, true, true), StopReason::Paused);
+    // A fault that is over comes after a pause, and is given only to a
+    // run that finished normally: a run that failed keeps its failure.
+    assert_eq!(
+        reason(RunEnd::Finished, over, true, false),
+        StopReason::Paused
+    );
+    assert_eq!(
+        reason(RunEnd::Finished, over, false, true),
+        StopReason::FaultOver
+    );
+    assert_eq!(
+        reason(RunEnd::NoResult, over, false, true),
+        StopReason::NoResult
+    );
+    assert_eq!(reason(limit(), over, false, false), StopReason::UsageLimit);
     // Finished holding nothing: with work it could claim, and with none.
     assert_eq!(
-        reason(RunEnd::Finished, false, false, false),
+        reason(RunEnd::Finished, clear, false, false),
         StopReason::WorkReady
     );
     assert_eq!(
-        idle(RunEnd::Finished, false, false, false),
+        idle(RunEnd::Finished, clear, false, false),
         StopReason::NothingLeft
     );
     // Finished with an item in hand: holding, whatever is ready.
     assert_eq!(
-        reason(RunEnd::Finished, false, false, true),
+        reason(RunEnd::Finished, clear, false, true),
         StopReason::Holding
     );
     assert_eq!(
-        idle(RunEnd::Finished, false, false, true),
+        idle(RunEnd::Finished, clear, false, true),
         StopReason::Holding
     );
     assert!(
-        stopped(RunEnd::Finished, false, false, true, work())
+        stopped(RunEnd::Finished, clear, false, true, work())
             .ready
             .is_empty()
     );
     // Cut off, and failed: each its own reason, held item or not.
     assert_eq!(
-        reason(RunEnd::NoResult, false, false, true),
+        reason(RunEnd::NoResult, clear, false, true),
         StopReason::NoResult
     );
     assert_eq!(
-        reason(RunEnd::NoResult, false, false, false),
+        reason(RunEnd::NoResult, clear, false, false),
         StopReason::NoResult
     );
-    assert_eq!(reason(RunEnd::Error, false, false, true), StopReason::Error);
+    assert_eq!(reason(RunEnd::Error, clear, false, true), StopReason::Error);
     assert_eq!(
-        reason(RunEnd::Error, false, false, false),
+        reason(RunEnd::Error, clear, false, false),
         StopReason::Error
     );
     // A service not reached is told apart from an error, held item or
     // not; a setup fault or a pause still comes first.
     assert_eq!(
-        reason(RunEnd::Unreachable, false, false, true),
+        reason(RunEnd::Unreachable, clear, false, true),
         StopReason::Unreachable
     );
     assert_eq!(
-        reason(RunEnd::Unreachable, false, false, false),
+        reason(RunEnd::Unreachable, clear, false, false),
         StopReason::Unreachable
     );
     assert_eq!(
-        reason(RunEnd::Unreachable, false, true, false),
+        reason(RunEnd::Unreachable, clear, true, false),
         StopReason::Paused
     );
     // Only the limit carries a reset time.
     assert_eq!(
-        stopped(limit(), false, false, false, work())
+        stopped(limit(), clear, false, false, work())
             .resets
             .as_deref(),
         Some("3:20am (UTC)")
     );
     assert_eq!(
-        stopped(RunEnd::Finished, true, false, false, work()).resets,
+        stopped(RunEnd::Finished, stands, false, false, work()).resets,
         None
     );
-    // Only a stop with work ready names the work.
+    // Only a stop with work ready gives the work.
     assert_eq!(
-        stopped(RunEnd::Finished, false, false, false, work()).ready,
+        stopped(RunEnd::Finished, clear, false, false, work()).ready,
         work()
     );
     for end in [limit(), RunEnd::Error, RunEnd::NoResult] {
-        assert!(stopped(end, false, false, false, work()).ready.is_empty());
+        assert!(stopped(end, clear, false, false, work()).ready.is_empty());
     }
     assert!(
-        stopped(RunEnd::Finished, false, true, false, work())
+        stopped(RunEnd::Finished, clear, true, false, work())
             .ready
             .is_empty()
     );
@@ -573,7 +593,7 @@ fn a_stopped_seat_says_why_beside_it() {
     let text = seat_lines(&s, "../rook");
     assert_eq!(text.lines().count(), 3, "{text}");
     // A seat on a tool that holds it otherwise says by what, a line
-    // each beneath the one naming the tool.
+    // each beneath the one giving the tool.
     let held = Seat {
         runner: "codex".into(),
         runs_name_model: false,
@@ -664,7 +684,7 @@ fn a_stopped_seat_says_why_beside_it() {
         "{text}"
     );
 
-    // Stopped with work ready: the work named, and beneath it what to do.
+    // Stopped with work ready: the work given, and beneath it what to do.
     let s = Seat {
         stopped: Some(Stopped::new(
             StopReason::WorkReady,
@@ -1000,7 +1020,7 @@ fn a_merge_is_told_where_it_stands_with_the_merge_lock() {
 /// Every seat says which agent tool runs it, whether with the person's
 /// own setup for it, at which reasoning level, and on which model: the
 /// one its binding asks for, or the tool's default, which `ris logs`
-/// names for a tool whose output says it and which is recorded nowhere
+/// gives for a tool whose output says it and which is recorded nowhere
 /// for one whose output does not. On each adapter, with a model and
 /// without, with a level and without, and with the setup and without.
 #[test]
@@ -1073,12 +1093,12 @@ fn every_seat_says_its_runner_and_its_model() {
     assert_eq!(
         said(seat("claude", None)),
         "on claude with the person's setup, reasoning medium, model: the tool's default; \
-         `ris logs rook` names the one a run used"
+         `ris logs rook` gives the one a run used"
     );
     assert_eq!(
         said(seat("codex", None)),
         "on codex without the person's setup, reasoning xhigh, model: the tool's default, \
-         which its runs do not record; name one in the seat's binding to know it"
+         which its runs do not record; give one in the seat's binding to know it"
     );
     // A seat whose tool reported its usage says it beneath; one whose
     // tool reported none says nothing of it.
@@ -1174,7 +1194,7 @@ fn every_seat_says_its_runner_and_its_model() {
 
 /// A seat's line in the summary: running and on what, or why it
 /// stopped with the command that brings it back and what comes before
-/// that command. A running seat and an attended one name no command.
+/// that command. A running seat and an attended one give no command.
 #[test]
 fn a_summary_line_says_what_brings_a_stopped_seat_back() {
     use crate::schema::SummarySeat;
@@ -1474,6 +1494,7 @@ fn a_held_seat_restarts_when_its_hold_ends_where_the_supervisor_would_start_it()
         ended_at: None,
         held_back_until: None,
         unreachable: false,
+        usage_limit: None,
     };
     let up = || Command::Up {
         seats: vec![seat("rook")],
@@ -1635,7 +1656,7 @@ fn possibly_stuck_is_said_from_the_check_while_work_runs() {
     );
 }
 
-/// A seat's status names the check its handed-over work runs beneath
+/// A seat's status gives the check its handed-over work runs beneath
 /// the line that says where the work stands, and marks it from the
 /// check.
 #[test]
@@ -1710,7 +1731,7 @@ fn a_seat_with_work_running_names_the_check_beneath_it() {
 }
 
 /// With nothing opened, a seat's line in `ris summary` and in `ris
-/// status` names what its item in hand waits on and that thing's state,
+/// status` says what its item in hand waits on and that thing's state,
 /// in the same words.
 #[test]
 fn a_seat_s_line_names_what_its_item_waits_on_and_its_state() {
@@ -2013,7 +2034,7 @@ fn the_supervisor_s_line_says_whether_a_seat_due_is_left_unstarted() {
 }
 
 /// With no supervisor, each seat that has something in its queue is
-/// named with what waits, due or not; with one, the line is as ever.
+/// given with what waits, due or not; with one, the line is as ever.
 #[test]
 fn the_supervisor_s_line_names_what_waits_in_a_seat_s_queue() {
     let queued = vec![
@@ -2042,6 +2063,109 @@ fn the_supervisor_s_line_names_what_waits_in_a_seat_s_queue() {
     assert_eq!(line(false, true), unstarted);
     assert_eq!(line(false, false), unstarted);
     assert_eq!(line(true, true), "supervisor: running; it starts the seats");
+}
+
+/// The supervisor's state is one of three. Alive, it is up, whatever
+/// else is so. Down, it is at fault where a seat is due or has something
+/// in its queue, where the latest to hold the lock ended with no record,
+/// and where its end is recorded as an error; and otherwise down with
+/// nothing for it to do: after ending with nothing left, after a
+/// recorded hand-over, and where none was ever started.
+#[test]
+fn the_supervisor_s_state_is_up_down_or_fault() {
+    use ris_core::primitives::ErrorKind;
+    let down = |due, queued: &[&str], run: Option<Option<SupervisorEnd>>| Supervisor {
+        alive: false,
+        due,
+        queued: queued
+            .iter()
+            .map(|seat| Queued {
+                seat: (*seat).to_owned(),
+                queue: vec!["I-3".to_owned()],
+            })
+            .collect(),
+        last_end: run.flatten(),
+        latest_run: run.map(|end| SupervisorRun {
+            started: 4,
+            end,
+            said: Vec::new(),
+        }),
+    };
+    let nothing_left = Some(Some(SupervisorEnd::NothingLeft));
+    let state = |s: Supervisor| supervisor_state(&s);
+
+    assert_eq!(
+        state(Supervisor {
+            alive: true,
+            ..down(true, &["rook"], None)
+        }),
+        SupervisorState::Up
+    );
+
+    assert_eq!(state(down(false, &[], nothing_left)), SupervisorState::Down);
+    assert_eq!(
+        state(down(false, &[], Some(Some(SupervisorEnd::HandedOver)))),
+        SupervisorState::Down
+    );
+    assert_eq!(
+        state(down(false, &[], Some(Some(SupervisorEnd::AnotherAlive)))),
+        SupervisorState::Down
+    );
+    assert_eq!(state(down(false, &[], None)), SupervisorState::Down);
+
+    // Work waits for it, however it ended.
+    assert_eq!(state(down(true, &[], nothing_left)), SupervisorState::Fault);
+    assert_eq!(
+        state(down(false, &["rook"], nothing_left)),
+        SupervisorState::Fault
+    );
+    assert_eq!(
+        state(down(true, &[], Some(Some(SupervisorEnd::HandedOver)))),
+        SupervisorState::Fault
+    );
+    // It ended in a failure, with nothing waiting.
+    assert_eq!(state(down(false, &[], Some(None))), SupervisorState::Fault);
+    assert_eq!(
+        state(down(
+            false,
+            &[],
+            Some(Some(SupervisorEnd::Error(ErrorKind::Store)))
+        )),
+        SupervisorState::Fault
+    );
+    // An end recorded with no start in the log counts as the latest.
+    assert_eq!(
+        state(Supervisor {
+            latest_run: None,
+            ..down(
+                false,
+                &[],
+                Some(Some(SupervisorEnd::Error(ErrorKind::Store)))
+            )
+        }),
+        SupervisorState::Fault
+    );
+}
+
+/// What a page marks of the supervisor is its state and the line `ris
+/// status` prints of it, next step and all.
+#[test]
+fn the_supervisor_s_mark_carries_its_state_and_its_line() {
+    let s = Supervisor {
+        alive: false,
+        due: true,
+        queued: Vec::new(),
+        last_end: None,
+        latest_run: None,
+    };
+    let mark = supervisor_mark(&s);
+    assert_eq!(mark.state, SupervisorState::Fault);
+    assert_eq!(mark.line, supervisor_line(&s));
+    assert!(mark.line.ends_with("next: `ris up` brings it back"));
+    assert_eq!(
+        serde_json::to_value(&mark).unwrap()["state"],
+        serde_json::json!("fault")
+    );
 }
 
 /// A seat's latest run is dated from its `run_started` and its
@@ -2073,6 +2197,7 @@ fn a_seat_s_latest_run_has_its_times_and_its_whole_closing_message() {
         ended_at: None,
         held_back_until: None,
         unreachable: false,
+        usage_limit: None,
     };
     let cfg = crate::config::AgentConfig {
         role: Role::Builder,

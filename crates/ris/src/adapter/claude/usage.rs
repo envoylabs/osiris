@@ -102,7 +102,7 @@ struct Walk<'a> {
 
 /// The run read in order. An `assistant` line whose `message.id` an
 /// earlier one had is the same message; a line with no id is a message
-/// of its own. The items being worked are those `holding` names as the
+/// of its own. The items being worked are those `holding` lists as the
 /// run starts, and change when a call that claims, merges or releases
 /// one (`item_calls`) succeeded, as its result shows
 /// (`ItemCall::succeeded`).
@@ -315,7 +315,7 @@ fn stretch_to(messages: &[&Message]) -> ShareTo {
 /// the items being worked as it began; each stretch's output tokens and
 /// spend as `stretch_to` says, where the run closed. A message after the
 /// last result line is in no total and is left out; so is one by a model
-/// the totals do not name. Each share has an entry for each of `models`,
+/// the totals do not list. Each share has an entry for each of `models`,
 /// each a model's name with its totals, with an output and a spend where
 /// the totals have them.
 fn shares(walk: &Walk, models: &[(Option<String>, ModelTokens)], partial: bool) -> Vec<Share> {

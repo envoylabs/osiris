@@ -4,7 +4,7 @@
 //! child does not end, and the suite then reports nothing until the
 //! check's own limit ends it. Every such wait in the tests goes through
 //! here instead, so a child that does not end fails its test at
-//! [`DEADLINE`], naming the command and what it had printed, and is
+//! [`DEADLINE`], giving the command and what it had printed, and is
 //! stopped with everything it started.
 
 use std::io::Read;
@@ -22,7 +22,7 @@ pub trait Run {
     /// does: no input, stdout and stderr captured. The command runs in
     /// a process group of its own. Panics when it cannot be started,
     /// and when it has not ended, with its output closed, by
-    /// [`DEADLINE`]: then the group is killed and the panic names the
+    /// [`DEADLINE`]: then the group is killed and the panic gives the
     /// command and what it had printed.
     // Mutable by interface: `Command::spawn` starts a configured command through a mutable receiver.
     fn run(&mut self) -> Output;
@@ -82,7 +82,7 @@ pub fn describe(command: &Command) -> String {
 /// Wait for `child`, which a test spawned, to end and close its output,
 /// and return what it printed on whichever of stdout and stderr were
 /// piped, as `Child::wait_with_output` does. Panics as [`Run::run`]
-/// does when [`DEADLINE`] passes first; `what` names the child.
+/// does when [`DEADLINE`] passes first; `what` says which child.
 pub fn finish(child: Child, what: &str) -> Output {
     finish_within(child, what, DEADLINE)
 }
@@ -120,7 +120,7 @@ pub fn finish_within(mut child: Child, what: &str, bound: Duration) -> Output {
 /// is gathered to show, and no test waits on it.
 const READ_REST: Duration = Duration::from_secs(5);
 
-/// Stop a child that ran past `bound` and fail, naming it and showing
+/// Stop a child that ran past `bound` and fail, saying which and showing
 /// what it printed.
 // Mutable by interface: `Child::kill` takes a mutable child.
 fn hung(child: &mut Child, what: &str, bound: Duration, [stdout, stderr]: [&Drain; 2]) -> ! {
@@ -139,7 +139,7 @@ fn hung(child: &mut Child, what: &str, bound: Duration, [stdout, stderr]: [&Drai
 
 /// Wait for `child` to end and return how it ended, for a child whose
 /// output the test reads itself. When [`DEADLINE`] passes first, the
-/// child is stopped and the test fails naming `what`.
+/// child is stopped and the test fails giving `what`.
 // Mutable by interface: `Child::try_wait` takes a mutable child.
 pub fn exited(child: &mut Child, what: &str) -> ExitStatus {
     let ended = found_within(

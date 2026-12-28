@@ -75,6 +75,11 @@ pub struct State {
     /// or a move back to ready clears it.
     #[serde(default)]
     pub refused: Set<ItemId>,
+    /// Items whose merge is in the line of merges: asked for and not
+    /// ended (`Structure::line_move`). The line's order is read from the
+    /// log by what makes the merges.
+    #[serde(default)]
+    pub merging: Set<ItemId>,
     pub actions: Map<crate::ids::ActionId, crate::primitives::Action>,
     /// Seats whose agent the runner started and has not seen stop, with
     /// the event that started it.
@@ -118,6 +123,10 @@ pub struct State {
     /// skipped them at its close.
     #[serde(default)]
     pub skipped_reviews: Map<crate::ids::PhaseId, Vec<crate::primitives::ReviewKind>>,
+    /// The kinds of review the configuration asked of each phase when it
+    /// closed. A phase closed before ris recorded them has none here.
+    #[serde(default)]
+    pub asked_reviews: Map<crate::ids::PhaseId, Vec<crate::primitives::ReviewKind>>,
     /// Where each phase's work is on the main line, for a phase whose
     /// closing merge was made elsewhere and found there at its close.
     #[serde(default)]
@@ -191,7 +200,7 @@ pub struct KindReview {
 /// every fold; [`State::check_index`] compares it with a full scan.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Index {
-    /// For each item, the items that depend on it, in the order added.
+    /// For each item, the items that depend on it, in id order.
     pub dependents: Map<ItemId, Vec<ItemId>>,
     /// For each item, the decisions raised about it, in the order raised.
     pub decisions_about: Map<ItemId, Vec<DecisionId>>,
@@ -420,18 +429,36 @@ impl State {
 
     /// Whether superseding `item` by `by` would make `by` wait on
     /// itself: its dependencies, followed through replacements with
-    /// `item` standing for `by`, reach `by` again. Items are added
-    /// depending only on items that exist, so a supersede is the only
-    /// way a cycle forms, and every cycle it forms passes through `by`.
+    /// `item` standing for `by`, reach `by` again. Every cycle a
+    /// supersede forms passes through `by`.
     pub fn would_wait_on_itself(&self, item: ItemId, by: ItemId) -> bool {
         let after = |d: ItemId| {
             let c = self.current(d);
             if c == item { by } else { c }
         };
+        self.waited_on(by, after).contains(&by)
+    }
+
+    /// Whether `item` waits on `on`: the item that stands for it is
+    /// `on`, or its dependencies, followed through replacements, reach
+    /// `on`. Where it does, a dependency of `on` on `item` would make
+    /// `on` wait on itself.
+    pub fn waits_on(&self, item: ItemId, on: ItemId) -> bool {
+        let item = self.current(item);
+        item == on || self.waited_on(item, |d| self.current(d)).contains(&on)
+    }
+
+    /// Every item `from` waits on, directly or through other items,
+    /// where `after` gives the item that stands for a dependency.
+    fn waited_on(
+        &self,
+        from: ItemId,
+        after: impl Fn(ItemId) -> ItemId,
+    ) -> std::collections::BTreeSet<ItemId> {
         // The items reached, a step of dependencies at a time, each step
         // holding those not reached before it.
-        let steps = std::iter::successors(
-            Some((vec![by], std::collections::BTreeSet::new())),
+        std::iter::successors(
+            Some((vec![from], std::collections::BTreeSet::new())),
             |(step, seen)| {
                 let next: std::collections::BTreeSet<ItemId> = step
                     .iter()
@@ -444,8 +471,10 @@ impl State {
                     (next.into_iter().collect(), seen)
                 })
             },
-        );
-        steps.skip(1).any(|(step, _)| step.contains(&by))
+        )
+        .last()
+        .map(|(_, seen)| seen)
+        .unwrap_or_default()
     }
 
     /// The item that stands for `item` now: itself, or the end of its
@@ -497,7 +526,7 @@ impl State {
         }
     }
 
-    /// Items that depend on `item`, in the order added.
+    /// Items that depend on `item`, in id order.
     pub fn dependents(&self, item: ItemId) -> &[ItemId] {
         listed(&self.index.dependents, &item)
     }
@@ -534,6 +563,16 @@ impl State {
     /// substantive decisions, in the order raised.
     pub fn queued_decisions(&self) -> impl Iterator<Item = &Decision> {
         self.decisions.values().filter(|d| d.is_queued())
+    }
+
+    /// The open requests to retire an item, for the person to answer,
+    /// each with its item, in item id order.
+    pub fn retire_requests(
+        &self,
+    ) -> impl Iterator<Item = (&crate::primitives::Item, &crate::primitives::RetireRequest)> {
+        self.items
+            .values()
+            .filter_map(|i| i.retire_request.as_ref().map(|r| (i, r)))
     }
 
     /// Decisions that wait on someone, open or sent back to be written

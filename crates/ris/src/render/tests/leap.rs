@@ -251,7 +251,7 @@ fn the_view_s_document_carries_the_words_a_printed_leap_has() {
     assert_eq!(
         shown.orientation,
         [
-            "last changed: git names no commit",
+            "last changed: git gives no commit",
             "risk: none rated, the phase did not change the file; 0 file(s) depend on it",
             "no spot check has drawn it",
         ]

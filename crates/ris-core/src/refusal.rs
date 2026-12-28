@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{ActionId, Actor, AgentName, DecisionId, ItemId, MessageId, PhaseId};
+use crate::retire_answers;
 use crate::standard::{self, Fault};
 use crate::text::Category;
 use crate::transitions::CommandKind;
@@ -28,9 +29,9 @@ pub fn refused(body: impl std::fmt::Display) -> String {
 #[display("{}", refused(self.body()))]
 pub enum Refusal {
     /// A free-text field failed the confidentiality scan. The match is
-    /// never echoed: only the field and the category are named.
+    /// never echoed: only the field and the category are given.
     Confidential {
-        /// The field that was refused, as the caller named it.
+        /// The field that was refused, as the caller gave it.
         field: String,
         /// What kind of thing the scan found.
         category: Category,
@@ -54,7 +55,7 @@ pub enum Refusal {
     /// transition table is the specification.
     IllegalItemTransition {
         item: ItemId,
-        /// The item's state, as the table names it.
+        /// The item's state, as the table calls it.
         state: &'static str,
         command: CommandKind,
     },
@@ -120,8 +121,8 @@ pub enum Refusal {
     ReadOwnDecision(DecisionId),
     /// A decision is read with its case; this one has none yet.
     NoCaseToRead(DecisionId),
-    /// A reading that fails a decision names the points it fails; this
-    /// named none.
+    /// A reading that fails a decision lists the points it fails; this
+    /// listed none.
     FailedReadingNamesNoPoint(DecisionId),
     /// Replacing an item is the person's to do.
     SupersedeIsForThePerson(ItemId),
@@ -193,7 +194,7 @@ pub enum Refusal {
     RetireIsForThePerson,
     /// A retirement records why; the reason given was empty.
     RetireNeedsReason,
-    /// A retirement names at least one item.
+    /// A retirement cites at least one item.
     NothingToRetire,
     /// Items left in the work wait on this one, so it would hold them
     /// for ever; it is retired only with them, in the same command.
@@ -201,13 +202,35 @@ pub enum Refusal {
         item: ItemId,
         waiting: Vec<ItemId>,
     },
-    /// A new item cannot depend on a retired one, which never merges.
+    /// The item's merge is in the line of merges, asked for and not
+    /// ended: retiring it then could leave its commit on the branch
+    /// with the item out of the work.
+    RetireWhileMerging(ItemId),
+    /// A request to retire an item is a seat's, for the person to
+    /// answer; the person retires the item instead.
+    RetireRequestIsForASeat(ItemId),
+    /// The item already has an open request to retire it.
+    RetireAlreadyRequested(ItemId),
+    /// No request to retire the item is open, so there is none to
+    /// refuse.
+    NoRetireRequest(ItemId),
+    /// Refusing a request to retire an item is the person's answer.
+    RetireRefuseIsForThePerson(ItemId),
+    /// An item cannot depend on a retired one, which never merges.
     DependsOnRetired(ItemId),
-    /// A new item names as the work it corrects an item that has not
+    /// The item already depends on every item it was to depend on.
+    AlreadyDependsOn(ItemId),
+    /// `on` is the item, or waits on it, directly or through other
+    /// items: the item would wait on itself and never be ready.
+    WouldWaitOnItself {
+        item: ItemId,
+        on: ItemId,
+    },
+    /// A new item cites as the work it corrects an item that has not
     /// merged: a fault in work not yet merged is a finding for its
     /// author.
     ReworksUnmerged(ItemId),
-    /// A new item's goal names `message`, a finding about `item`, which
+    /// A new item's goal cites `message`, a finding about `item`, which
     /// has merged, and the item says neither that it corrects that work
     /// nor that it does not.
     FindingNotReworked {
@@ -225,10 +248,16 @@ pub enum Refusal {
     /// The decision's follow-up is in the queue, held by no one, so
     /// there is nothing to give back.
     FollowUpNotHeld(DecisionId),
+    /// A setup fault is about an item only where the seat that reports it
+    /// has the item in hand.
+    FaultAboutItemNotHeld {
+        item: ItemId,
+        seat: AgentName,
+    },
     /// What follows from the decision is already recorded, or it was
     /// taken before follow-ups were recorded and is not queued.
     AlreadyFollowedUp(DecisionId),
-    /// A follow-up names the items that carry the decision out, or
+    /// A follow-up lists the items that carry the decision out, or
     /// says why none is needed; this did neither.
     FollowUpNeedsReason(DecisionId),
     /// No phase has this id.
@@ -261,7 +290,23 @@ impl Refusal {
             Self::LeapPhaseChanged(_) | Self::NotALeap(_) => {
                 "draw a leap of the open phase with `ris leap`, which prints its number".into()
             }
-            Self::IllegalItemTransition { state, command, .. } => match (*state, command) {
+            Self::IllegalItemTransition {
+                item,
+                state,
+                command,
+            } => match (*state, command) {
+                ("retired", _) => format!(
+                    "nothing to do: {item} is out of the work for good; `ris show {item}` says \
+                     why, and `ris ready` lists what to take"
+                ),
+                ("superseded", _) => format!(
+                    "nothing to do: {item} was replaced; `ris show {item}` gives the item that \
+                     replaced it"
+                ),
+                ("merged", CommandKind::Retire) => format!(
+                    "{item} has merged and stays; a change to its work is a new item: `ris item \
+                     add --reworks {item} \"...\"`"
+                ),
                 ("claimed", CommandKind::Claim) => {
                     "another agent holds it; take another item from `ris ready`".into()
                 }
@@ -275,6 +320,14 @@ impl Refusal {
                     | CommandKind::RaiseSubstantive,
                 ) => "claim it first: `ris claim <item>`".into(),
                 ("merged", _) => "it has merged; further work is a new item".into(),
+                ("done", CommandKind::RetireRequest) => {
+                    "it is finished and waits for its merge; a retire request is for an item \
+                     not finished"
+                        .into()
+                }
+                ("done", CommandKind::Depend) => {
+                    "nothing to record: a dependency holds back a claim, and it is finished".into()
+                }
                 _ => "see its state in `ris report`".into(),
             },
             Self::IllegalDecisionTransition {
@@ -314,7 +367,7 @@ impl Refusal {
             }
             Self::AlreadyAudited { .. } => "take the next item in `ris audit`".into(),
             Self::NotTheRaiser(d) => {
-                format!("ask its raiser to explain it: `ris show {d}` names them")
+                format!("ask its raiser to explain it: `ris show {d}` says who raised it")
             }
             Self::ThinExplanation(_) => {
                 "give --summary, --reason, and a --pro or --con for every option".into()
@@ -333,7 +386,7 @@ impl Refusal {
                 )
             }
             Self::RewriteIsForTheRaiser(d) => {
-                format!("leave it to its raiser: `ris show {d}` names them")
+                format!("leave it to its raiser: `ris show {d}` says who raised it")
             }
             Self::ReadIsOfASeatsDecision(_) => {
                 "leave it: what the person writes for themselves is held to no standard".into()
@@ -342,17 +395,17 @@ impl Refusal {
                 "another auditor reads it; take the next decision in `ris audit`".into()
             }
             Self::NoCaseToRead(d) => {
-                format!("read it once its raiser has attached the case: `ris show {d}` names them")
+                format!("read it once its raiser has attached the case: `ris show {d}` says who raised it")
             }
             Self::FailedReadingNamesNoPoint(d) => format!(
-                "name each point it fails: `ris decision read {d} --fails <point> --finding \
+                "give each point it fails: `ris decision read {d} --fails <point> --finding \
                  \"<what to change>\"`"
             ),
             Self::SeatPaused(seat) => {
                 format!("stop here: the person resumes the seat with `ris seat resume {seat}`")
             }
             Self::MergeWaitsForUp { item, .. } => format!(
-                "end the session: after `ris up`, your inbox names `ris merge {item}` as next"
+                "end the session: after `ris up`, your inbox gives `ris merge {item}` as next"
             ),
             Self::SeatControlIsForThePerson => "ask the person; seats are theirs to pause".into(),
             Self::UnknownAction(_) => "list actions with `ris inbox`".into(),
@@ -378,7 +431,7 @@ impl Refusal {
                 "raise it with the person, who runs `ris item supersede`".into()
             }
             Self::NotAReplacement { .. } => {
-                "name an item that is not this one, not superseded and not waiting on this one; \
+                "give an item that is not this one, not superseded and not waiting on this one; \
                  add one with `ris item add`"
                     .into()
             }
@@ -391,7 +444,7 @@ impl Refusal {
             }
             Self::AlreadyInOpenPhase(_) => "nothing to do; `ris ready` offers it".into(),
             Self::PhaseIsClosed(_) => {
-                "name the open phase, a later one by its number, or `none`".into()
+                "give the open phase, a later one by its number, or `none`".into()
             }
             Self::AlreadyTagged { item, .. } => format!("nothing to do; `ris show {item}`"),
             Self::ScopeIsForThePerson(item) => {
@@ -401,13 +454,29 @@ impl Refusal {
                 "leave it to the person, who runs `ris phase review` before closing".into()
             }
             Self::RetireIsForThePerson => {
-                "raise it with the person, who runs `ris item retire`".into()
+                "ask the person to: `ris item retire-request <item> --reason \"<why>\"`".into()
             }
+            Self::RetireRequestIsForASeat(item) => {
+                format!("retire it yourself: `{}`", retire_answers::retire(item))
+            }
+            Self::RetireAlreadyRequested(_) => {
+                "it waits on the person's answer; take another item from `ris ready`".into()
+            }
+            Self::NoRetireRequest(item) => format!("see what holds it: `ris show {item}`"),
+            Self::RetireRefuseIsForThePerson(item) => format!(
+                "leave it to the person, who retires {item} (`{}`) or refuses the request (`{}`)",
+                retire_answers::retire(item),
+                retire_answers::refuse(item)
+            ),
             Self::RetireNeedsReason => "say why with --reason \"<why>\"".into(),
-            Self::NothingToRetire => "name the items: `ris item retire I-n [I-m ...]`".into(),
+            Self::NothingToRetire => "give the items: `ris item retire I-n [I-m ...]`".into(),
             Self::RetireWaitedOn { item, waiting } => format!(
                 "retire {} in the same command as {item}, or leave {item} in the work",
                 join(waiting)
+            ),
+            Self::RetireWhileMerging(item) => format!(
+                "wait for the merge to end, which `ris status` shows, and run the command again \
+                 if {item} has not merged"
             ),
             Self::ReworksUnmerged(item) => format!(
                 "send the fault to {item}'s author as a finding (`ris send <author> --kind \
@@ -415,12 +484,17 @@ impl Refusal {
             ),
             Self::FindingNotReworked { message, item } => format!(
                 "give `--reworks {item}` where the item corrects {item}'s work, or \
-                 `--no-rework` where it names {message} and does not"
+                 `--no-rework` where it cites {message} and does not"
             ),
             Self::DependsOnRetired(item) => {
                 format!(
-                    "leave {item} out of --depends-on; `ris show {item}` says why it was retired"
+                    "leave {item} out of what the item depends on; `ris show {item}` says why \
+                     it was retired"
                 )
+            }
+            Self::AlreadyDependsOn(item) => format!("nothing to do; `ris show {item}`"),
+            Self::WouldWaitOnItself { on, .. } => {
+                format!("leave {on} out; `ris show {on}` lists what it depends on")
             }
             Self::NoFollowUp(d) => {
                 format!("nothing follows from {d} until the person takes it; `ris show {d}`")
@@ -431,14 +505,19 @@ impl Refusal {
             Self::FollowUpNotHeld(d) => {
                 format!("nothing to give back; take it with `ris decision follow {d}`")
             }
+            Self::FaultAboutItemNotHeld { .. } => {
+                "give --about the item you hold, which `ris inbox` lists, or leave it out where you \
+                 hold none"
+                    .into()
+            }
             Self::AlreadyFollowedUp(d) => format!(
                 "nothing to do; `ris show {d}` shows what follows from it, and a further item \
-                 names it with `ris item add --carries {d}`"
+                 cites it with `ris item add --carries {d}`"
             ),
             Self::FollowUpNeedsReason(_) => {
-                "name the items with --item, or say why none is needed with --none --reason \"<why>\"".into()
+                "give the items with --item, or say why none is needed with --none --reason \"<why>\"".into()
             }
-            Self::UnknownPhase(_) => "`ris report` names the phases".into(),
+            Self::UnknownPhase(_) => "`ris report` lists the phases".into(),
             Self::PhaseNotClosed(phase) => {
                 format!("record {phase}'s push once it is closed and pushed")
             }
@@ -538,7 +617,7 @@ impl Refusal {
             }
             Self::NoCaseToRead(d) => format!("{d} has no case to read yet"),
             Self::FailedReadingNamesNoPoint(d) => {
-                format!("the reading fails {d} and names no point it fails")
+                format!("the reading fails {d} and gives no point it fails")
             }
             Self::SeatPaused(seat) => format!("{seat} is paused by the person"),
             Self::MergeWaitsForUp { seat, item } => format!(
@@ -606,18 +685,40 @@ impl Refusal {
             Self::ReviewIsForThePerson => String::from("only the person reviews the phase"),
             Self::RetireIsForThePerson => String::from("only the person retires items"),
             Self::RetireNeedsReason => String::from("a retirement needs a reason"),
-            Self::NothingToRetire => String::from("no item named to retire"),
+            Self::NothingToRetire => String::from("no item given to retire"),
             Self::RetireWaitedOn { item, waiting } => {
                 format!("{} waits on {item}", join(waiting))
             }
+            Self::RetireWhileMerging(item) => {
+                format!("the merge of {item} is under way, so it is not retired now")
+            }
+            Self::RetireRequestIsForASeat(item) => {
+                format!("a request to retire {item} is a seat's, for the person to answer")
+            }
+            Self::RetireAlreadyRequested(item) => {
+                format!("{item} already has an open request to retire it")
+            }
+            Self::NoRetireRequest(item) => format!("no request to retire {item} is open"),
+            Self::RetireRefuseIsForThePerson(item) => {
+                format!("only the person answers a request to retire {item}")
+            }
             Self::DependsOnRetired(item) => {
                 format!("{item} is retired and will never merge")
+            }
+            Self::AlreadyDependsOn(item) => {
+                format!("{item} already depends on every item given")
+            }
+            Self::WouldWaitOnItself { item, on } if item == on => {
+                format!("{item} cannot depend on itself")
+            }
+            Self::WouldWaitOnItself { item, on } => {
+                format!("{on} waits on {item}, so {item} would wait on itself")
             }
             Self::ReworksUnmerged(item) => {
                 format!("{item} has not merged, so there is no merged work of it to correct")
             }
             Self::FindingNotReworked { message, item } => format!(
-                "the goal names {message}, a finding about {item}, which has merged, \
+                "the goal cites {message}, a finding about {item}, which has merged, \
                  and does not say whether the item corrects {item}'s work"
             ),
             Self::NoFollowUp(d) => {
@@ -627,11 +728,14 @@ impl Refusal {
                 format!("{holder} holds {decision}'s follow-up")
             }
             Self::FollowUpNotHeld(d) => format!("no one holds {d}'s follow-up"),
+            Self::FaultAboutItemNotHeld { item, seat } => {
+                format!("{item} is not an item {seat} holds, so a setup fault cannot be about it")
+            }
             Self::AlreadyFollowedUp(d) => {
                 format!("{d} is already followed up")
             }
             Self::FollowUpNeedsReason(d) => {
-                format!("{d}'s follow-up names no item and gives no reason")
+                format!("{d}'s follow-up cites no item and gives no reason")
             }
             Self::UnknownPhase(phase) => format!("no phase {phase}"),
             Self::PhaseNotClosed(phase) => {

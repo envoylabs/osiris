@@ -88,6 +88,7 @@
   #page .detail .goal { color: var(--text); }
   #page .seat .name { color: var(--text); font-weight: 600; }
   #page .seat .running { color: var(--added); }
+  #page .seat .pending { color: var(--modified); }
   #page .seat .stopped { color: var(--deleted); }
   #page .seat .stuck { color: var(--risk); }
   #page .seat .last { color: var(--faint); padding-left: 2ch; }
@@ -330,7 +331,7 @@
     return d;
   };
 
-  // An item named inside another's detail, as a row that opens on its
+  // An item cited inside another's detail, as a row that opens on its
   // own detail; an item the document does not list is its id alone.
   var itemRow = function (parent, doc, id, key) {
     var row = doc.items.filter(function (i) { return i.id === id; })[0];
@@ -422,6 +423,13 @@
       usual + alongside;
   };
 
+  // The state a seat's handed-over work is drawn in, from its stage,
+  // which `crate::status` works out from the work and the merge lock
+  // (`schema::WorkStage`): `pending` while its merge waits its turn in
+  // the line of merges or for the lock, `running` while its checks or
+  // its merge run.
+  var workState = function (w) { return w.stage === "merge_line" ? "pending" : "running"; };
+
   // A seat opened for its detail: why it is where it is and whether
   // anything starts it again, in the summary's words; when its latest
   // run began and ended; its closing message in full, marked as its own
@@ -501,10 +509,12 @@
           (a.last || "(nothing said yet)")));
       }
       // Where each item handed over stands is the status's words
-      // (`crate::status::stage_said`), with the check it runs beneath.
+      // (`crate::status::stage_said`), with the check it runs beneath,
+      // both drawn in the colour of its stage (`workState`).
       seat.work.forEach(function (w) {
-        add(r, el("div", "row work", w.item + " handed over: " + w.said));
-        if (w.check) { add(r, el("div", "row check", checkWords(w.check))); }
+        var state = workState(w);
+        add(r, el("div", "row work " + state, w.item + " handed over: " + w.said));
+        if (w.check) { add(r, el("div", "row check " + state, checkWords(w.check))); }
       });
       if (open) { add(r, seatDetail(doc, seat, key)); }
     });

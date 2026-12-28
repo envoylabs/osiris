@@ -60,6 +60,7 @@ fn log() -> Vec<ris_core::Event> {
         depends_on: vec![],
         carries: vec![],
         reworks: Rework::Unstated,
+        by: ris_core::ids::Actor::Person,
     }));
     commands
         .fold((Vec::new(), State::default()), |(log, state), c| {

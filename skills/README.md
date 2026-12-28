@@ -24,7 +24,7 @@ ris skill --install           # write what is missing or differs
 ris skill --install --check   # say what that would write, writing nothing
 ```
 
-Each tool's folder is the one its adapter names, under the home
+Each tool's folder is the one its adapter gives, under the home
 directory: `.claude/skills` for Claude Code, `.agents/skills` for the
 OpenAI agent CLI. A run replaces the folders of the shipped skills'
 names and leaves every other folder there alone. Run it again whenever
@@ -61,7 +61,7 @@ can follow it and find what it is for:
   agent choosing among skills reads.
 - Each step says what to read, what to look for, what counts as a
   finding, and what the report of one holds.
-- It names no tool, feature or model of one agent tool. It says what
+- It refers to no tool, feature or model of one agent tool. It says what
   to read and what to run, never which of a tool's own tools to do it
   with.
 - Its steps use only commands a seat's role allows: `ris`, and for a
@@ -75,8 +75,8 @@ can follow it and find what it is for:
 
 Tests keep the skills to this, and the skills and the seats' limits
 from drifting apart: each skill has its front matter; every `ris`
-command a skill names exists; every `ris` and `git` command a skill
-names is allowed to each role the skill is for, by the same list a
-seat of that role is started with; and a skill that names one of
+command a skill cites exists; every `ris` and `git` command a skill
+cites is allowed to each role the skill is for, by the same list a
+seat of that role is started with; and a skill that cites one of
 Claude Code's own tools, as its adapter lists them, fails
 (`crates/ris/src/tests/main.rs`, `crates/ris/src/tests/skills.rs`).

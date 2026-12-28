@@ -146,10 +146,11 @@ fn item_work(command: &Cmd) -> Option<&'static str> {
 }
 
 /// What an advisor may not do with `command`, or `None` when it may:
-/// read, add an item, send a message, raise a substantive decision,
-/// explain it and write it again when the person sends it back, follow a
-/// taken decision up, as anyone who may add an item
-/// may, record a phase's push, and run a tool that only reads. A mechanical decision is taken as it is raised, which is
+/// read, add an item, record what an item waits on, send a message,
+/// raise a substantive decision, explain it and write it again when the
+/// person sends it back, follow a taken decision up, as anyone who may
+/// add an item may, record a phase's push, and run a tool that only
+/// reads. A mechanical decision is taken as it is raised, which is
 /// deciding, so an advisor raises only substantive ones.
 fn advisor_forbids(command: &Cmd) -> Option<&'static str> {
     if let Some(what) = item_work(command) {
@@ -195,7 +196,11 @@ fn advisor_forbids(command: &Cmd) -> Option<&'static str> {
             action: SeatCmd::Fault { .. },
         }
         | Cmd::Item {
-            action: ItemCmd::Add(_) | ItemCmd::Phase { .. } | ItemCmd::Changed { .. },
+            action:
+                ItemCmd::Add(_)
+                | ItemCmd::Phase { .. }
+                | ItemCmd::Changed { .. }
+                | ItemCmd::Depend { .. },
         }
         | Cmd::Decision {
             action:
@@ -212,6 +217,9 @@ fn advisor_forbids(command: &Cmd) -> Option<&'static str> {
             .then_some("take a decision: raise it with --substantive, for the person to take"),
 
         Cmd::Decide { .. } => Some("take decisions"),
+        Cmd::Item {
+            action: ItemCmd::RetireRequest { .. },
+        } => Some("ask for an item's retirement: a writing seat or an auditor does"),
         Cmd::Release { .. } => Some("release items"),
         Cmd::Audit { item: Some(_), .. } => Some("record reviews"),
         Cmd::Audit { file: Some(_), .. } => Some("record risk judgements"),

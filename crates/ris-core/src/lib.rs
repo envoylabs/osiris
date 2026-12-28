@@ -10,12 +10,14 @@ pub mod event;
 pub mod ids;
 pub mod primitives;
 pub mod refusal;
+pub mod retire_answers;
 pub mod rules;
 pub mod standard;
 pub mod state;
 pub mod store;
 pub mod text;
 pub mod transitions;
+pub mod unknown;
 
 pub use command::{Choice, Command, Effect, apply, seal};
 pub use event::{Event, RawEvent, Salt, Structure, TextPart, upgrade, verify};

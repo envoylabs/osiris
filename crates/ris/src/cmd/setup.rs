@@ -57,7 +57,7 @@ pub(crate) fn worktree(p: &Project, seat: &str) -> Result<Output, CliError> {
 /// Create a writing seat's worktree where `worktrees` in the
 /// configuration puts it (by default beside the repository), on its own
 /// branch, with the rules imported. Its path. `l` is the log as the
-/// command read it, which names the phase's branch.
+/// command read it, which gives the phase's branch.
 pub(crate) fn make_worktree(p: &Project, l: &Loaded, seat: &str) -> Result<PathBuf, CliError> {
     if !p.config.agents.contains_key(seat) {
         return Err(CliError::UnknownAgent(seat.to_owned()));
@@ -73,9 +73,7 @@ pub(crate) fn make_worktree(p: &Project, l: &Loaded, seat: &str) -> Result<PathB
         let pattern = format!("/{}/", inside.to_string_lossy().replace('\\', "/"));
         ris::project::exclude_locally(&p.root, &[&pattern])?;
     }
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
+    ris::parent_dir::made(&path)?;
     let has_branch = branch_exists(&p.root, seat);
     let target = path.to_string_lossy().into_owned();
     // A new seat branch starts from the phase's work, not from whatever

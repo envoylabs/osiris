@@ -31,7 +31,7 @@ use crate::transitions::{
 /// is known of the name of each of `usage.models`, in its order. Built
 /// only by [`RunUsed::new`], from one list of each model's name with its
 /// tokens, so it holds exactly one name for each model, and the event
-/// recorded from it names no position past the models the run used.
+/// recorded from it gives no position past the models the run used.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunUsed {
     usage: RunUsage,
@@ -60,11 +60,11 @@ impl RunUsed {
 /// The name of one model a run used, as the run's output gives it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModelName {
-    /// The output names it, and the name passes the text checks.
+    /// The output gives it, and the name passes the text checks.
     Named(Text),
-    /// The output does not name it.
+    /// The output does not give it.
     NotGiven,
-    /// The output names it, and the text checks (the confidentiality
+    /// The output gives it, and the text checks (the confidentiality
     /// scan, a length limit) refuse the name, so it is not recorded.
     LeftOut,
 }
@@ -89,17 +89,17 @@ pub enum Checkpointed {
 /// What a new item says of the merged work it corrects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rework {
-    /// Nothing: refused where its goal names a finding about an item
+    /// Nothing: refused where its goal cites a finding about an item
     /// that has merged.
     Unstated,
     /// It corrects this item's merged work; the item must have merged.
     Of(ItemId),
-    /// It names a finding about merged work and corrects none of it.
+    /// It cites a finding about merged work and corrects none of it.
     Disclaimed,
 }
 
 impl Rework {
-    /// The item whose merged work it corrects, where it names one.
+    /// The item whose merged work it corrects, where it cites one.
     pub fn item(self) -> Option<ItemId> {
         match self {
             Self::Of(item) => Some(item),
@@ -142,7 +142,7 @@ pub enum Command {
         by: Actor,
         tip: Option<CommitHash>,
     },
-    /// Adds an item. With no phase open and no tag named it has no
+    /// Adds an item. With no phase open and no tag given it has no
     /// phase, which is the backlog; it is never refused for lack of an
     /// open phase.
     ItemAdd {
@@ -154,6 +154,9 @@ pub enum Command {
         carries: Vec<DecisionId>,
         /// What the item says of the merged work it corrects.
         reworks: Rework,
+        /// Who adds it: the person or a seat, or whoever ran the command
+        /// that adds it in its course.
+        by: Actor,
     },
     /// Take a queued decision's follow-up, so no one else queues work
     /// for it while it is held. A paused seat is refused.
@@ -168,7 +171,7 @@ pub enum Command {
         by: Actor,
     },
     /// Record what follows from a taken substantive decision: the items
-    /// that carry it out, or, with none named, that nothing is to be
+    /// that carry it out, or, with none given, that nothing is to be
     /// queued and `why`. Refused to anyone but the holder, or the
     /// person, while it is held.
     FollowUpRecord {
@@ -290,9 +293,9 @@ pub enum Command {
         reason: SupervisorEnd,
     },
     /// Record that a worker began the work of `by`'s `ris done` or `ris
-    /// merge` of `item`, as the process it named itself. An item the
-    /// log holds, in any state: the command the worker runs refuses
-    /// what it refuses.
+    /// merge` of `item`, as the process it identified itself as. An
+    /// item the log holds, in any state: the command the worker runs
+    /// refuses what it refuses.
     WorkBegin {
         item: ItemId,
         kind: WorkKind,
@@ -335,9 +338,12 @@ pub enum Command {
         by: AgentName,
         evidence: Vec<EvidenceId>,
     },
+    /// `item`'s merge put `commit` on the branch merges land on. `lines`
+    /// are the lines the commit changed, where the merge counted them.
     Merge {
         item: ItemId,
         commit: CommitHash,
+        lines: Option<crate::primitives::MergedLines>,
     },
     /// The seat that holds an item hands it over at `commit` (`ris
     /// done`), for ris to run its checks and then its merge with no
@@ -397,7 +403,7 @@ pub enum Command {
     /// paused seat, or one already running, is refused. The event's
     /// text records the runner, and the model and the reasoning level
     /// the run was given where it was given them.
-    /// `process` is the process that runs the agent, as it named
+    /// `process` is the process that runs the agent, as it identified
     /// itself. `at_reset` is true where the supervisor starts the seat
     /// because the time its previous stop recorded for its usage limit
     /// to reset has come. `held_back_until` is when the windows its seat
@@ -427,7 +433,8 @@ pub enum Command {
     /// the run stopped; the stop records the hold's beginning or end
     /// where it changes it (`HoldBegan`, `HoldEnded`). `unreachable` says
     /// that the run ended because its agent tool could not reach its
-    /// service.
+    /// service. `usage_limit` says whether the run ended on its tool's
+    /// usage limit: `None` where how it ended was not read.
     RunStop {
         seat: AgentName,
         actor: Actor,
@@ -437,14 +444,17 @@ pub enum Command {
         ended_at: Option<u64>,
         held_back_until: Option<u64>,
         unreachable: bool,
+        usage_limit: Option<bool>,
     },
     /// A seat reports a fault in its setup (a path it cannot write, a
     /// host it cannot reach, a command it may not run). Not a decision:
     /// nothing is chosen; the person fixes the configuration. Any
-    /// seat's, about itself only.
+    /// seat's, about itself only. `about` is the item the seat holds and
+    /// was working when it met the fault, where it holds one.
     SetupFault {
         seat: AgentName,
         what: Text,
+        about: Option<ItemId>,
     },
     /// Recording what became of the work `seat` left unfinished on
     /// `item` when its run ended on a usage limit: the checkpoint ris
@@ -587,6 +597,12 @@ pub enum Command {
     SkipReviews {
         kinds: Vec<ReviewKind>,
     },
+    /// The open phase is about to close, and the configuration asks of
+    /// it a review of each of `kinds`. The shell runs it only inside the
+    /// person's close, just before the close itself.
+    AskReviews {
+        kinds: Vec<ReviewKind>,
+    },
     /// Pause seats: each goes as far as `at` says, and its next claim or
     /// audit is refused until it is resumed. The person's only.
     Pause {
@@ -621,6 +637,24 @@ pub enum Command {
         reason: Text,
         actor: Actor,
     },
+    /// Ask the person to retire an item in which there is nothing left
+    /// to build, for `reason`, which says what merged work leaves
+    /// nothing; the item is set aside while the request stands. A seat's
+    /// only, of an item nobody else holds and that is not finished;
+    /// which seats may ask is the shell's to check.
+    RetireRequest {
+        item: ItemId,
+        reason: Text,
+        actor: Actor,
+    },
+    /// Refuse the open request to retire an item, for `reason`, which is
+    /// sent to the seat that asked; the item returns to ready when
+    /// nothing else holds it. The person's only.
+    RetireRefuse {
+        item: ItemId,
+        reason: Text,
+        actor: Actor,
+    },
     /// Bring an unstarted item from the backlog into the open phase.
     /// The person's only.
     BringIn {
@@ -636,6 +670,15 @@ pub enum Command {
         phase: Option<PhaseId>,
         actor: Actor,
     },
+    /// Record that an item nobody has finished waits on the items `on`,
+    /// beside those it already waits on: it is not offered for a claim
+    /// until each has merged. Refused where the item would then wait on
+    /// itself.
+    Depend {
+        item: ItemId,
+        on: Vec<ItemId>,
+        by: Actor,
+    },
 }
 
 /// Where a new item is tagged.
@@ -644,7 +687,7 @@ pub enum Tag {
     /// The open phase; none when no phase is open.
     #[default]
     Open,
-    /// A named phase: the open one, or a later one by number.
+    /// A given phase: the open one, or a later one by number.
     Phase(PhaseId),
     /// No phase: the backlog.
     None,
@@ -693,8 +736,11 @@ impl Command {
             Self::Audit { .. } => CommandKind::Audit,
             Self::Supersede { .. } => CommandKind::Supersede,
             Self::Retire { .. } => CommandKind::Retire,
+            Self::RetireRequest { .. } => CommandKind::RetireRequest,
+            Self::RetireRefuse { .. } => CommandKind::RetireRefuse,
             Self::BringIn { .. } => CommandKind::BringIn,
             Self::Tag { .. } => CommandKind::Tag,
+            Self::Depend { .. } => CommandKind::Depend,
             Self::RunStart { .. } => CommandKind::RunStart,
             Self::RunStop { .. } => CommandKind::RunStop,
             Self::SetupFault { .. } => CommandKind::SetupFault,
@@ -710,6 +756,7 @@ impl Command {
             Self::LeapNothingWrong { .. } => CommandKind::LeapNothingWrong,
             Self::RecordReview { .. } => CommandKind::RecordReview,
             Self::SkipReviews { .. } => CommandKind::SkipReviews,
+            Self::AskReviews { .. } => CommandKind::AskReviews,
             Self::RaiseAction { .. } => CommandKind::RaiseAction,
             Self::ActionDone { .. } => CommandKind::ActionDone,
             Self::SetActionCheck { .. } => CommandKind::SetActionCheck,
@@ -909,8 +956,10 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             tag,
             carries,
             reworks,
+            by,
         } => item_add(
             state,
+            by,
             goal,
             Links {
                 checks,
@@ -1152,11 +1201,17 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             })])
         }
 
-        Command::Merge { item, commit } => {
+        Command::Merge {
+            item,
+            commit,
+            lines,
+        } => {
             item_move(state, *item, kind)?;
             Ok(vec![Effect::new(Structure::ItemMerged {
                 item: *item,
                 commit: commit.clone(),
+                lines_added: lines.map(|l| l.added),
+                lines_removed: lines.map(|l| l.removed),
             })])
         }
 
@@ -1208,6 +1263,7 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             ended_at,
             held_back_until,
             unreachable,
+            usage_limit,
         } => run_stop(
             state,
             seat,
@@ -1220,13 +1276,21 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
                 ended_at: *ended_at,
                 held_back_until: *held_back_until,
                 unreachable: *unreachable,
+                usage_limit: *usage_limit,
             },
             *held_back_until,
         ),
 
-        Command::SetupFault { seat, what } => Ok(vec![
-            Effect::new(Structure::SetupFault { seat: seat.clone() }).with("what", what),
-        ]),
+        Command::SetupFault { seat, what, about } => {
+            about.map_or(Ok(()), |item| fault_about(state, seat, item))?;
+            Ok(vec![
+                Effect::new(Structure::SetupFault {
+                    seat: seat.clone(),
+                    about: *about,
+                })
+                .with("what", what),
+            ])
+        }
 
         Command::Checkpoint {
             item,
@@ -1330,7 +1394,8 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
                 about: *about,
                 item: state.next_item_id(),
             });
-            finding_item(state, *phase, *about, goal, checks, finding)
+            let by = Actor::Agent(by.clone());
+            finding_item(state, &by, *phase, *about, goal, checks, finding)
         }
         Command::LeapDraw {
             by,
@@ -1366,7 +1431,7 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
                 about: *about,
                 item: state.next_item_id(),
             });
-            finding_item(state, *phase, *about, goal, checks, finding)
+            finding_item(state, by, *phase, *about, goal, checks, finding)
         }
         Command::LeapNothingWrong {
             by,
@@ -1419,6 +1484,14 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
                 .collect())
         }
 
+        Command::AskReviews { kinds } => {
+            let phase = state.require_open_phase()?.id;
+            Ok(vec![Effect::new(Structure::ReviewsAsked {
+                phase,
+                kinds: kinds.clone(),
+            })])
+        }
+
         Command::RaiseAction {
             by,
             what,
@@ -1469,6 +1542,16 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             reason,
             actor,
         } => retire(state, kind, items, reason, actor),
+        Command::RetireRequest {
+            item,
+            reason,
+            actor,
+        } => retire_request(state, kind, *item, reason, actor),
+        Command::RetireRefuse {
+            item,
+            reason,
+            actor,
+        } => retire_refuse(state, kind, *item, reason, actor),
 
         Command::BringIn { item, actor } => {
             if *actor != Actor::Person {
@@ -1487,6 +1570,7 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
         }
 
         Command::Tag { item, phase, actor } => tag(state, kind, *item, *phase, actor),
+        Command::Depend { item, on, by } => depend(state, kind, *item, on, by),
 
         Command::MessageSend {
             from,
@@ -1603,6 +1687,17 @@ fn phase_pushed(
     })])
 }
 
+/// An item may wait on `on`: it exists, and the item that stands for it
+/// is not retired. A retired item never merges, so depending on it
+/// would wait for ever.
+fn require_dependency(state: &State, on: ItemId) -> Result<(), Refusal> {
+    let dep = require_item(state, on)?;
+    match state.items[&state.current(dep.id)].state {
+        ItemState::Retired { .. } => Err(Refusal::DependsOnRetired(on)),
+        _ => Ok(()),
+    }
+}
+
 /// What a new item is linked to: its checks, the items it waits on,
 /// the decisions it carries out and the merged work it corrects.
 struct Links<'a> {
@@ -1612,7 +1707,15 @@ struct Links<'a> {
     reworks: Rework,
 }
 
-fn item_add(state: &State, goal: &Text, links: Links, tag: &Tag) -> Result<Vec<Effect>, Refusal> {
+/// The events that add an item with `goal` and `links`, tagged as `tag`
+/// says, by `by`.
+fn item_add(
+    state: &State,
+    by: &Actor,
+    goal: &Text,
+    links: Links,
+    tag: &Tag,
+) -> Result<Vec<Effect>, Refusal> {
     let Links {
         checks,
         depends_on,
@@ -1632,11 +1735,7 @@ fn item_add(state: &State, goal: &Text, links: Links, tag: &Tag) -> Result<Vec<E
         Tag::Phase(p) => return Err(Refusal::PhaseIsClosed(*p)),
     };
     for d in depends_on {
-        let dep = require_item(state, *d)?;
-        // A retired item never merges: depending on it would wait for ever.
-        if let ItemState::Retired { .. } = state.items[&state.current(dep.id)].state {
-            return Err(Refusal::DependsOnRetired(*d));
-        }
+        require_dependency(state, *d)?;
     }
     if let Some(r) = reworks.item() {
         let reworked = require_item(state, r)?;
@@ -1659,6 +1758,7 @@ fn item_add(state: &State, goal: &Text, links: Links, tag: &Tag) -> Result<Vec<E
         checks: checks.to_vec(),
         depends_on: depends_on.to_vec(),
         reworks: reworks.item(),
+        by: Some(by.clone()),
     })
     .with("goal", goal);
     let scoped = (to != open).then(|| {
@@ -1680,8 +1780,8 @@ fn item_add(state: &State, goal: &Text, links: Links, tag: &Tag) -> Result<Vec<E
         .collect())
 }
 
-/// The first message `goal` names that is a finding about an item that
-/// has merged, with that item. It goes by the ids the goal names and
+/// The first message `goal` cites that is a finding about an item that
+/// has merged, with that item. It goes by the ids the goal cites and
 /// what the log holds for each, and by none of the goal's other words.
 fn finding_about_merged(state: &State, goal: &Text) -> Option<(MessageId, ItemId)> {
     named_in::<MessageId>(goal.as_str()).find_map(|id| {
@@ -1851,6 +1951,22 @@ fn worded(effect: Effect, question: &Text, options: &[Text]) -> Effect {
         })
 }
 
+/// A setup fault of `seat` may be about `item` only where the item is
+/// one the seat has in hand (`State::in_hand`): its merge is what ends
+/// the fault, so an item another seat carries would end it on that
+/// seat's work.
+fn fault_about(state: &State, seat: &AgentName, item: ItemId) -> Result<(), Refusal> {
+    require_item(state, item)?;
+    if state.in_hand(seat).any(|i| i.id == item) {
+        Ok(())
+    } else {
+        Err(Refusal::FaultAboutItemNotHeld {
+            item,
+            seat: seat.clone(),
+        })
+    }
+}
+
 /// The points of the standard that a question and its options fail.
 fn wording_faults(question: &Text, options: &[Text]) -> Vec<Fault> {
     let options: Vec<&str> = options.iter().map(Text::as_str).collect();
@@ -1892,7 +2008,7 @@ fn explain(
 }
 
 /// The `DecisionExplained` that gives `decision`, with `options`
-/// options, the case `case`; refused where a point names no option, or
+/// options, the case `case`; refused where a point cites no option, or
 /// the case is thin.
 fn case_effect(
     decision: DecisionId,
@@ -2274,7 +2390,7 @@ fn audit(
     })])
 }
 
-/// A run's start, naming the items its seat holds as it starts and the
+/// A run's start, listing the items its seat holds as it starts and the
 /// `process` that runs it, its text the runner and each of `given` (the
 /// model and the reasoning level) that the run was given. What the start
 /// changes of its seat's hold ([`hold_moved`]) the caller adds after it.
@@ -2328,7 +2444,7 @@ fn hold_moved(state: &State, seat: &AgentName, held_back_until: Option<u64>) -> 
 }
 
 /// A run's stop, and what it used where its output reports any: the
-/// use as an event of its own beside the stop, naming the run by the
+/// use as an event of its own beside the stop, citing the run by the
 /// event that started it, with each model's name in its text and the
 /// position of each name left out in its `left_out`. `stopped` is the
 /// stop's event, with what the command gave of it kept as given, and
@@ -2433,12 +2549,13 @@ fn check_leap(state: &State, by: &Actor, phase: PhaseId, draw: u64) -> Result<()
 /// The item a finding at a drawn place adds, followed by `finding`,
 /// the event that records where it came from. A finding `about` an item
 /// of `phase` goes into that phase, and one about none to the backlog.
-/// It reworks the item `about` names where that item has merged, and
+/// It reworks the item `about` cites where that item has merged, and
 /// nothing else: a finding its text cites is what it was read against,
 /// not work it corrects, and neither `ris audit` nor `ris leap` has a
 /// --reworks or --no-rework to say otherwise.
 fn finding_item(
     state: &State,
+    by: &Actor,
     phase: PhaseId,
     about: Option<ItemId>,
     goal: &Text,
@@ -2466,7 +2583,7 @@ fn finding_item(
             .filter(|id| matches!(state.items[id].state, ItemState::Merged { .. }))
             .map_or(Rework::Disclaimed, Rework::Of),
     };
-    Ok(item_add(state, goal, links, &tag)?
+    Ok(item_add(state, by, goal, links, &tag)?
         .into_iter()
         .chain([finding])
         .collect())
@@ -2525,19 +2642,29 @@ fn raise_action(
     })
     .with("what", what)
     .with("done_when", done_when);
-    let blocked = blocks.iter().map(|item| {
-        let before: &[Blocker] = match &state.items[item].state {
-            ItemState::Blocked { on } => on,
-            _ => &[],
-        };
-        let on = before
-            .iter()
-            .cloned()
-            .chain(std::iter::once(Blocker::Action(action)))
-            .collect();
-        Effect::new(Structure::ItemBlocked { item: *item, on })
-    });
+    let blocked = blocks
+        .iter()
+        .map(|item| set_aside_on(state, *item, Blocker::Action(action)));
     Ok(std::iter::once(raised).chain(blocked).collect())
+}
+
+/// `item` set aside on `blocker` as well as on what it is set aside on
+/// already, if anything.
+fn set_aside_on(state: &State, item: ItemId, blocker: Blocker) -> Effect {
+    let on = blockers(state, item)
+        .iter()
+        .cloned()
+        .chain(std::iter::once(blocker))
+        .collect();
+    Effect::new(Structure::ItemBlocked { item, on })
+}
+
+/// What `item` is set aside on: nothing unless it is blocked.
+fn blockers(state: &State, item: ItemId) -> &[Blocker] {
+    match &state.items[&item].state {
+        ItemState::Blocked { on } => on,
+        _ => &[],
+    }
 }
 
 fn action_done(
@@ -2598,19 +2725,20 @@ fn retire(
     if *actor != Actor::Person {
         return Err(Refusal::RetireIsForThePerson);
     }
-    if reason.as_str().trim().is_empty() {
-        return Err(Refusal::RetireNeedsReason);
-    }
-    // Each item once, in the order named.
+    require_reason(reason)?;
+    // Each item once, in the order given.
     let named: Vec<ItemId> = items.iter().copied().unique().collect();
     if named.is_empty() {
         return Err(Refusal::NothingToRetire);
     }
     for item in &named {
         item_move(state, *item, kind)?;
+        if state.merging.contains(item) {
+            return Err(Refusal::RetireWhileMerging(*item));
+        }
     }
-    // An item still in the work that waits on one named here would wait
-    // for ever: refuse, unless it is named too.
+    // An item still in the work that waits on one given here would wait
+    // for ever: refuse, unless it is given too.
     for item in &named {
         let waiting = waiting_on_retired(state, *item, &named);
         if !waiting.is_empty() {
@@ -2623,6 +2751,85 @@ fn retire(
     Ok(vec![
         Effect::new(Structure::ItemsRetired { items: named }).with("reason", reason),
     ])
+}
+
+/// A seat asks the person to retire `item`, which it found nothing left
+/// to build in: one that is not finished, that no other seat holds and
+/// that has no request open. It is set aside on the request beside what
+/// it is set aside on already; one the seat held, it gives up.
+fn retire_request(
+    state: &State,
+    kind: CommandKind,
+    item: ItemId,
+    reason: &Text,
+    actor: &Actor,
+) -> Result<Vec<Effect>, Refusal> {
+    let Actor::Agent(by) = actor else {
+        return Err(Refusal::RetireRequestIsForASeat(item));
+    };
+    require_active_seat(state, by)?;
+    item_move(state, item, kind)?;
+    require_claimant(state, item, actor)?;
+    require_reason(reason)?;
+    if require_item(state, item)?.retire_request.is_some() {
+        return Err(Refusal::RetireAlreadyRequested(item));
+    }
+    Ok(vec![
+        Effect::new(Structure::RetireRequested {
+            item,
+            by: by.clone(),
+        })
+        .with("reason", reason),
+        set_aside_on(state, item, Blocker::RetireRequest),
+    ])
+}
+
+/// The person refuses the open request to retire `item`, and `reason`
+/// goes to the seat that asked as a handoff about the item. The item
+/// returns to ready when nothing else holds it.
+fn retire_refuse(
+    state: &State,
+    kind: CommandKind,
+    item: ItemId,
+    reason: &Text,
+    actor: &Actor,
+) -> Result<Vec<Effect>, Refusal> {
+    if *actor != Actor::Person {
+        return Err(Refusal::RetireRefuseIsForThePerson(item));
+    }
+    let Some(request) = &require_item(state, item)?.retire_request else {
+        return Err(Refusal::NoRetireRequest(item));
+    };
+    item_move(state, item, kind)?;
+    require_reason(reason)?;
+    let message = state.next_message_id();
+    let held = blockers(state, item)
+        .iter()
+        .any(|b| *b != Blocker::RetireRequest);
+    let ready = (!held).then_some(Effect::new(Structure::ItemReady { item, by: None }));
+    Ok([
+        Effect::new(Structure::RetireRefused { item, message }),
+        Effect::new(Structure::MessageSent {
+            message,
+            from: actor.clone(),
+            to: request.by.clone(),
+            kind: MessageKind::Handoff,
+            about: Some(item),
+        })
+        .with("body", reason),
+    ]
+    .into_iter()
+    .chain(ready)
+    .collect())
+}
+
+/// A retire, a request to retire and its refusal each give a reason:
+/// one with nothing but space in it is refused.
+fn require_reason(reason: &Text) -> Result<(), Refusal> {
+    if reason.as_str().trim().is_empty() {
+        return Err(Refusal::RetireNeedsReason);
+    }
+    Ok(())
 }
 
 /// The items still in the work, other than those `named`, that depend
@@ -2668,6 +2875,39 @@ fn tag(
     })])
 }
 
+fn depend(
+    state: &State,
+    kind: CommandKind,
+    item: ItemId,
+    on: &[ItemId],
+    by: &Actor,
+) -> Result<Vec<Effect>, Refusal> {
+    item_move(state, item, kind)?;
+    // Each item once, in the order given, without those it waits on
+    // already.
+    let held = &state.items[&item].depends_on;
+    let added: Vec<ItemId> = on
+        .iter()
+        .copied()
+        .unique()
+        .filter(|d| !held.contains(d))
+        .collect();
+    if added.is_empty() {
+        return Err(Refusal::AlreadyDependsOn(item));
+    }
+    for d in &added {
+        require_dependency(state, *d)?;
+        if state.waits_on(*d, item) {
+            return Err(Refusal::WouldWaitOnItself { item, on: *d });
+        }
+    }
+    Ok(vec![Effect::new(Structure::ItemDependencyAdded {
+        item,
+        depends_on: added,
+        by: by.clone(),
+    })])
+}
+
 fn message_send(
     state: &State,
     from: &Actor,
@@ -2698,7 +2938,7 @@ fn message_send(
 
 /// Only the agent holding a claimed item may act on it as its author.
 fn require_claimant(state: &State, item: ItemId, actor: &Actor) -> Result<(), Refusal> {
-    if let ItemState::Claimed { agent } = &state.items[&item].state
+    if let Some(agent) = state.items[&item].state.claimant()
         && *actor != Actor::Agent(agent.clone())
     {
         return Err(Refusal::NotTheClaimant {

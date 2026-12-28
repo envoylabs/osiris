@@ -1,5 +1,5 @@
 //! What a test that waits for a seat's run to stop prints when the wait
-//! runs out: where the run stood, so that a failure names where the run
+//! runs out: where the run stood, so that a failure says where the run
 //! stuck instead of only that it did not stop.
 
 use std::fs;
@@ -9,7 +9,7 @@ use std::path::Path;
 const RUN_TAIL: usize = 20;
 
 /// Wait until `done` holds, or fail once [`super::DEADLINE`] has passed
-/// naming `what` and describing the run of each of `seats` in the
+/// giving `what` and describing the run of each of `seats` in the
 /// project at `root` ([`run_described`]).
 pub fn until_seats(root: &Path, seats: &[&str], what: &str, done: impl FnMut() -> bool) {
     super::until_within(super::DEADLINE, done, || {

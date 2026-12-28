@@ -150,7 +150,7 @@ fn the_scan_finds_an_inline_module_and_passes_a_declared_one() {
     let one_line_declared = format!("{attr} mod tests;\nmod other {{}}\n");
     assert!(inline_test_modules(&one_line_declared).is_empty());
 
-    // Under a condition that names test among others, with a
+    // Under a condition that lists test among others, with a
     // visibility, and past a comment and another attribute.
     let cfg = |predicate: &str| format!("#[{}({predicate})]", "cfg");
     let all = format!(
@@ -170,7 +170,7 @@ fn the_scan_finds_an_inline_module_and_passes_a_declared_one() {
     assert!(inline_test_modules(&all_declared).is_empty());
 
     // A condition that does not hold under test is not a test module:
-    // the opposite of test, and a feature that is only named so.
+    // the opposite of test, and a feature that is only called so.
     let not = format!("{}\nmod real {{\n}}\n", cfg("not(test)"));
     assert!(inline_test_modules(&not).is_empty());
     let nested_not = format!(

@@ -9,8 +9,8 @@ pub fn dir() -> Option<PathBuf> {
     named(std::env::var_os("HOME"))
 }
 
-/// The home directory that `HOME`'s value names: `None` where it is
-/// unset, and where it is set to nothing, which names no directory.
+/// The home directory that `HOME`'s value gives: `None` where it is
+/// unset, and where it is set to nothing, which gives no directory.
 fn named(value: Option<std::ffi::OsString>) -> Option<PathBuf> {
     value.filter(|h| !h.is_empty()).map(PathBuf::from)
 }
@@ -31,7 +31,7 @@ pub fn expanded(path: &str, home: Option<&Path>) -> PathBuf {
     under(path, home).unwrap_or_else(|| PathBuf::from(path))
 }
 
-/// `path`, which names a directory, written out as [`under`] does, with
+/// `path`, which gives a directory, written out as [`under`] does, with
 /// a bare `~` being the home directory itself.
 pub fn at_or_under(path: &str, home: Option<&Path>) -> Option<PathBuf> {
     match path {

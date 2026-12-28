@@ -114,7 +114,7 @@ fn the_commands_a_text_names_are_its_spans_and_its_fenced_lines() {
     assert!(commands_named("no command here", "git").is_empty());
 }
 
-/// A skill names no tool of one agent tool, so that a seat on any tool
+/// A skill gives no tool of one agent tool, so that a seat on any tool
 /// can follow it: Claude Code's own, as its adapter lists them.
 #[test]
 fn no_shipped_skill_names_a_tool_of_one_agent_tool() {
@@ -143,7 +143,7 @@ fn a_tool_is_named_as_a_span_or_before_the_word_tool() {
     assert!(tools_named("Read the diff. Write the report with `ris send`.", &tools).is_empty());
 }
 
-/// The auditor's rules name the three reviews osiris ships, and say
+/// The auditor's rules list the three reviews osiris ships, and say
 /// where a finding goes and what it never holds.
 #[test]
 fn the_auditor_s_rules_name_the_three_reviews() {
@@ -172,7 +172,7 @@ fn the_auditor_s_rules_name_the_three_reviews() {
 }
 
 /// The rules tell a writing seat that it may run the simplify pass over
-/// its own change before `ris done`, and name the skill.
+/// its own change before `ris done`, and cite the skill.
 #[test]
 fn the_rules_name_the_simplify_pass_for_a_writing_seat() {
     let said = crate::project::RULES
@@ -254,7 +254,7 @@ fn onboarding_asks_for_constraints_before_reading_the_project() {
 
 /// The approved constraints go into the source a rules file is rendered
 /// from, never into the rendered file, which its next render overwrites:
-/// the step that records them names the local source, and not the
+/// the step that records them gives the local source, and not the
 /// local rendered file, as the place they go.
 #[test]
 fn onboarding_records_constraints_in_the_rules_source_not_the_rendered_file() {
@@ -299,7 +299,7 @@ fn verdict(role: crate::config::Role, command: &str) -> crate::hook::Verdict {
     )
 }
 
-/// Every `ris` and `git` command a skill names is allowed to each role
+/// Every `ris` and `git` command a skill gives is allowed to each role
 /// the skill is for, by the hook that holds a seat to its role.
 #[test]
 fn a_skill_names_only_commands_its_roles_may_run() {
@@ -314,7 +314,7 @@ fn a_skill_names_only_commands_its_roles_may_run() {
                 assert_eq!(
                     verdict(*role, command),
                     crate::hook::Verdict::Allowed,
-                    "{} names `{command}`, which a {} seat may not run",
+                    "{} gives `{command}`, which a {} seat may not run",
                     skill.name,
                     role.as_str()
                 );
@@ -365,7 +365,7 @@ fn the_three_reviews_are_for_writing_seats_and_auditors() {
 
 /// The skill on writing a decision, as shipped.
 fn decide() -> &'static Skill {
-    named(ris_core::standard::SKILL).expect("the skill the core's refusal names is shipped")
+    named(ris_core::standard::SKILL).expect("the skill the core's refusal cites is shipped")
 }
 
 /// The checklist of the skill states each point a program checks in

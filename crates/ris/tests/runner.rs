@@ -307,10 +307,10 @@ fn a_seats_commands_are_its_own_in_a_shell_that_says_it_is_the_person() {
     assert!(!log.contains("phase_closed"), "{log}");
 }
 
-/// `ris status` names each seat's runner and the model its binding asks
-/// for, or the tool's default; `ris logs` names the model a run's output
+/// `ris status` gives each seat's runner and the model its binding asks
+/// for, or the tool's default; `ris logs` gives the model a run's output
 /// says it used at the top of the run, beside what the binding asked
-/// for, and a run whose output names none has no such line. The
+/// for, and a run whose output gives none has no such line. The
 /// stand-in prints lines of the shape Claude Code writes.
 #[test]
 fn status_names_each_seats_model_and_logs_the_one_a_run_used() {
@@ -361,7 +361,7 @@ fn status_names_each_seats_model_and_logs_the_one_a_run_used() {
     assert_eq!(seat("kite")["runner"], "claude");
     assert_eq!(seat("kite")["reasoning"], "medium");
 
-    // A run names the model it used, first, beside what was asked for.
+    // A run gives the model it used, first, beside what was asked for.
     // Its record says the level it was given.
     r(&["seat", "start", "wren"]);
     r(&["seat", "start", "kite"]);
@@ -386,14 +386,14 @@ fn status_names_each_seats_model_and_logs_the_one_a_run_used() {
     let shown = r(&["logs", "kite"]);
     assert_eq!(
         shown.lines().next(),
-        Some("model: claude-fable-5-2 (the tool's default: its binding names none)"),
+        Some("model: claude-fable-5-2 (the tool's default: its binding gives none)"),
         "{shown}"
     );
     // The model line's words are `runner::model_line`'s and the lines of
     // every seat's output, each with its seat in front, `ris logs`'s
     // (tests/up.rs, `every_seat_is_watched_in_one_stream_and_a_quiet_one_is_marked`).
 
-    // A run whose output names no model starts with what it said.
+    // A run whose output gives no model starts with what it said.
     agent(false);
     r(&["seat", "start", "wren"]);
     let shown = r(&["logs", "wren"]);
@@ -554,7 +554,7 @@ fn a_run_started_holding_an_item_gives_it_the_runs_tokens_with_no_claim() {
     assert_eq!(shares[0]["to"], serde_json::json!({"item": "I-1"}));
     assert_eq!(shares[0]["models"][0]["output"], 40);
 
-    // wren holds nothing: its start names nothing, and its run's tokens
+    // wren holds nothing: its start cites nothing, and its run's tokens
     // are overhead.
     p.ris(&["seat", "start", "wren"]);
     let started = &p.events("run_started")[1];

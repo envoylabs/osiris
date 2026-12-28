@@ -12,7 +12,7 @@
 use std::collections::BTreeSet;
 
 use ris_core::ids::{ItemId, PhaseId};
-use ris_core::primitives::{ItemState, ReviewKind};
+use ris_core::primitives::{ItemState, PhaseState, ReviewKind};
 
 use crate::config::{Config, Role};
 use crate::git::short;
@@ -30,7 +30,7 @@ pub fn skill(kind: ReviewKind) -> &'static str {
     }
 }
 
-/// The kind in words, as a line of output names it.
+/// The kind in words, as a line of output calls it.
 pub fn said(kind: ReviewKind) -> &'static str {
     match kind {
         ReviewKind::Code => "code review",
@@ -64,21 +64,33 @@ pub fn skipped(all: bool, each: [bool; 3]) -> Vec<ReviewKind> {
         .collect()
 }
 
-/// The kinds the close of `phase` still asks for: those with no review
-/// recorded that `skip` does not hold.
-pub fn asked(l: &Loaded, phase: PhaseId, skip: &[ReviewKind]) -> Vec<ReviewKind> {
+/// The kinds the project asks for ([`Loaded::reviews`]) that `phase` has
+/// no review recorded for, in the order of [`ReviewKind::ALL`]. A kind
+/// the configuration turns off is never missing. Every place that asks
+/// which reviews a phase still wants asks it here.
+pub fn missing(l: &Loaded, phase: PhaseId) -> Vec<ReviewKind> {
+    let asked = asked_by_configuration(l);
     l.state
         .reviews_missing(phase)
+        .into_iter()
+        .filter(|kind| asked.contains(kind))
+        .collect()
+}
+
+/// The kinds the close of `phase` still asks for: those missing
+/// ([`missing`]) that `skip` does not hold.
+pub fn asked(l: &Loaded, phase: PhaseId, skip: &[ReviewKind]) -> Vec<ReviewKind> {
+    missing(l, phase)
         .into_iter()
         .filter(|kind| !skip.contains(kind))
         .collect()
 }
 
-/// The kinds a close given `skip` goes without: those skipped that have
-/// no review recorded. A kind that was done is not recorded as skipped.
+/// The kinds a close given `skip` goes without: those skipped that are
+/// missing. A kind that was done, or that the configuration turns off,
+/// is not recorded as skipped.
 pub fn gone_without(l: &Loaded, phase: PhaseId, skip: &[ReviewKind]) -> Vec<ReviewKind> {
-    l.state
-        .reviews_missing(phase)
+    missing(l, phase)
         .into_iter()
         .filter(|kind| skip.contains(kind))
         .collect()
@@ -88,7 +100,7 @@ pub fn gone_without(l: &Loaded, phase: PhaseId, skip: &[ReviewKind]) -> Vec<Revi
 /// without, recorded with it, or its refusal while a kind with no
 /// review recorded is not skipped. `skip` is the kinds its flags skip,
 /// `skip_spot` whether `--skip-spot-check` was given, and `auditors` the
-/// project's auditor seats, which the refusal names. The spot check is
+/// project's auditor seats, which the refusal lists. The spot check is
 /// asked for while it is due ([`Loaded::spot_check_due`]); a kind that
 /// was done is never recorded as skipped.
 pub fn for_close(
@@ -125,8 +137,8 @@ pub fn closed_without(kinds: &[ReviewKind]) -> String {
     )
 }
 
-/// The kinds an auditor has to do now: those the open phase has no
-/// review recorded for, once every item of the phase has merged. Empty
+/// The kinds an auditor has to do now: those the open phase is missing
+/// ([`missing`]), once every item of the phase has merged. Empty
 /// before then, with no phase open, and for a phase with no items. An
 /// item added afterwards, such as one a review raised, does not bring a
 /// recorded kind back.
@@ -144,7 +156,7 @@ pub fn due(l: &Loaded) -> Vec<ReviewKind> {
         .collect();
     let all_merged = !live.is_empty() && live.iter().all(|s| matches!(s, ItemState::Merged { .. }));
     if all_merged {
-        l.state.reviews_missing(phase)
+        missing(l, phase)
     } else {
         Vec::new()
     }
@@ -228,6 +240,46 @@ fn standing_of(l: &Loaded, phase: PhaseId, kind: ReviewKind) -> schema::KindRevi
         tip: done.and_then(|r| r.tip.as_ref().map(|c| c.0.clone())),
         merged_since: done.map(|r| r.merged_since),
         skipped: skipped.is_some_and(|s| s.contains(&kind)),
+        off: !asked_of(l, phase).contains(&kind),
+        off_from: off_from(l, phase),
+    }
+}
+
+/// The kinds the project's configuration, as it was read, asks of a
+/// phase: each of the three reviews `reviews` holds, in the order of
+/// [`ReviewKind::ALL`], then the spot check unless `[spot_check] scope`
+/// is `off`. A kind left out is turned off. What a close records with
+/// [`ris_core::command::Command::AskReviews`].
+pub fn asked_by_configuration(l: &Loaded) -> Vec<ReviewKind> {
+    ReviewKind::ALL
+        .into_iter()
+        .filter(|kind| l.reviews.contains(kind))
+        .chain((l.spot_scope != crate::config::SpotScope::Off).then_some(ReviewKind::SpotCheck))
+        .collect()
+}
+
+/// The kinds asked of `phase`: those its close recorded, or, where it
+/// recorded none, those the configuration asks for now
+/// ([`asked_by_configuration`]).
+fn asked_of(l: &Loaded, phase: PhaseId) -> Vec<ReviewKind> {
+    l.state
+        .asked_reviews
+        .get(&phase)
+        .cloned()
+        .unwrap_or_else(|| asked_by_configuration(l))
+}
+
+/// Where [`asked_of`] reads the kinds asked of `phase` from.
+fn off_from(l: &Loaded, phase: PhaseId) -> schema::OffFrom {
+    let closed = l
+        .state
+        .phases
+        .get(&phase)
+        .is_some_and(|p| matches!(p.state, PhaseState::Closed { .. }));
+    match (l.state.asked_reviews.contains_key(&phase), closed) {
+        (true, _) => schema::OffFrom::Close,
+        (false, false) => schema::OffFrom::Configuration,
+        (false, true) => schema::OffFrom::ConfigurationAfterClose,
     }
 }
 
@@ -290,7 +342,8 @@ pub fn block(standing: &[schema::KindReview], raised: &[schema::RaisedByReview])
 }
 
 /// One line for each kind: done, by whom and where, and how many items
-/// have merged since; or missing.
+/// have merged since; skipped at the close; turned off in the
+/// configuration; or not done.
 pub fn lines(standing: &[schema::KindReview]) -> Vec<String> {
     standing
         .iter()
@@ -309,10 +362,22 @@ pub fn lines(standing: &[schema::KindReview]) -> Vec<String> {
                     format!("{name}: done by {seat}{at}{since}")
                 }
                 _ if r.skipped => format!("{name}: skipped at the close"),
+                _ if r.off => format!("{name}: {}", turned_off(r.off_from)),
                 _ => format!("{name}: not done"),
             }
         })
         .collect()
+}
+
+/// How a kind turned off is said, by where that was read from.
+fn turned_off(from: schema::OffFrom) -> &'static str {
+    match from {
+        schema::OffFrom::Close => "turned off in the configuration at the close",
+        schema::OffFrom::Configuration => "turned off in the configuration",
+        schema::OffFrom::ConfigurationAfterClose => {
+            "turned off in the configuration as it reads now; the close recorded none"
+        }
+    }
 }
 
 /// The one line `ris summary` and `ris status` give for the open phase:

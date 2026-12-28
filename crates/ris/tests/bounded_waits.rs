@@ -1,7 +1,7 @@
 //! Every wait in a test is bounded. A test that waits on a process it
 //! started does so through the shared helper (`common::Run`,
 //! `common::finish`, `common::exited`, `common::stop`), which fails at
-//! the tests' deadline naming the command and what it printed, and
+//! the tests' deadline giving the command and what it printed, and
 //! stops it with everything it started. The helper is tested here with
 //! stand-in programs, and the test sources are read for a wait on a
 //! child process made outside it.
@@ -150,7 +150,7 @@ const UNBOUNDED: [&str; 4] = ["output", "status", "wait", "wait_with_output"];
 /// `Child` given the receiver (`Child::wait(&mut child)`). Text inside
 /// a string or a comment is not code and is not read. A method of
 /// another type with one of these names is read as a wait all the
-/// same; such a call is written in the path form, with its type named
+/// same; such a call is written in the path form, with its type given
 /// (`Barrier::wait(&b)`).
 fn unbounded_waits(source: &str) -> Vec<usize> {
     common::calls(source)
@@ -160,7 +160,7 @@ fn unbounded_waits(source: &str) -> Vec<usize> {
         .collect()
 }
 
-/// Whether `call` is one [`unbounded_waits`] names.
+/// Whether `call` is one [`unbounded_waits`] lists.
 fn waits(call: &common::Call) -> bool {
     UNBOUNDED.contains(&call.name.as_str())
         && match &call.called {

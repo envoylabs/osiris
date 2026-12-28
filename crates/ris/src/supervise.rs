@@ -93,7 +93,7 @@ use std::time::Duration;
 use ris_core::event::{Event, Structure};
 use ris_core::ids::{AgentName, CommitHash, ItemId};
 
-use crate::config::{Role, SpotScope};
+use crate::config::Role;
 use crate::hand::{Hand, Wake};
 use crate::project::Loaded;
 use crate::wait::{Next, Since};
@@ -166,7 +166,7 @@ pub enum Rule {
 }
 
 impl Rule {
-    /// The rule as the supervisor's output names it.
+    /// The rule as the supervisor's output calls it.
     pub fn said(self) -> &'static str {
         match self {
             Self::GoneRun => "its run's process is gone",
@@ -270,8 +270,14 @@ pub struct Looks<'a> {
 }
 
 /// Why `seat`'s latest run stopped, with the log as the [`Loaded`] given
-/// held it.
-pub type Stopped<'a> = dyn Fn(&Loaded, &AgentName) -> Option<crate::status::StopReason> + 'a;
+/// held it and the seat's setup faults where the [`Fault`] given leaves
+/// them (`crate::status::stopped`, which ranks a fault that stands, a
+/// pause and, for a run that finished normally, a fault that is over,
+/// in that order).
+///
+/// [`Fault`]: crate::fault::Fault
+pub type Stopped<'a> =
+    dyn Fn(&Loaded, crate::fault::Fault, &AgentName) -> Option<crate::status::StopReason> + 'a;
 
 /// What the supervisor does, with the log as `l` holds it, for `seats`
 /// after `happened`: for each seat the first of its rules that gives an
@@ -284,13 +290,10 @@ pub type Stopped<'a> = dyn Fn(&Loaded, &AgentName) -> Option<crate::status::Stop
 /// [`RUN_LOOK`], where something keeps it, and the first time a seat
 /// waits to be started again at ([`restart`]), or [`RESET_LOOK`] where
 /// that is sooner.
-/// `scope` is the project's spot-check scope, which the log as at a
-/// stop is read with.
 pub fn plan(
     l: &Loaded,
     seats: &[Seat],
     wait_for_work: bool,
-    scope: SpotScope,
     happened: Happened,
     looks: &Looks,
 ) -> Plan {
@@ -318,7 +321,7 @@ pub fn plan(
         .into_iter()
         .map(|r| {
             let wait = (read_waits && !r.reads_no_wait())
-                .then(|| waits(l, r.seat, wait_for_work, scope, looks.stopped))
+                .then(|| waits(l, r.seat, wait_for_work, looks.stopped))
                 .flatten();
             Reading { wait, ..r }
         })
@@ -489,8 +492,8 @@ fn check_failed(l: &Loaded, seat: &Seat) -> Option<Act> {
     let phase = l.state.open_phase()?.id;
     (seat.role == Role::Auditor
         && idle(l, &seat.name)
-        && !recorded_after(&l.log, latest_stop(&l.log, &seat.name), |s| {
-            faulted(s, &seat.name)
+        && !recorded_after(&l.log, latest_stop(&l.log, &seat.name), |e| {
+            crate::fault::stands(&l.log, e, &seat.name)
         })
         && !crate::after_merge::failed_after(
             l,
@@ -519,8 +522,8 @@ pub struct Restart {
 
 /// When `seat` is started again by what its latest `RunStopped` records
 /// ([`recorded_restart`]): where `wait_for_work` is on, the seat is
-/// neither running nor paused, no pause or setup fault of it is recorded
-/// since that stop, and the phase open now was open at that stop. `None`
+/// neither running nor paused, no pause or standing setup fault
+/// (`crate::fault::stands`) of it is recorded since that stop, and the phase open now was open at that stop. `None`
 /// otherwise, and where the stop records nothing that starts it again:
 /// the seat then waits for the person.
 pub fn restart(l: &Loaded, seat: &AgentName, wait_for_work: bool) -> Option<Restart> {
@@ -532,8 +535,8 @@ pub fn restart(l: &Loaded, seat: &AgentName, wait_for_work: bool) -> Option<Rest
     recorded_restart(&l.log, seat, stop).filter(|_| {
         phase.at <= stop.at
             && idle(l, seat)
-            && !recorded_after(&l.log, Some(stop.seq), |s| {
-                paused(s, seat) || faulted(s, seat)
+            && !recorded_after(&l.log, Some(stop.seq), |e| {
+                paused(e, seat) || crate::fault::stands(&l.log, e, seat)
             })
     })
 }
@@ -669,59 +672,53 @@ pub struct Waiting {
 /// as the log stood then (`stopped`, asked only once the rest holds).
 /// `None` where it does not wait: it has not run, it runs or is paused,
 /// or after that stop it was paused or a start of it failed (a setup
-/// fault), either of which ends the wait until `ris up` starts it again. Reading the stop as it stood then means that work
-/// that came while the stop was recorded, or while no supervisor lived,
-/// still starts it, and that a resume does not undo a pause's end of it.
-pub fn waiting(l: &Loaded, seat: &Seat, scope: SpotScope, stopped: &Stopped) -> Option<Waiting> {
+/// fault that stands, `crate::fault`), either of which ends the wait
+/// until `ris up` starts it again. A fault the seat reported in its run
+/// ends the wait through `stopped`, which is given the seat's faults as
+/// `l` holds them now (`crate::fault::of`), since a fault is over once
+/// its item merges from the seat's claim, whenever that is: it says
+/// `setup_fault` while one stands and, for a run that finished
+/// normally, `fault_over` once each is over, and a pause at the stop
+/// comes before a fault that is over. Reading the rest of the stop as
+/// it stood then means that work that came while the stop was
+/// recorded, or while no supervisor lived, still starts it, and that a
+/// resume does not undo a pause's end of it.
+pub fn waiting(l: &Loaded, seat: &Seat, stopped: &Stopped) -> Option<Waiting> {
     if !idle(l, &seat.name) {
         return None;
     }
     let stop = latest_stop(&l.log, &seat.name)?;
-    if recorded_after(&l.log, Some(stop), |s| {
-        paused(s, &seat.name) || faulted(s, &seat.name)
+    if recorded_after(&l.log, Some(stop), |e| {
+        paused(e, &seat.name) || crate::fault::stands(&l.log, e, &seat.name)
     }) {
         return None;
     }
-    let at = l.as_at(stop, scope).ok()?;
+    let at = l.as_at(stop).ok()?;
     let since: Since = crate::wait::since(&at, &seat.name, seat.role)?;
     let next = crate::wait::next(l, &seat.name, seat.role, &since);
     let waits = !matches!(next, Next::End(_))
-        && stopped(&at, &seat.name).is_some_and(|reason| crate::wait::waits_after(reason, true));
+        && stopped(&at, crate::fault::of(l, &seat.name), &seat.name)
+            .is_some_and(|reason| crate::wait::waits_after(reason, true));
     waits.then_some(Waiting { stop, at, next })
 }
 
 /// `seat`'s wait for the supervisor to start it again, with the log as
 /// `l` holds it: where `wait_for_work` is on and it waits
 /// ([`waiting`]); `None` otherwise.
-pub fn waits(
-    l: &Loaded,
-    seat: &Seat,
-    wait_for_work: bool,
-    scope: SpotScope,
-    stopped: &Stopped,
-) -> Option<Waiting> {
-    wait_for_work
-        .then(|| waiting(l, seat, scope, stopped))
-        .flatten()
+pub fn waits(l: &Loaded, seat: &Seat, wait_for_work: bool, stopped: &Stopped) -> Option<Waiting> {
+    wait_for_work.then(|| waiting(l, seat, stopped)).flatten()
 }
 
 /// Whether `log` records an event that `is` holds of after event
 /// `since`, or anywhere in it where `since` is `None`.
-fn recorded_after(log: &[Event], since: Option<u64>, is: impl Fn(&Structure) -> bool) -> bool {
+fn recorded_after(log: &[Event], since: Option<u64>, is: impl Fn(&Event) -> bool) -> bool {
     log.iter()
-        .any(|e| since.is_none_or(|since| e.seq > since) && is(&e.structure))
+        .any(|e| since.is_none_or(|since| e.seq > since) && is(e))
 }
 
-/// Whether `structure` is a pause of `seat`.
-fn paused(structure: &Structure, seat: &AgentName) -> bool {
-    matches!(structure, Structure::SeatPaused { seat: s, .. } if s == seat)
-}
-
-/// Whether `structure` is a setup fault of `seat`. One recorded while
-/// the seat does not run is a start that failed before its run
-/// (`cmd::supervise::start`), which leaves the seat to the person.
-fn faulted(structure: &Structure, seat: &AgentName) -> bool {
-    matches!(structure, Structure::SetupFault { seat: s } if s == seat)
+/// Whether `e` is a pause of `seat`.
+fn paused(e: &Event, seat: &AgentName) -> bool {
+    matches!(&e.structure, Structure::SeatPaused { seat: s, .. } if s == seat)
 }
 
 /// The number of `seat`'s latest `RunStarted` in `log`.

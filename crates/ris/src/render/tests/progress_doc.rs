@@ -42,7 +42,15 @@ fn ran(item: u32, check: &str, passed: bool) -> Command {
 /// summary` is given where no seat's run is alive, held to the schema.
 fn document(l: &Loaded) -> Value {
     let reads = never_run(l, SEATS);
-    let doc = progress(l, &reads.running, reads.seats, reads.reviewed, &[], 0);
+    let doc = progress(
+        l,
+        &reads.running,
+        reads.seats,
+        reads.reviewed,
+        &[],
+        &reads.supervisor,
+        0,
+    );
     let doc = serde_json::to_value(doc).unwrap();
     validate_page("progress", &doc);
     doc
@@ -110,6 +118,7 @@ fn the_document_carries_the_phase_its_items_seats_decisions_checks_and_events() 
         Command::Merge {
             item: ItemId(1),
             commit: CommitHash("abc".to_owned()),
+            lines: None,
         },
         Command::Audit {
             item: ItemId(1),
@@ -141,6 +150,7 @@ fn the_document_carries_the_phase_its_items_seats_decisions_checks_and_events() 
             ended_at: None,
             held_back_until: None,
             unreachable: false,
+            usage_limit: None,
         },
     ]);
 

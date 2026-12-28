@@ -1,5 +1,5 @@
 //! An interruption is an ordinary event, and ris comes back from one by
-//! itself (`PLAN.md`, Principles). Any process that ris starts or is run
+//! itself (`DESIGN.md`, Principles). Any process that ris starts or is run
 //! by can be cut at any moment: the agent tool, a check, a command of
 //! ris, the process that started a run. After a cut four statements
 //! hold:
@@ -160,7 +160,7 @@ struct Rig {
 
 impl Rig {
     fn new(point: Point) -> Self {
-        // Canonical, as the stand-ins' commands name it.
+        // Canonical, as the stand-ins' commands give it.
         let base = common::fresh(&format!("cut-{point:?}"));
         let repo = PROJECT.copy_to(&base.join("repo"));
         let (bin, steer, hooks) = (base.join("bin"), base.join("steer"), base.join("hooks"));
@@ -339,7 +339,7 @@ impl Drop for Rig {
 /// before the merge is asked for again.
 fn bring_to(rig: &Rig, point: Point) -> Option<ris::merge_lock::Held> {
     rig.ok(&["up"]);
-    // The lock names the run's process before it starts the agent: wait
+    // The lock gives the run's process before it starts the agent: wait
     // for the agent's first line, so that the cut finds an agent running.
     common::until("the seat's agent to start", || {
         rig.ok(&["logs", SEAT])
@@ -408,7 +408,7 @@ fn cut_group(lock: &Path, pid: Option<i32>) {
     if !common::locked(lock) {
         return;
     }
-    let pid = pid.unwrap_or_else(|| panic!("{} is held and names no process", lock.display()));
+    let pid = pid.unwrap_or_else(|| panic!("{} is held and gives no process", lock.display()));
     let group = rustix::process::Pid::from_raw(pid).expect("a process id");
     rustix::process::kill_process_group(group, rustix::process::Signal::KILL)
         .unwrap_or_else(|e| panic!("killing the group of {}: {e}", lock.display()));
@@ -492,7 +492,7 @@ fn status_true(rig: &Rig, point: Point) -> Result<(), String> {
 }
 
 /// Brought up again, the seat is started again, the stop of its cut run
-/// recorded; it starts holding what it held, and its inbox names the
+/// recorded; it starts holding what it held, and its inbox gives the
 /// item and the command that carries it on.
 fn seat_reads_hand(rig: &Rig, point: Point) -> Result<(), String> {
     rig.ok(&["up"]);

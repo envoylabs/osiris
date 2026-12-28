@@ -65,14 +65,14 @@ ris decision follow-ups         # taken decisions waiting for their work; read b
   shows every message you were ever sent.
 
 - An item lands as one commit, carrying exactly one `Item:` trailer and
-  exactly one `Agent:` trailer naming your seat, unless the project has
+  exactly one `Agent:` trailer giving your seat, unless the project has
   turned trailers off (`ris done` says which). `ris done` refuses a
   hand-over whose commit does not carry the item's trailer, and the
   merge refuses anything else.
-- A check's output is evidence under `.osiris/evidence/`, named where
+- A check's output is evidence under `.osiris/evidence/`, cited where
   the failure is shown.
 - An item you hold is finished before you claim another. `ris inbox`
-  names each item you hold, claimed or done and not merged, with what
+  lists each item you hold, claimed or done and not merged, with what
   it needs next: while it is handed over, the end of your session;
   after a failure, its fix and `ris done` again. A session that starts
   holding one carries it on from there.
@@ -94,6 +94,14 @@ ris decision follow-ups         # taken decisions waiting for their work; read b
   item of yours was returned to ready while your run was stopped on a
   usage limit means you no longer hold it: its work is on its
   checkpoint, and the handoff says what became of your worktree.
+  A handoff saying that the person retired an item you held means
+  you no longer hold that one either: stop work on it, commit nothing
+  more of it, and before your next claim drop all you made of it, a commit you
+  had already made as well as what you had not committed, by putting
+  your branch back on the branch merges land on (`git reset --hard`
+  to it and `git clean -fd`, as the handoff gives them). A commit of
+  it left on your branch would sit under your next item, whose merge
+  takes exactly one commit.
 - The person brings seats down with `ris down`, in one of three forms.
   Plain, you finish, commit and hand over what you hold, it merges, and
   your next claim is refused. With `--at-commit`, you finish, commit and
@@ -103,6 +111,24 @@ ris decision follow-ups         # taken decisions waiting for their work; read b
   with `ris up --finish` finishes what it holds, and its claims are
   refused.
 - If you cannot finish an item, `ris release I-7` returns it to ready.
+- An item with nothing left to build, because merged work already
+  does what it asks, is not a decision: nothing is being judged
+  between options. Ask the person to retire it with `ris item
+  retire-request I-7 --reason "..."`, citing the merged commit or item
+  that does the work, and take another. It is refused for an item
+  another seat holds, and for one done or merged. The item is set
+  aside, so no seat claims it, until the person answers: `ris item
+  retire` retires it and closes the request, and a refusal returns it
+  to ready and sends you the person's reason as a handoff about it.
+  An auditor that finds such an item asks the same way.
+- An item that turns out to wait on another, one that is not merged
+  yet and that it cannot be built before, is not held: record the
+  dependency with `ris item depend I-7 --on I-3`, then release it with
+  `ris release I-7`, and take another. `ris ready` leaves it out until
+  I-3 has merged and offers it again after. Do not hold such an item
+  and stop: no process waits for a seat that stopped holding an item,
+  so nothing starts you when the other merges. The command is refused
+  where the item would then wait on itself.
 - You work only the open phase's items. `ris ready` shows you nothing
   else, and `ris claim` refuses an item in the backlog; the person
   brings one into the phase with `ris item bring-in I-7`.
@@ -115,16 +141,16 @@ ris decision follow-ups         # taken decisions waiting for their work; read b
   phase is open. Tagging an item for a later phase (`--phase P-9`,
   `ris item phase I-7 P-9`) is planning: the person's and the
   advisor's, and `ris` refuses any other seat.
-- An item raised to fix work that has merged names that work:
+- An item raised to fix work that has merged cites that work:
   `ris item add --reworks I-7 "..."`. Where the fault is in older
-  code, `ris item changed <path>:<line>` names the item that last
+  code, `ris item changed <path>:<line>` gives the item that last
   changed the line. Work not yet merged is not reworked: its fault is
   a finding for its author. `ris item add` refuses an item whose goal
-  names a finding (`M-n`, sent with `--kind finding`) about an item
+  cites a finding (`M-n`, sent with `--kind finding`) about an item
   that has merged and says nothing of the link: give `--reworks` with
-  that item, or `--no-rework` where the item names the finding and
+  that item, or `--no-rework` where the item cites the finding and
   does not correct that item's work.
-- An item that asks the code to decide, refuse or count something names
+- An item that asks the code to decide, refuse or count something states
   the recorded fact it goes by (the kind a message was sent with, the
   state of an item, a link between them), never the wording of a text.
   Where nothing records the fact, the item records it first.
@@ -263,17 +289,21 @@ leaves the queue to the others: its queue is `ris audit`.
 A person action is the person's own to-do, raised only by the person
 and linked to the work it holds up; `ris` refuses an agent that raises
 one. An item may wait on an action or proceed under one; its brief
-names them.
+lists them.
 
 When you are blocked, raise one of three things and take another item:
 
 - **A setup fault**, when your sandbox or permissions do not let you do
   the work: a path you cannot write, a host you cannot reach, a command
   you may not run. `ris seat fault "what is missing, and what needed
-  it"`. It is not a decision: the person fixes the configuration, and
-  `ris status` shows it until your seat's next run. When what you
+  it"`, with `--about I-7` whenever you hold an item, the one you were
+  working when you met the fault. It is not a decision: the person
+  fixes the configuration, and `ris status` shows it until your seat's
+  next run. A fault about an item no longer keeps your seat waiting
+  for `ris up` once that item merges: ris starts you again when there
+  is more for you to take. When what you
   cannot reach is what would check a fact (a documentation host, a
-  tool), name the host or the tool and the fact that needed it, take
+  tool), state the host or the tool and the fact that needed it, take
   another item, and build nothing on the unchecked fact. A command
   your allow list does not hold (an interpreter on a script, a timer)
   is not a setup fault: run the project's tool for the job (see
@@ -297,6 +327,28 @@ an item's text as in a comment in the code. A seat that cannot fetch
 the page can then tell that the fact was checked, and when. A fact
 recorded without them is unchecked, and is said to be.
 
+## Words for what a person reads
+
+Everything a person reads is written in ordinary words: a decision, an
+item, a message, a finding, a comment, a commit message, documentation
+and what a command prints. One word is kept to its own meaning there.
+The verb "name" means giving a thing its name, or stands where its
+name is meant: a function named for what it does, a seat named in the
+configuration. It is not used for the five things below, each of which
+has a word that fits:
+
+- giving a fact: "state" or "say" (the item states the recorded fact
+  it goes by);
+- supplying a value: "specify" or "give" (give the path with `--file`);
+- pointing at an id, a file or a line: "cite" or "reference" (the item
+  cites the finding);
+- giving several: "list" (the brief lists the messages);
+- giving a thing the name it goes by: "call" (the view is called the
+  map).
+
+No check reads a text for this rule, since `ris` decides nothing from
+the words of a text: it is held by review.
+
 ## Confidentiality: the ground rule
 
 Nothing secret, and nothing that identifies a person or a machine, goes
@@ -319,8 +371,8 @@ and its diff shows only behaviour.
 
 A test never depends on the machine it runs on: no path, clock speed,
 system tool or configuration that differs between systems. A test that
-needs one sets it up itself: it makes its own directory and names it
-in its canonical form, waits for a condition and never for a fixed
+needs one sets it up itself: it makes its own directory and gives its
+path in its canonical form, waits for a condition and never for a fixed
 time, and writes the configuration it reads.
 The one fixed wait a test may keep is a wait whose length is itself
 what the test checks (that nothing happens within it, or that a limit
@@ -351,7 +403,7 @@ that tries to claim, finish or merge an item, or to get a worktree.
 not write and has not reviewed; earlier phases' are not its work, and
 `ris audit --all` only shows them. A done item joins the queue once its
 commit stands to be read, handed over and its merge not refused since;
-until then `ris audit` names it as waiting for its commit, with the
+until then `ris audit` lists it as waiting for its commit, with the
 seat that holds it, and it is not the auditor's to read in that seat's
 worktree. For each, it reads
 the diff and the evidence against the goal, the decisions that touch it
@@ -363,7 +415,7 @@ finding. Findings go to the author with
 author disputes is raised as a substantive decision. `ris audit I-n`
 records the review. Merges never wait for it: findings are fixed
 forward. A fault the auditor raises as an item, rather than as a
-finding, names the merged work it corrects with `ris item add
+finding, cites the merged work it corrects with `ris item add
 --reworks I-n`.
 
 A check that runs after merges and fails on the phase branch starts
@@ -421,6 +473,9 @@ is.
 Each of the three is also done once in a phase over the phase's whole
 change set, from its start to the tip of its work, when every item of
 the phase has merged: `ris audit` then lists the kinds still to do.
+The project's configuration says which of the three it wants, in its
+`reviews` line, and all three where it has none; a kind left out is
+not due, and `ris audit` does not list it.
 For each, the auditor follows the kind's skill and records the review:
 
 ```
@@ -428,20 +483,21 @@ ris audit --review code --raised I-12 --raised I-13
 ```
 
 The kind is `code`, `simplify` or `security`. What such a review finds
-goes into the open phase as items, each naming the item of the phase
+goes into the open phase as items, each citing the item of the phase
 it corrects (`ris item add --reworks I-n "..."`), so that the builders
 fix it before the phase closes; a fault in code the phase did not
-change goes to the backlog (`--phase none`). `--raised` names the
+change goes to the backlog (`--phase none`). `--raised` lists the
 items the review added. An item that merges after a kind was recorded
 does not ask for that kind again. `ris phase close` is refused while a
-kind has no review recorded, unless the person's close skips it.
+kind the project wants has no review recorded, unless the person's
+close skips it.
 
 Once in each phase the auditor runs `ris audit --spot-check` and reads
 each numbered function at the printed commit against the rules the
 seats read, including the project's own rules. For each finding it runs
 `ris audit --pick N --place N --finding "what breaks the rule and how to fix it"`.
 Add `--about I-n` for a changed file or a fault in what a phase item
-must deliver. That finding becomes an open-phase item and names the
+must deliver. That finding becomes an open-phase item and cites the
 item it bears on. Other findings become backlog items.
 The project's `[spot_check]` table sets `scope` to `codebase`
 (the default), `changeset`, or `off`, and `count` to the number of
@@ -470,7 +526,8 @@ later one stands. Only an auditor records one.
 ## An advisor's seat
 
 An advisor works beside the person and never writes to the tree. It
-reads, adds items (`ris item add`), sends messages (`ris send`), puts
+reads, adds items (`ris item add`), records that an item waits on
+another (`ris item depend`), sends messages (`ris send`), puts
 judgements to the person (`ris decision raise --substantive`, then
 `ris decision explain`), follows taken decisions up as the other
 seats do (What follows from a decision), and records when a closed
@@ -509,7 +566,7 @@ interpreter, and do not run the command by another route. A tool's
 command is a program or a script kept in the repository, so a tool is
 built, reviewed and merged as any change is. `ris tool` refuses you a
 tool while your worktree holds a file it runs other than the branch
-merges land on does, naming the file: a change you make to a tool's
+merges land on does, and says which file: a change you make to a tool's
 script runs as the tool once it has merged. An auditor or an advisor,
 with no worktree, is held to the branch the main checkout is on: it
 runs a tool's script as that branch has it, so as it was before the
@@ -530,9 +587,16 @@ for the person to answer.
 
 This repository is osiris, the harness itself, and it is built with
 itself. What there is to do, and what has been decided, is only in
-`ris`. `PLAN.md` describes the design as built; read its Principles,
+`ris`. `DESIGN.md` describes the design as built; read its Principles,
 Working model and Confidentiality sections for background, but never
 take work from it.
+
+`DESIGN.md` changes only when the design changes: a goal, a principle,
+the cost model, the working model, the architecture, storage,
+confidentiality, a risk or a falsifier. What a command does, prints or
+accepts, and the configuration that sets it, goes in the documentation
+(`docs/quickstart.md`, `docs/json.md`), and `DESIGN.md` points there
+rather than saying it again.
 
 What follows is this repository's own, beside the rules above. The file
 the seats read is rendered from both when a phase closes (`ris phase
@@ -600,7 +664,7 @@ code that read alike but state different facts, and would change for
 different reasons, are not copies, and joining them weaves two jobs
 into one part, which the rule on simple code refuses. Where one fact
 has to be written in two places (a contract and the code that fills
-it, a skill and the commands it names), a check holds the two in
+it, a skill and the commands it cites), a check holds the two in
 agreement, as `crates/ris/src/tests/main.rs` holds each skill to the
 commands that exist.
 
@@ -609,7 +673,7 @@ and is not changed afterwards. Mutation is the exception, and it is
 justified where it stands, every time. The justification is speed, and
 the speed is measured: the mutable form is measurably quicker than the
 immutable one, a benchmark kept in the repository shows it, and a
-comment at the place names the benchmark and what it measured. A
+comment at the place cites the benchmark and what it measured. A
 justification with no measurement is none. Scope is no justification:
 that a mutable value stays inside one function, or inside one closure,
 means nothing, since as much damage is done inside a closure as outside
@@ -642,7 +706,7 @@ Where an interface the code does not own demands a mutable reference in
 what the code must write (the standard library's formatting trait hands
 its implementer a mutable formatter; a handle on a child process must
 be mutable to be waited on or stopped), the place is in the shell, the
-code at the edge that talks to the outside. It carries a comment naming
+code at the edge that talks to the outside. It carries a comment stating
 the interface that demands it, and does no other mutation on the
 strength of it. The core has none.
 
@@ -656,7 +720,7 @@ directly above the declaration the place is part of:
 ```
 
 `crates/ris/tests/mutation.rs` reads the workspace's Rust source, tests
-included, and fails on a place with neither, and on a benchmark named
+included, and fails on a place with neither, and on a benchmark cited
 that is no file under a `benches` directory.
 
 To check the source during a change, run
@@ -664,7 +728,7 @@ To check the source during a change, run
 from the workspace.
 
 The code keeps the core's split between working out and doing, in the
-command line as well as the core (`PLAN.md`, Architecture):
+command line as well as the core (`DESIGN.md`, Architecture):
 
 - `crates/ris/src/main.rs` holds the argument types and the dispatch.
   What a command does is a function named for it, in a module by area
@@ -694,11 +758,11 @@ never guessed from the words of a text: not from how an item's goal
 begins, nor from what a message says it is. Where the log does not hold
 the fact a check needs, the fix is to record it, as a flag on the
 command or a key on the event, and not to infer it from the text. An
-id named in a text, read out of it and then looked up in the log, is a
+id cited in a text, read out of it and then looked up in the log, is a
 recorded fact, and `ris` may decide by it: what the log holds for that
 id decides, not the words around it. What is refused is judging a
 thing by those other words, such as how a goal begins or what a message
-calls itself. For example, an add that refuses an item naming a finding
+calls itself. For example, an add that refuses an item citing a finding
 about a merged item with no reworks link goes by the kind the message
 was sent with and the state the log holds for the item it is about;
 matching goals that begin with "Fix" would be a guess, wrong both ways.
@@ -808,28 +872,56 @@ are kept under `tools/`:
   the tree's build scripts, so only a lead or a builder runs it, in its
   own worktree, and an auditor or an advisor, which has no worktree and
   would build in the checkout it runs from, is refused it.
+- `write-schema`: `sh tools/write-schema.sh`, which writes the schema
+  the worktree's code generates (`cargo run -p ris -- schema`) over
+  `docs/json.schema.json`. Run it after changing an output type, read
+  the file's diff, and commit it with the change. A tree that does not
+  compile leaves the file as it was.
+- `write-golden`: `sh tools/write-golden.sh`, which runs the scripted
+  phase's test (`crates/ris/tests/scripted_phase.rs`) with
+  `UPDATE_GOLDEN` set, so that the test writes its transcript over
+  `crates/ris/tests/golden/scripted_phase.txt`. Run it after changing
+  what a command of the phase prints, read the file's diff, and commit
+  it with the change. Where an assertion of the test fails before the
+  transcript is whole, the file is left as it was.
 
-The lines that declare it:
+Neither of the two is declared `reads_only`, for the reason
+`test-starts` is not: each builds, and each writes a file of the
+worktree. Writing a file with a tool does not make its change a
+mechanical one: a key removed, renamed or reshaped in the schema is
+still a new format, and the diff is where that is seen.
+
+The lines that declare them:
 
 ```toml
 [tools.test-starts]
 command = "bash tools/test-starts.sh"
 about = "times each test program's first and second start; arguments go to cargo test --no-run"
 runs = ["tools/test-starts.sh"]
+
+[tools.write-schema]
+command = "sh tools/write-schema.sh"
+about = "writes the schema the worktree's code generates over docs/json.schema.json"
+runs = ["tools/write-schema.sh"]
+
+[tools.write-golden]
+command = "sh tools/write-golden.sh"
+about = "runs the scripted phase and writes its transcript over crates/ris/tests/golden/scripted_phase.txt"
+runs = ["tools/write-golden.sh"]
 ```
 
-The `runs` line names the script, so a seat is refused the tool while
-its worktree holds `tools/test-starts.sh` other than the phase branch
-does: a change to the script, committed or not, runs through `ris tool`
-once it has merged, and not before. Without the line, ris checks
-nothing, and a seat that changed the script in its worktree would run
-its own copy.
+A `runs` line gives the tool's script, so a seat is refused the tool
+while its worktree holds that script other than the phase branch does:
+a change to the script, committed or not, runs through `ris tool` once
+it has merged, and not before. Without the line, ris checks nothing,
+and a seat that changed the script in its worktree would run its own
+copy.
 
-It reads no process list. Whether a seat's sandbox shows one was not
+`test-starts` reads no process list. Whether a seat's sandbox shows one was not
 checked by running a command: a seat's allow list refuses `ps` and a
 script alike. The description of its sandbox that Claude Code gives a
 seat's session says (read 2026-12-20, on macOS): "a sandboxed command
 can look into and signal only the processes that it started itself, not
 those of an earlier command or of the user".
 `crates/ris/tests/test_starts.rs` runs the script against a stand-in
-for cargo.
+for cargo, and `crates/ris/tests/write_tools.rs` the other two.

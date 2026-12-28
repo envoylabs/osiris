@@ -200,17 +200,22 @@ impl<D: Followed> Latest<D> {
 }
 
 /// What says the work may have moved since the document was built: the
-/// log moved, a running seat's output grew, or which seats run changed.
+/// log moved, a running seat's output grew, which seats run changed, or
+/// the supervisor started or ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Signal {
     /// The log's length and head.
     pub log: (u64, Hash),
     /// Each watched seat with the size of its latest run's output.
     pub outputs: Vec<(String, u64)>,
+    /// Whether the supervisor is alive: one that ends with no record
+    /// moves nothing else here.
+    pub supervised: bool,
 }
 
 /// The signal now, with the output of the seats in `running`: the log's
-/// head and the sizes of their run files. Reads no more than those.
+/// head, the sizes of their run files and whether the supervisor's lock
+/// is owned. Reads no more than those.
 pub fn signal(p: &Project, running: &[AgentName]) -> Result<Signal, CliError> {
     let runs = p.runs_dir();
     let outputs = running
@@ -225,6 +230,7 @@ pub fn signal(p: &Project, running: &[AgentName]) -> Result<Signal, CliError> {
     Ok(Signal {
         log: p.head()?,
         outputs,
+        supervised: crate::status::supervisor_alive(p),
     })
 }
 
@@ -354,7 +360,15 @@ impl Reread {
 fn build(p: &Project, wall: u64) -> Result<(schema::Progress, Vec<AgentName>), CliError> {
     let l = p.load()?;
     let r = crate::status::reads(p, &l);
-    let doc = crate::render::progress(&l, &r.running, r.seats, r.reviewed, &r.after_merge, wall);
+    let doc = crate::render::progress(
+        &l,
+        &r.running,
+        r.seats,
+        r.reviewed,
+        &r.after_merge,
+        &r.supervisor,
+        wall,
+    );
     Ok((doc, r.running))
 }
 

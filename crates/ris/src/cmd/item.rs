@@ -1,12 +1,15 @@
-//! Items: `ris item add`, `phase`, `supersede`, `retire` and
-//! `bring-in`, and a seat's `ris claim` and `ris release`.
+//! Items: `ris item add`, `phase`, `depend`, `supersede`, `retire`,
+//! `retire-request` and `bring-in`, and a seat's `ris claim` and `ris
+//! release`.
 
 use itertools::Itertools;
-use ris::project::{CliError, Project};
+use ris::project::{Appended, CliError, Project};
 use ris::render::Output;
 use ris::schema;
 use ris_core::command::{Command, Rework, Tag};
-use ris_core::ids::{Actor, ItemId, PhaseId};
+use ris_core::event::Structure;
+use ris_core::ids::{Actor, AgentName, ItemId, PhaseId};
+use ris_core::{Event, State, StoreError};
 
 use super::agent_only;
 use crate::{ItemAdd, PhaseTag};
@@ -41,6 +44,7 @@ pub(crate) fn add(p: &Project, actor: &Actor, a: &ItemAdd) -> Result<Output, Cli
             (None, true) => Rework::Disclaimed,
             (None, false) => Rework::Unstated,
         },
+        by: actor.clone(),
     })?;
     let id = *l.state.items.last().expect("just added").0;
     let phase = l.state.items[&id].phase;
@@ -101,6 +105,40 @@ pub(crate) fn tag(
     Ok(Output::of(text, &schema::ItemTagged { item, phase }))
 }
 
+/// `ris item depend`: record that an item waits on others, found after
+/// it was added.
+pub(crate) fn depend(
+    p: &Project,
+    actor: &Actor,
+    item: ItemId,
+    on: &[ItemId],
+) -> Result<Output, CliError> {
+    let (l, events) = p.run(&Command::Depend {
+        item,
+        on: on.to_vec(),
+        by: actor.clone(),
+    })?;
+    let added = events
+        .iter()
+        .find_map(|e| match &e.structure {
+            Structure::ItemDependencyAdded { depends_on, .. } => Some(depends_on.clone()),
+            _ => None,
+        })
+        .unwrap_or_default();
+    let i = &l.state.items[&item];
+    let recorded = schema::ItemDepends {
+        item,
+        added,
+        depends_on: i.depends_on.clone(),
+        waiting_on: l.state.unlanded_dependencies(i),
+        holder: i.state.claimant().cloned(),
+    };
+    Ok(Output::of(
+        ris::render::depend::recorded(&recorded),
+        &recorded,
+    ))
+}
+
 /// `ris item supersede`: replace an item nobody has started with
 /// another, and remove the branch of its checkpoint where it has one
 /// (`ris::checkpoint::remove`), since no seat will take that work up.
@@ -128,6 +166,8 @@ pub(crate) fn supersede(
 /// `ris item retire`: take items out of the work for good, for one
 /// reason, and remove the branch of each one's checkpoint where it has
 /// one (`ris::checkpoint::remove`), since no seat will take that work up.
+/// A seat whose claim the retire ends is told by a handoff
+/// (`ris::retired`).
 pub(crate) fn retire(
     p: &Project,
     actor: &Actor,
@@ -135,7 +175,7 @@ pub(crate) fn retire(
     reason: &str,
 ) -> Result<Output, CliError> {
     let reason = p.text("reason", reason)?;
-    p.run(&Command::Retire {
+    let (l, events) = p.run(&Command::Retire {
         items: items.to_vec(),
         reason,
         actor: actor.clone(),
@@ -144,16 +184,92 @@ pub(crate) fn retire(
     named
         .iter()
         .for_each(|item| ris::checkpoint::remove(&p.root, *item));
+    let landing = ris::status::landing_branch(p, &l).ok();
+    let told: Vec<String> = ris::retired::claims_ended(&state_before(&l, &events)?, &named)
+        .iter()
+        .map(|(item, seat)| tell_retired(p, *item, seat, landing.as_deref()))
+        .collect();
     Ok(Output::of(
-        format!(
-            "retired {}",
-            named
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
+        std::iter::once(format!("retired {}", ris::render::comma_list(&named)))
+            .chain(told)
+            .join("\n"),
         &schema::Retired { items: named },
+    ))
+}
+
+/// The state as the log `l` stood before `events`, which a command
+/// appended to it.
+fn state_before(l: &ris::project::Loaded, events: &[Event]) -> Result<State, CliError> {
+    let before = events
+        .first()
+        .and_then(|first| l.log.iter().position(|e| e.seq == first.seq))
+        .unwrap_or(l.log.len());
+    State::fold(&l.log[..before]).map_err(|e| StoreError::Inconsistent(e).into())
+}
+
+/// Send `seat`, whose claim of `item` a retire ended, the handoff that
+/// says so, with `landing`, the branch merges land on where it is known;
+/// what `ris item retire` prints of it, or of its failure
+/// (`ris::render::retire::claim_ended`).
+fn tell_retired(p: &Project, item: ItemId, seat: &AgentName, landing: Option<&str>) -> String {
+    let sent = super::message::hand_off(
+        p,
+        &Appended::none(),
+        seat,
+        Some(item),
+        &ris::retired::handoff(item, landing),
+    );
+    ris::render::retire::claim_ended(seat, item, sent.map(drop).map_err(|e| e.to_string()))
+}
+
+/// `ris item retire-request`: a seat asks the person to retire an item
+/// it found nothing left to build in, or with `refuse`, the person
+/// refuses that request and its reason goes to the seat.
+pub(crate) fn retire_request(
+    p: &Project,
+    actor: &Actor,
+    item: ItemId,
+    reason: &str,
+    refuse: bool,
+) -> Result<Output, CliError> {
+    let reason = p.text("reason", reason)?;
+    let actor = actor.clone();
+    let command = if refuse {
+        Command::RetireRefuse {
+            item,
+            reason,
+            actor,
+        }
+    } else {
+        Command::RetireRequest {
+            item,
+            reason,
+            actor,
+        }
+    };
+    let (l, events) = p.run(&command)?;
+    let seat = events
+        .iter()
+        .find_map(|e| match &e.structure {
+            Structure::RetireRequested { by, .. } => Some(by.clone()),
+            Structure::MessageSent { to, .. } => Some(to.clone()),
+            _ => None,
+        })
+        .expect("a request cites its seat, and a refusal sends it a message");
+    let state = l.state.items[&item].state.name();
+    let text = if refuse {
+        ris::render::retire::refused(&seat, item, state)
+    } else {
+        ris::render::retire::asked(item)
+    };
+    Ok(Output::of(
+        text,
+        &schema::RetireRequestAnswered {
+            item,
+            refused: refuse,
+            seat,
+            state: state.to_owned(),
+        },
     ))
 }
 
@@ -206,7 +322,7 @@ fn file_line(at: &str) -> Result<(&str, u32), CliError> {
         .filter(|(path, _)| !path.is_empty())
         .ok_or_else(|| {
             CliError::Other(format!(
-                "`{at}` is not a file and a line\n  next: name them as <path>:<line>, \
+                "`{at}` is not a file and a line\n  next: give them as <path>:<line>, \
                  such as src/main.rs:12"
             ))
         })

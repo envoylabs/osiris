@@ -120,7 +120,7 @@ pub struct Seat {
     /// (`crate::hold_back`), each by its agent tool's name with the
     /// share as a percentage (`"90%"`); empty where nothing holds it back.
     pub hold_back: std::collections::BTreeMap<String, crate::hold_back::Percent>,
-    /// The windows `hold_back` names that `usage` does not give, in name
+    /// The windows `hold_back` lists that `usage` does not give, in name
     /// order: thresholds with nothing to be compared with, which hold
     /// nothing back.
     pub hold_back_unmatched: Vec<String>,
@@ -132,16 +132,16 @@ pub struct Seat {
     /// The runner adapter the seat's next run uses, by name.
     pub runner: String,
     /// The model the seat's binding asks for, in the agent tool's own
-    /// naming; null where the binding names none and the seat runs on
+    /// naming; null where the binding gives none and the seat runs on
     /// the tool's default.
     pub model: Option<String>,
-    /// Whether that tool's output names the model a run used
+    /// Whether that tool's output gives the model a run used
     /// (`Adapter::names_model`), so that a default is known after a run.
     #[serde(skip)]
     pub runs_name_model: bool,
     /// The reasoning level the seat's next run is given, in the agent
     /// tool's own naming: its binding's, or `medium` where the binding
-    /// names none.
+    /// gives none.
     pub reasoning: String,
     /// Whether the seat's next run loads the person's own setup for its
     /// agent tool: as its binding says, else as `[runner] person_setup`
@@ -205,9 +205,9 @@ pub struct RunUse {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct ModelUse {
     /// The model, in the agent tool's own naming; null where the run's
-    /// output names none, or where `left_out` is true.
+    /// output gives none, or where `left_out` is true.
     pub model: Option<String>,
-    /// The run's output named the model, and the name was left out of
+    /// The run's output gave the model, and the name was left out of
     /// the log because the text checks (the confidentiality scan, a
     /// length limit) refused it.
     pub left_out: bool,
@@ -265,7 +265,8 @@ pub fn run_use(l: &Loaded, seat: &str, run: u64) -> Option<RunUse> {
 /// run ended and from the log.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct Stopped {
-    /// `usage_limit`, `setup_fault`, `paused`, `work_ready`,
+    /// `usage_limit`, `setup_fault`, `paused`, `fault_over` (each setup
+    /// fault it reported is about an item that has merged since), `work_ready`,
     /// `nothing_left`, `holding` (it finished with an item in hand: one
     /// it claimed, or one it finished that has not merged), `no_result`
     /// (its run was cut off before the agent tool reported a result:
@@ -389,6 +390,11 @@ pub enum StopReason {
     UsageLimit,
     /// The seat reported a setup fault in its run.
     SetupFault,
+    /// The seat reported setup faults in a run that finished normally,
+    /// each about an item it held that has merged since from its claim
+    /// (`crate::fault`): it is treated as a seat whose run stopped for
+    /// want of work.
+    FaultOver,
     /// The person paused the seat.
     Paused,
     /// It finished holding no item, with items it could claim.
@@ -414,8 +420,11 @@ pub enum StopReason {
 
 /// Why a seat stopped, the first that holds: the agent tool's usage
 /// limit, which its last result says; a setup fault the seat reported
-/// in that run; a pause by the person; a run that finished normally
-/// holding no item while the open phase has items it could claim
+/// in that run (`fault`), which stands; a pause by the person; a run
+/// that finished normally after faults the seat reported in it each of
+/// which is over, since an over fault leaves the stop to how the run
+/// ended and a run that ended in failure keeps its failure; a run that
+/// finished normally holding no item while the open phase has items it could claim
 /// (`claimable`), which is `work_ready`, since a seat is to stop for
 /// want of work only when there is none; the same with none, which is
 /// how a seat stops once nothing is left for it; a run that finished
@@ -427,16 +436,18 @@ pub enum StopReason {
 /// [`stop_of`] gives it one from the run's file.
 pub fn stopped(
     end: crate::runner::RunEnd,
-    faulted: bool,
+    fault: crate::fault::Fault,
     paused: bool,
     holds: bool,
     claimable: Vec<String>,
 ) -> Stopped {
+    use crate::fault::Fault;
     use crate::runner::RunEnd;
     let (reason, resets) = match end {
         RunEnd::UsageLimit { resets, .. } => (StopReason::UsageLimit, resets),
-        _ if faulted => (StopReason::SetupFault, None),
+        _ if fault == Fault::Stands => (StopReason::SetupFault, None),
         _ if paused => (StopReason::Paused, None),
+        RunEnd::Finished if fault == Fault::Over => (StopReason::FaultOver, None),
         RunEnd::Finished if holds => (StopReason::Holding, None),
         RunEnd::Finished if !claimable.is_empty() => (StopReason::WorkReady, None),
         RunEnd::Finished => (StopReason::NothingLeft, None),
@@ -481,6 +492,9 @@ fn reason_words(
     match reason {
         StopReason::UsageLimit => limit_words(resets, said_at),
         StopReason::SetupFault => "setup fault".into(),
+        StopReason::FaultOver => {
+            "its setup fault was raised over an item that has since merged".into()
+        }
         StopReason::Paused => "paused by the person".into(),
         StopReason::WorkReady => format!("work ready for it: {}", ready.join(", ")),
         StopReason::NothingLeft => "nothing left to claim".into(),
@@ -514,7 +528,7 @@ fn stop_of(
     runs: &Path,
     seat: &str,
     reads: &dyn Adapter,
-    faulted: bool,
+    fault: crate::fault::Fault,
     paused: bool,
     holds: bool,
     claimable: Vec<String>,
@@ -523,12 +537,12 @@ fn stop_of(
     let text = std::fs::read_to_string(path).ok()?;
     Some(Stopped {
         last: crate::runner::last_line(reads, &text, ACTIVITY_WIDTH),
-        ..stopped(reads.run_end(&text), faulted, paused, holds, claimable)
+        ..stopped(reads.run_end(&text), fault, paused, holds, claimable)
     })
 }
 
 /// The adapter that reads `seat`'s latest run in `runs`: the one its
-/// `run_started` event names, whose sequence number the run's file
+/// `run_started` event gives, whose sequence number the run's file
 /// carries, and the seat's own (`cfg`) when it has not run or the
 /// record cannot be read. A seat moved to another tool since its last
 /// run still has that run read as the tool that wrote it.
@@ -549,7 +563,7 @@ pub fn reads_latest(
 /// the tool's default, and `None` when the record cannot be read.
 pub fn run_asked(l: &Loaded, file: &Path, seat: &str) -> Option<Option<String>> {
     let n = crate::runner::run_number(file, seat)?;
-    // Every `run_started` event names its runner, so a record without
+    // Every `run_started` event gives its runner, so a record without
     // one is no run's record.
     l.log_text(n, "runner")?;
     Some(l.log_text(n, "model").map(str::to_owned))
@@ -647,7 +661,7 @@ pub fn seat_worktree<'a>(p: &Project, trees: &'a [Worktree], seat: &str) -> Opti
 }
 
 /// `path` with its links resolved, where it exists; as given otherwise.
-/// Git and the configuration may name one directory by two paths (a
+/// Git and the configuration may give one directory by two paths (a
 /// temporary directory behind a link, say).
 fn real(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
@@ -793,7 +807,9 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                 _ => (None, None),
             };
             let uncommitted = worktree.as_ref().and_then(|w| {
-                git(&w.path, &["status", "--porcelain"]).map(|s| s.lines().count() as u32)
+                crate::git::status(&w.path, &[])
+                    .ok()
+                    .map(|s| s.lines().count() as u32)
             });
             let paused = l.state.paused.contains(&AgentName(name.clone()));
             let usage = crate::usage_windows::latest(&p.root, name);
@@ -921,7 +937,8 @@ fn position(
     let stopped = if running {
         None
     } else {
-        let stop = run_stop(l, &beside.runs, name, cfg);
+        let fault = crate::fault::of(l, &AgentName(name.to_owned()));
+        let stop = run_stop(l, fault, &beside.runs, name, cfg);
         shown_stop(p, l, name, beside.supervised, stop)
     };
     Position {
@@ -1082,13 +1099,13 @@ pub fn work_stage(kind: crate::work::Kind, done: bool, holds: bool) -> crate::sc
     }
 }
 
-/// The lock a seat's live run holds, which also names its process.
+/// The lock a seat's live run holds, which also gives its process.
 pub fn run_lock_file(p: &Project, seat: &str) -> PathBuf {
     p.runs_dir().join(format!("{seat}.lock"))
 }
 
 /// The lock the project's supervisor (`crate::supervise`) holds for as
-/// long as it lives, which also names its process.
+/// long as it lives, which also gives its process.
 pub fn supervisor_lock_file(p: &Project) -> PathBuf {
     p.runs_dir().join("supervisor.lock")
 }
@@ -1114,7 +1131,34 @@ pub fn after_merge_dir(root: &Path) -> PathBuf {
 /// written by a seat before that deny, in what git ignores and so keeps,
 /// and is removed and made again before the checks run in it.
 pub fn after_merge_mark(root: &Path) -> PathBuf {
-    after_merge_dir(root).join(".ris-made-fresh")
+    made_mark(&after_merge_dir(root))
+}
+
+/// The cargo home the builds the person's process runs on its own build
+/// with, in the main checkout at `root`
+/// (`crate::checks::persons_environment` lists them: the checks after
+/// merges, the closing checks and the `[install]` build). The
+/// person's runs build outside any sandbox, and cargo compiles and runs
+/// the build scripts of the dependency sources it has unpacked in its
+/// home, so no seat may write it (`crate::runner::protected`), and the
+/// seats' own cargo home, which they may write as a build cache, is not
+/// the one those runs use.
+pub fn after_merge_cargo_home(root: &Path) -> PathBuf {
+    root.join(crate::project::DIR).join("after-merge-cargo")
+}
+
+/// The file ris writes in the cargo home at [`after_merge_cargo_home`]
+/// when it makes it, which marks the home as made by a ris that denies it
+/// to seats; a home without it is removed and made again, as the
+/// worktree without its mark is.
+pub fn after_merge_cargo_mark(root: &Path) -> PathBuf {
+    made_mark(&after_merge_cargo_home(root))
+}
+
+/// The mark ris writes in a directory of the checks after merges that it
+/// made itself, once seats were denied it.
+fn made_mark(dir: &Path) -> PathBuf {
+    dir.join(".ris-made-fresh")
 }
 
 /// Whether a run of the checks that run after merges is going: whether
@@ -1173,19 +1217,16 @@ pub fn waits(p: &Project, l: &Loaded, seat: &str) -> bool {
 /// configuration.
 fn wait_of(p: &Project, l: &Loaded, seat: &str) -> Option<crate::supervise::Waiting> {
     let seat = supervised_seat(p, seat)?;
-    crate::supervise::waits(
-        l,
-        &seat,
-        p.config.runner.wait_for_work,
-        p.config.spot_check.scope,
-        &stop_reason_in(p),
-    )
+    crate::supervise::waits(l, &seat, p.config.runner.wait_for_work, &stop_reason_in(p))
 }
 
-/// Why a seat's latest run stopped, with the log as given, as the
-/// supervisor's rules ask it (`crate::supervise::Stopped`).
-pub fn stop_reason_in(p: &Project) -> impl Fn(&Loaded, &AgentName) -> Option<StopReason> + '_ {
-    move |l, seat| stop_reason(p, l, &seat.0).map(|st| st.reason)
+/// Why a seat's latest run stopped, with the log and the seat's faults
+/// as given, as the supervisor's rules ask it
+/// (`crate::supervise::Stopped`).
+pub fn stop_reason_in(
+    p: &Project,
+) -> impl Fn(&Loaded, crate::fault::Fault, &AgentName) -> Option<StopReason> + '_ {
+    move |l, fault, seat| stop_reason(p, l, fault, &seat.0).map(|st| st.reason)
 }
 
 /// Where the project's supervisor stands.
@@ -1217,6 +1258,11 @@ pub struct SupervisorRun {
     pub started: u64,
     /// The matching exit, or null if none was recorded.
     pub end: Option<SupervisorEnd>,
+    /// Where no exit was recorded, the last lines this supervisor printed,
+    /// oldest first, as its output file holds them
+    /// (`crate::supervisor_out::said`); empty where an exit was recorded
+    /// or the file holds none.
+    pub said: Vec<String>,
 }
 
 /// A seat with something in its queue and no run.
@@ -1240,7 +1286,17 @@ pub fn supervisor(p: &Project, l: &Loaded) -> Supervisor {
         due: crate::supervise::due(l, &seats, &waiting, &busy),
         queued: queued(l, &seats),
         alive,
-        latest_run: if alive { None } else { latest_run(l) },
+        latest_run: if alive {
+            None
+        } else {
+            latest_run(l).map(|run| SupervisorRun {
+                said: match run.end {
+                    None => crate::supervisor_out::said_in(p, run.started),
+                    Some(_) => Vec::new(),
+                },
+                ..run
+            })
+        },
         last_end: if alive {
             None
         } else {
@@ -1271,7 +1327,11 @@ fn latest_run(l: &Loaded) -> Option<SupervisorRun> {
             } if seq == started => Some(reason),
             _ => None,
         });
-    Some(SupervisorRun { started, end })
+    Some(SupervisorRun {
+        started,
+        end,
+        said: Vec::new(),
+    })
 }
 
 /// Each of `seats` that neither runs nor is paused, with what its queue
@@ -1308,16 +1368,18 @@ pub fn supervisor_line(s: &Supervisor) -> String {
         (false, true, []) => format!("{UNSTARTED}\n  next: `ris up` brings it back"),
         (false, false, []) => "supervisor: not running; `ris up` starts it".to_owned(),
     };
-    let reason = match &s.latest_run {
-        Some(SupervisorRun { end: None, .. }) => {
-            return format!("{line}\n  supervisor ended with no record");
+    match ending(s) {
+        Ending::None => line,
+        Ending::Unrecorded(said) => {
+            let printed: String = said.iter().map(|l| format!("\n    {l}")).collect();
+            let heading = if said.is_empty() {
+                ""
+            } else {
+                "; it printed last:"
+            };
+            format!("{line}\n  supervisor ended with no record{heading}{printed}")
         }
-        Some(run) => run.end,
-        None => s.last_end,
-    };
-    match reason {
-        None => line,
-        Some(reason) => {
+        Ending::Recorded(reason) => {
             let why = match reason {
                 SupervisorEnd::NothingLeft => "nothing left to do".to_owned(),
                 SupervisorEnd::AnotherAlive => "another supervisor was alive".to_owned(),
@@ -1330,6 +1392,73 @@ pub fn supervisor_line(s: &Supervisor) -> String {
             };
             format!("{line}\n  last recorded exit: {why}")
         }
+    }
+}
+
+/// How a supervisor that is down last ended, as [`Supervisor`] holds it.
+enum Ending<'a> {
+    /// The log records no supervisor's start and none's end.
+    None,
+    /// The latest supervisor to hold the lock ended with no record: the
+    /// lines it printed last (`SupervisorRun::said`).
+    Unrecorded(&'a [String]),
+    /// The end recorded: the latest lock owner's own, or, where the log
+    /// records no start, the latest recorded.
+    Recorded(SupervisorEnd),
+}
+
+/// How the supervisor `s`, which is down, last ended. One that is alive
+/// has no end (`Ending::None`), as [`supervisor`] fills it.
+fn ending(s: &Supervisor) -> Ending<'_> {
+    match &s.latest_run {
+        Some(SupervisorRun {
+            end: None, said, ..
+        }) => Ending::Unrecorded(said),
+        Some(SupervisorRun { end: Some(end), .. }) => Ending::Recorded(*end),
+        None => s.last_end.map_or(Ending::None, Ending::Recorded),
+    }
+}
+
+/// The supervisor's state as one of three, which the window's bar marks
+/// (`crates/ris/assets/work.html`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SupervisorState {
+    /// It is alive, and starts the seats.
+    Up,
+    /// It is not alive and nothing waits for it: no seat is due or has
+    /// anything in its queue, and it did not end in a failure.
+    Down,
+    /// It is not alive, and either work waits for it (a seat is due, or
+    /// has something in its queue) or it ended in a failure: with no
+    /// record, or with an error recorded.
+    Fault,
+}
+
+/// Which of the three states the supervisor `s` is in: the one place
+/// that decides it, from the fields of `s` alone. One that is down with
+/// nothing waiting for it is [`SupervisorState::Down`] however its end
+/// was recorded, an error apart (nothing left, another alive, a
+/// hand-over, or no supervisor ever started): it leaves nothing undone.
+pub fn supervisor_state(s: &Supervisor) -> SupervisorState {
+    if s.alive {
+        return SupervisorState::Up;
+    }
+    let waits = s.due || !s.queued.is_empty();
+    match ending(s) {
+        _ if waits => SupervisorState::Fault,
+        Ending::Unrecorded(_) | Ending::Recorded(SupervisorEnd::Error(_)) => SupervisorState::Fault,
+        Ending::None | Ending::Recorded(_) => SupervisorState::Down,
+    }
+}
+
+/// The supervisor `s` as a page marks it: its state
+/// ([`supervisor_state`]) and what `ris status` says of it
+/// ([`supervisor_line`]).
+pub fn supervisor_mark(s: &Supervisor) -> crate::schema::SupervisorMark {
+    crate::schema::SupervisorMark {
+        state: supervisor_state(s),
+        line: supervisor_line(s),
     }
 }
 
@@ -1427,16 +1556,24 @@ pub fn waiting_stop(w: &crate::supervise::Waiting, seat: &AgentName) -> Stopped 
 }
 
 /// Why `seat`'s latest run stopped, as its run file and the log `l` say,
-/// before any wait is shown in its place: `None` where it has not run.
-pub fn stop_reason(p: &Project, l: &Loaded, seat: &str) -> Option<Stopped> {
+/// with its setup faults where `fault` leaves them, before any wait is
+/// shown in its place: `None` where it has not run.
+pub fn stop_reason(
+    p: &Project,
+    l: &Loaded,
+    fault: crate::fault::Fault,
+    seat: &str,
+) -> Option<Stopped> {
     let cfg = p.config.agents.get(seat)?;
-    run_stop(l, &p.runs_dir(), seat, cfg)
+    run_stop(l, fault, &p.runs_dir(), seat, cfg)
 }
 
-/// A seat's stop from its latest run in `runs` and the log `l`, its
-/// configuration `cfg` naming its role and the tool that reads it.
+/// A seat's stop from its latest run in `runs` and the log `l`, with its
+/// setup faults where `fault` leaves them, its configuration `cfg`
+/// giving its role and the tool that reads it.
 fn run_stop(
     l: &Loaded,
+    fault: crate::fault::Fault,
     runs: &Path,
     seat: &str,
     cfg: &crate::config::AgentConfig,
@@ -1446,7 +1583,7 @@ fn run_stop(
         runs,
         seat,
         reads_latest(l, runs, seat, cfg),
-        l.state.faults.get(&name).is_some_and(|f| !f.is_empty()),
+        fault,
         l.state.paused.contains(&name),
         l.state.in_hand(&name).next().is_some(),
         claimable(l, cfg.role),
@@ -1647,7 +1784,7 @@ fn run_of(
     })
 }
 
-/// An item a seat has in hand, as its line names it: the id, and for
+/// An item a seat has in hand, as its line gives it: the id, and for
 /// one finished and not merged, that it waits for its merge.
 fn in_hand_words(item: &str, state: Option<&str>) -> String {
     match state {
@@ -1760,7 +1897,9 @@ fn next_said(seat: &str, st: &Stopped, next: &str) -> String {
             format!("`ris status` says what is missing: allow it in [runner], then `{next}`")
         }
         (StopReason::WorkReady, _) => work_ready_next(seat, next),
-        (StopReason::NothingLeft, _) => format!("`{next}` once there is more for it"),
+        (StopReason::NothingLeft | StopReason::FaultOver, _) => {
+            format!("`{next}` once there is more for it")
+        }
         (StopReason::Holding, _) => format!("`{next}` starts it again to finish what it holds"),
         (StopReason::NoResult, _) => {
             format!("`ris logs {seat}` shows where it was cut off, `{next}` starts it again")
@@ -1799,7 +1938,7 @@ fn shown(p: &Project, path: &Path) -> String {
 /// Which agent tool runs a seat, whether with the person's own setup
 /// for it, at which reasoning level and on which model: the model its
 /// binding asks for, or that it runs on the tool's own default, which
-/// is known after a run only where the tool's output names it.
+/// is known after a run only where the tool's output gives it.
 fn runs_on(s: &Seat) -> String {
     let setup = if s.person_setup { "with" } else { "without" };
     let on = format!(
@@ -1809,12 +1948,12 @@ fn runs_on(s: &Seat) -> String {
     match (&s.model, s.runs_name_model) {
         (Some(model), _) => format!("{on}, model {model}"),
         (None, true) => format!(
-            "{on}, model: the tool's default; `ris logs {}` names the one a run used",
+            "{on}, model: the tool's default; `ris logs {}` gives the one a run used",
             s.seat
         ),
         (None, false) => format!(
             "{on}, model: the tool's default, which its runs do not record; \
-             name one in the seat's binding to know it"
+             give one in the seat's binding to know it"
         ),
     }
 }
@@ -2038,7 +2177,7 @@ fn last_said(last: &crate::runner::LastLine) -> String {
     }
 }
 
-/// Where `seat` works, as its line in `ris status` names it: its
+/// Where `seat` works, as its line in `ris status` gives it: its
 /// worktree as `shown` gives it, or the command that makes one.
 fn place(shown: Option<String>, seat: &str) -> String {
     shown.unwrap_or_else(|| format!("no worktree (ris worktree {seat})"))
@@ -2078,10 +2217,11 @@ pub fn render(p: &Project, l: &Loaded) -> Output {
         .into_iter()
         .map(|line| format!("{line}\n"));
     let supervisor = supervisor(p, l);
+    let retire_requests = crate::render::retire::open(l);
     let text: String = seat_text
         .chain(none)
         .chain(faults)
-        .chain([waiting])
+        .chain([waiting, crate::render::retire::lines(&retire_requests)])
         .chain(spot)
         .chain(reviewed)
         .chain(after_merge_lines)
@@ -2095,6 +2235,7 @@ pub fn render(p: &Project, l: &Loaded) -> Output {
         &crate::schema::Status {
             seats,
             follow_ups,
+            retire_requests,
             spot_check,
             reviews,
             supervisor,

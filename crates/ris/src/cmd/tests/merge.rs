@@ -33,6 +33,8 @@ fn merged(item: ItemId, commit: &str) -> Structure {
     Structure::ItemMerged {
         item,
         commit: CommitHash(commit.to_owned()),
+        lines_added: None,
+        lines_removed: None,
     }
 }
 
@@ -227,7 +229,7 @@ fn a_rebase_is_refused_on_a_conflict_or_a_rules_file_the_seat_cannot_write() {
         refusal(refuse_rebase(item, "rook", "phase/P-3", outlook, writable))
     };
 
-    // A conflict is refused before the rebase starts, naming the files,
+    // A conflict is refused before the rebase starts, listing the files,
     // whatever the seat may write.
     let why = rebase(RebaseOutlook::Conflict(files(&["a.rs", "b.rs"])), &all).unwrap();
     assert!(
@@ -255,7 +257,7 @@ fn a_rebase_is_refused_on_a_conflict_or_a_rules_file_the_seat_cannot_write() {
     };
     assert_eq!(rebase(clean(), &all), None);
 
-    // One it cannot: refused, naming only that one and the seat whose
+    // One it cannot: refused, citing only that one and the seat whose
     // `ris up` brings the branch up.
     let only_claude = |file: &str| file == "CLAUDE.md";
     let why = rebase(clean(), &only_claude).unwrap();
@@ -421,7 +423,7 @@ fn every_refusal_of_a_merge_ends_with_what_to_do_next() {
     ));
     let file = || CliError::Io(std::io::Error::other("no such file"));
     assert_eq!(said(file()), format!("{}{left}", file()));
-    // A refusal that names its next step keeps it, and gets no second:
+    // A refusal that gives its next step keeps it, and gets no second:
     // one in words, one by the core, a failed check.
     let named = "refused: it conflicts\n  next: rebase, and run `ris merge I-7` again";
     assert_eq!(said(CliError::Other(named.into())), named);
@@ -438,16 +440,16 @@ fn every_refusal_of_a_merge_ends_with_what_to_do_next() {
     // says itself what finishes it, and is left as it is.
     let newer = with_next(
         item,
-        CliError::Store(StoreError::UnknownKind {
+        CliError::Store(StoreError::Newer {
             seq: 9,
-            kind: "a_kind_no_build_has".into(),
+            unknown: ris_core::unknown::Unknown::Kind("a_kind_no_build_has".into()),
         }),
     );
     assert!(matches!(newer, CliError::Store(_)), "{newer}");
 }
 
 /// The branch a merge lands on is read at its tip; one not in the
-/// repository is refused in words that name it and say what is next,
+/// repository is refused in words that cite it and say what is next,
 /// though git itself says nothing of it.
 #[test]
 fn a_landing_branch_not_in_the_repository_is_refused_naming_it() {
@@ -479,7 +481,7 @@ fn a_commit_given_by_any_name_is_its_full_hash() {
     assert_eq!(full_hash(&p, &full[..7]).unwrap(), full);
     assert_eq!(full_hash(&p, "HEAD").unwrap(), full);
     let why = refusal(full_hash(&p, "no-such-ref").map(|_| ())).unwrap();
-    assert!(why.contains("no-such-ref names no commit"), "{why}");
+    assert!(why.contains("no-such-ref refers to no commit"), "{why}");
 }
 
 /// A merge from the main checkout given `--commit` a short hash records

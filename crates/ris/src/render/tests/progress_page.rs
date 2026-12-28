@@ -87,7 +87,8 @@ fn first() -> Value {
             "items": 4, "merged": 1,
             "in_progress": [{"item": "I-3", "seat": "heron"}],
             "set_aside": ["I-2"], "not_started": 1,
-            "open_decisions": ["D-1"], "sent_back": [], "follow_ups": 0, "faults": [], "running": ["heron"],
+            "open_decisions": ["D-1"], "retire_requests": [], "sent_back": [], "follow_ups": 0,
+            "faults": [], "running": ["heron"],
             "ready_to_close": false, "reviewed": false, "reviews": [],
             "spot_check": {"state": "missing"}, "after_merge": []
         },
@@ -154,6 +155,7 @@ fn first() -> Value {
         "built_at": AT,
         "stale_after_seconds": STALE_AFTER.as_secs(),
         "look_error": null,
+        "supervisor": {"state": "up", "line": "supervisor: running; it starts the seats"},
         "config_unreadable": false
     })
 }
@@ -209,6 +211,7 @@ fn between_phases() -> Value {
         "built_at": AT,
         "stale_after_seconds": STALE_AFTER.as_secs(),
         "look_error": null,
+        "supervisor": {"state": "up", "line": "supervisor: running; it starts the seats"},
         "config_unreadable": false
     })
 }
@@ -382,7 +385,7 @@ fn the_page_draws_the_phase_the_tree_the_seats_the_decisions_the_checks_and_the_
     );
     assert_eq!(s["decisions"], json!(["D-1 about I-2  which store?"]));
 
-    // A seat that stopped with work ready for it says so, naming it.
+    // A seat that stopped with work ready for it says so, citing it.
     let ready = run(&work_ready()).state();
     assert_eq!(
         ready["seats"][2],
@@ -449,7 +452,7 @@ fn the_page_draws_the_phase_the_tree_the_seats_the_decisions_the_checks_and_the_
     assert_eq!(marked(&s, "events", "fresh"), [false; 3]);
 }
 
-/// A seat whose handed-over work runs a check names it on its row in the
+/// A seat whose handed-over work runs a check gives it on its row in the
 /// words of `ris status`, and is marked possibly stuck from the check and
 /// not from its quiet: not while the check is within its usual time,
 /// and as `ris status` says it once it is past it.
@@ -477,7 +480,7 @@ fn a_seat_row_names_the_check_its_work_runs_and_marks_it_from_the_check() {
 }
 
 /// A seat whose session has ended after `ris done`, the usual seat whose
-/// checks run, names the check on its row and is marked from it, as
+/// checks run, gives the check on its row and is marked from it, as
 /// `ris status` does whatever the seat's running flag says.
 #[test]
 fn a_stopped_seat_row_names_the_check_its_work_runs_and_marks_it_from_the_check() {
@@ -495,6 +498,102 @@ fn a_stopped_seat_row_names_the_check_its_work_runs_and_marks_it_from_the_check(
     assert_eq!(row(running_test(false)), format!("{held}{named}"));
     let stuck = crate::status::stuck_said(None, &[heron_work(running_test(true))]).unwrap();
     assert_eq!(row(running_test(true)), format!("{held}; {stuck}{named}"));
+}
+
+/// The lines of the first seat's handed-over work, and of the check it
+/// runs, in `doc`: each one's words and whether it is drawn running and
+/// whether pending.
+fn work_rows(doc: &Value) -> Vec<(String, bool, bool)> {
+    run(doc).state()["work"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            (
+                r["text"].as_str().unwrap().to_owned(),
+                r["running"].as_bool().unwrap(),
+                r["pending"].as_bool().unwrap(),
+            )
+        })
+        .collect()
+}
+
+/// A seat's handed-over work is drawn in the colour of its stage, as the
+/// document gives it and not from its words: running, with the check it
+/// runs, while its checks run and while its merge holds the merge lock;
+/// pending while its merge waits its turn in the line of merges; and a
+/// seat with no work handed over draws no such line.
+#[test]
+fn a_seats_handed_over_work_is_drawn_in_the_colour_of_its_stage() {
+    use crate::schema::{SeatMergeLine, SeatMergeLock, SeatWork, WorkStage};
+    use ris_core::primitives::CheckStage;
+    let with_work = |work: SeatWork| {
+        set(
+            &stopped_checking(running_test(false)),
+            "/seats/0/work",
+            json!([work]),
+        )
+    };
+    let check = crate::status::check_said(&running_test(false));
+
+    let at_checks = heron_work(running_test(false));
+    assert_eq!(
+        work_rows(&with_work(at_checks.clone())),
+        [
+            (format!("I-3 handed over: {}", at_checks.said), true, false),
+            (check.trim_start().to_owned(), true, false),
+        ]
+    );
+
+    let lock = SeatMergeLock {
+        holds: true,
+        holder: "I-3".into(),
+        holder_seat: "heron".into(),
+    };
+    let merge_check = crate::schema::RunningCheck {
+        stage: CheckStage::Merge,
+        ..running_test(false)
+    };
+    let merging = SeatWork {
+        stage: WorkStage::Merging,
+        said: crate::status::stage_said(WorkStage::Merging, None, Some(&lock)),
+        merge_lock: Some(lock),
+        check: Some(merge_check.clone()),
+        ..at_checks.clone()
+    };
+    assert_eq!(
+        work_rows(&with_work(merging.clone())),
+        [
+            (format!("I-3 handed over: {}", merging.said), true, false),
+            (
+                crate::status::check_said(&merge_check)
+                    .trim_start()
+                    .to_owned(),
+                true,
+                false
+            ),
+        ]
+    );
+
+    let line = SeatMergeLine {
+        ahead: 1,
+        merging: ris_core::ids::ItemId(9),
+        merging_seat: "kite".into(),
+        merging_seconds: 240,
+    };
+    let in_line = SeatWork {
+        stage: WorkStage::MergeLine,
+        said: crate::status::stage_said(WorkStage::MergeLine, Some(&line), None),
+        merge_line: Some(line),
+        check: None,
+        ..at_checks
+    };
+    assert_eq!(
+        work_rows(&with_work(in_line.clone())),
+        [(format!("I-3 handed over: {}", in_line.said), false, true)]
+    );
+
+    assert_eq!(work_rows(&first()), []);
 }
 
 /// A seat that waits says what `ris summary` and `ris status` say of
@@ -806,6 +905,24 @@ fn a_hidden_page_counts_as_looked_away_from() {
     );
 }
 
+/// How the phases grew is a measurement, read on the Metrics view: the
+/// Progress view has no section for it and opens on the items, with a
+/// phase open and with none.
+#[test]
+fn the_page_opens_on_its_items_and_has_no_growth_section() {
+    for doc in [first(), between_phases()] {
+        let s = run(&doc).state();
+        let sections: Vec<&str> = s["sections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert_eq!(sections.first(), Some(&"items"), "{sections:?}");
+        assert!(!sections.contains(&"growth"), "{sections:?}");
+    }
+}
+
 #[test]
 fn with_no_phase_open_the_page_says_so_and_lists_what_is_tagged_for_the_next() {
     let s = run(&between_phases()).state();
@@ -922,7 +1039,7 @@ fn seat_details(page: &Page) -> Vec<String> {
     serde_json::from_str(&page.eval("__seatDetails()").unwrap()).unwrap()
 }
 
-/// With nothing opened, a seat's line names what its item in hand waits
+/// With nothing opened, a seat's line says what its item in hand waits
 /// on and that thing's state, in the words `ris status` gives.
 #[test]
 fn a_seat_s_line_names_what_its_item_waits_on() {

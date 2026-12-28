@@ -125,7 +125,7 @@ pub fn since(l: &Loaded, phase: PhaseId, check: &str, commit: &CommitHash) -> Ve
         .log
         .iter()
         .filter_map(|e| match &e.structure {
-            Structure::ItemMerged { item, commit }
+            Structure::ItemMerged { item, commit, .. }
                 if l.state
                     .items
                     .get(item)

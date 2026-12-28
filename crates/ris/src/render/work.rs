@@ -16,7 +16,7 @@
 //! one statement of them (`super::state_style`).
 //!
 //! Each of those pages is written so its parts can stand beside the
-//! others': its style names its own elements by id, and its script
+//! others': its style refers to its own elements by id, and its script
 //! reads its first document from an element that only its own page
 //! need hold.
 
@@ -134,7 +134,7 @@ pub struct Showing<'a> {
 }
 
 /// The page, self-contained, with `firsts` as the first document of
-/// each view, opening on `view` where its address names none, as the
+/// each view, opening on `view` where its address gives none, as the
 /// window serves it for `showing`. In the window each view then asks for
 /// its own later documents (`crate::follow`), at
 /// `crate::progress::ASKS`, `crate::map_live::ASKS`,

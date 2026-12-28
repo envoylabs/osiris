@@ -97,14 +97,34 @@ pub struct Item {
     /// Agents that have reviewed it, in order.
     pub audited_by: Vec<AgentName>,
     pub state: ItemState,
-    /// The decisions it carries out, in id order: named when it was
+    /// The decisions it carries out, in id order: cited when it was
     /// added, or recorded as a decision's follow-up.
     #[serde(default)]
     pub carries: Vec<DecisionId>,
-    /// The merged item whose work this one corrects, named when it was
+    /// The merged item whose work this one corrects, cited when it was
     /// added. Unlike `depends_on`, it holds nothing back.
     #[serde(default)]
     pub reworks: Option<ItemId>,
+    /// Who added it, the person or a seat; none where the event that
+    /// added it was written before it recorded that.
+    #[serde(default)]
+    pub added_by: Option<Actor>,
+    /// The open request to retire it, while one stands: made by a seat
+    /// that found nothing left to build, and closed when the person
+    /// retires the item or refuses the request.
+    #[serde(default)]
+    pub retire_request: Option<RetireRequest>,
+}
+
+/// A seat's request that the person retire an item, since it found
+/// nothing left to build. It sets the item aside
+/// ([`Blocker::RetireRequest`]) while it stands.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RetireRequest {
+    /// The seat that asked.
+    pub by: AgentName,
+    /// The event that recorded it; its text part holds `reason`.
+    pub at: u64,
 }
 
 impl Item {
@@ -172,6 +192,14 @@ impl ItemState {
         }
     }
 
+    /// The seat that holds the item, where it is claimed.
+    pub fn claimant(&self) -> Option<&AgentName> {
+        match self {
+            Self::Claimed { agent } => Some(agent),
+            _ => None,
+        }
+    }
+
     /// Whether the item was taken out of the work without landing:
     /// superseded or retired.
     pub fn is_withdrawn(&self) -> bool {
@@ -193,6 +221,10 @@ pub enum Blocker {
     Decision(DecisionId),
     Item(ItemId),
     Action(ActionId),
+    /// A seat's open request that the person retire the item, kept on
+    /// the item; it has no id of its own, since an item has one open
+    /// request at most.
+    RetireRequest,
 }
 
 /// Something only the person can do: run a trial, provide a
@@ -334,7 +366,7 @@ pub enum FollowUp {
     Queued,
     /// A seat or the person is following it up, since event `at`.
     Held { by: Actor, at: u64 },
-    /// Followed up at event `at`: by `items`, or, when none is named,
+    /// Followed up at event `at`: by `items`, or, when none is given,
     /// by nothing, with the event's text part holding `why`.
     Done {
         by: Actor,
@@ -428,7 +460,7 @@ impl WorkKind {
     }
 }
 
-/// A process as it named itself when it began: its process id and the
+/// A process as it stated itself when it began: its process id and the
 /// process group it was in. The log holds one for each process `ris`
 /// may later stop (a seat's run, a worker), and `ris` stops no process
 /// it reads of anywhere else.
@@ -632,6 +664,14 @@ pub enum ConfigCommand {
     SeatNameRunners,
 }
 
+/// The lines a merged commit adds and removes, against its parent, as
+/// git counts them (`git diff --numstat`); a binary file counts none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MergedLines {
+    pub added: u64,
+    pub removed: u64,
+}
+
 /// The stage that kept a merge from landing. Contains no command output.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -678,7 +718,7 @@ pub struct RunUsage {
     pub partial: bool,
     /// The tokens by model, one entry a model, in the order the adapter
     /// reads them. The event's text part carries each model's name as
-    /// `model.{n}`, where the output names it.
+    /// `model.{n}`, where the output gives it.
     pub models: Vec<ModelTokens>,
     /// The turns the tool reports for the run; `None` for a tool that
     /// reports none, or a run with no closing report.
@@ -757,7 +797,7 @@ impl ShareTo {
     }
 }
 
-/// The tokens one model used in a run, by kind, as the tool names
+/// The tokens one model used in a run, by kind, as the tool calls
 /// them. What each kind includes is the tool's, and each adapter's notes
 /// say what is known of it.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

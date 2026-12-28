@@ -216,7 +216,7 @@ fn a_reset_is_a_time_only_with_a_date_a_clock_time_and_a_zone() {
         Some(1_796_083_500_000)
     );
     // The forms on record have no zone, and a clock time alone has no
-    // date: neither names an instant.
+    // date: neither means an instant.
     for words in [
         "Dec 12th, 2026 9:00 AM",
         "3:20 PM",
@@ -311,7 +311,7 @@ fn the_drill_finds_the_commands_a_run_made() {
         .to_string()
     };
     let bad = [
-        command("1", "bash -lc 'cat PLAN.md'"),
+        command("1", "bash -lc 'cat DESIGN.md'"),
         command("2", "bash -lc 'ris inbox; ris ready; ris report'"),
         command("3", "bash -lc 'RIS_AGENT=person ris decide D-1 0'"),
     ]
@@ -407,7 +407,7 @@ fn a_run_gives_its_turns_tokens_as_reported_and_no_spend() {
     assert_eq!(
         used.models().collect::<Vec<_>>(),
         [(None, &reported)],
-        "the tool names no model, beside the run's one model's tokens"
+        "the tool gives no model, beside the run's one model's tokens"
     );
     let u = used.usage();
     assert!(!u.partial);

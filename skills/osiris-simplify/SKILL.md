@@ -11,15 +11,15 @@ never changes what the code does. A defect, where the change does the
 wrong thing, is the review's (`ris skill osiris-review`), not a finding
 here.
 
-## 1. Name the change set
+## 1. Find the change set
 
 The change set is a range of commits, read with git. Whoever asked for
-the pass names it. Where they did not:
+the pass gives it. Where they did not:
 
 - Your own change, before it is committed, is `git status` and
   `git diff HEAD`; once committed, `git show HEAD`.
 - A phase's whole change is its branch against the main line:
-  `git diff <main line>...phase/P-n`. `ris summary` names the open
+  `git diff <main line>...phase/P-n`. `ris summary` gives the open
   phase.
 
 List its files with `git diff --stat <base>...<tip>`, and read the
@@ -55,7 +55,7 @@ beside it. Look for four things.
   one use, or the other way round. What to do instead: where it
   belongs, by name.
 
-Hold the change to the standing rules as you go, and name the rule
+Hold the change to the standing rules as you go, and cite the rule
 where one is broken.
 
 ## 3. Check each before you report it
@@ -65,7 +65,7 @@ behaviour as it is. For each:
 
 - Read every caller of what you would change. A simpler form that
   changes what one caller gets is a defect, not a simplification.
-- Something the project already has is named by its file and its
+- Something the project already has is cited by its file and its
   name, after you have read that it does the same.
 - Code the change set did not touch is not a finding of this pass. If
   it is worth doing, it is an item of its own (`ris item add`).

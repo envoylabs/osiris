@@ -12,13 +12,14 @@
 //! The build runs in a detached checkout of the commit kept outside the
 //! repository, so a seat's work in progress never reaches it: tracked
 //! files are reset to the commit and untracked ones removed before each
-//! build, while ignored files (a build cache) are kept. The binary is
+//! build, while ignored files (a build cache) are kept. It builds with
+//! the cargo home of the person's runs, which no seat may write
+//! ([`stage`]). The binary is
 //! copied beside its destination and renamed over it, so the installed
 //! program is never half written. Off unless `[install]` is configured.
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use itertools::Itertools;
 use ris_core::event::{Event, Structure};
@@ -53,7 +54,7 @@ pub struct InstallConfig {
 /// The last good build: the commit and item of the last merge in `log`.
 pub fn last_merged(log: &[Event]) -> Option<(ItemId, String)> {
     log.iter().rev().find_map(|e| match &e.structure {
-        Structure::ItemMerged { item, commit } => Some((*item, commit.0.clone())),
+        Structure::ItemMerged { item, commit, .. } => Some((*item, commit.0.clone())),
         _ => None,
     })
 }
@@ -106,24 +107,20 @@ fn read_trimmed(path: &Path) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-fn run(dir: &Path, program: &str, args: &[&str]) -> Result<String, String> {
-    let out = Command::new(program)
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .map_err(|e| format!("{program}: {e}"))?;
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    if out.status.success() {
-        Ok(text.trim().to_owned())
+/// Run the `[install]` build `command` by `sh -c` in the checkout at
+/// `dir`, with the variables `env` set beside those of this process
+/// ([`crate::checks::run_sh`]). A build that fails gives the last lines
+/// it printed.
+fn build(dir: &Path, command: &str, env: &[(&str, PathBuf)]) -> Result<(), String> {
+    let (status, text) = crate::checks::run_sh(dir, &["-c".to_owned(), command.to_owned()], env)
+        .map_err(|e| format!("sh: {e}"))?;
+    if status.success() {
+        Ok(())
     } else {
         // The last lines say why; the rest is the build's progress.
         let lines: Vec<&str> = text.lines().collect();
         let tail = lines[lines.len().saturating_sub(15)..].join("\n");
-        Err(format!("{program} {} failed:\n{tail}", args.join(" ")))
+        Err(format!("sh -c {command} failed:\n{tail}"))
     }
 }
 
@@ -141,13 +138,19 @@ pub struct Staged {
 /// and copy the program beside the installed one. Nothing installed is
 /// changed: [`place`] renames it over the installed program. Left
 /// staged, the next [`stage`] writes over it.
+///
+/// The build runs as the person, outside any sandbox, so it is given the
+/// variables of the person's runs (`crate::checks::persons_environment`):
+/// it builds with the cargo home no seat may write, and never with the
+/// one this process has, which the seats may write as their build cache.
 pub fn stage(root: &Path, cfg: &InstallConfig, commit: &str) -> Result<Staged, CliError> {
     let paths = cfg.paths(root);
     let full = crate::git::commit(root, commit).map_err(|e| unresolved(commit, &e))?;
+    let env = crate::checks::persons_environment(root)?;
     let attempt = || -> Result<PathBuf, String> {
         // Untracked files go; ignored ones (the build cache) stay.
         crate::checkout::detached(root, &paths.src, &full)?;
-        run(&paths.src, "sh", &["-c", &cfg.build])?;
+        build(&paths.src, &cfg.build, &env)?;
         let artifact = paths.src.join(&cfg.artifact);
         let parent = paths
             .to
@@ -157,7 +160,7 @@ pub fn stage(root: &Path, cfg: &InstallConfig, commit: &str) -> Result<Staged, C
         let name = paths
             .to
             .file_name()
-            .ok_or_else(|| "`to` names no file".to_owned())?
+            .ok_or_else(|| "`to` gives no file".to_owned())?
             .to_string_lossy();
         let staged = parent.join(format!(".{name}.ris-install"));
         fs::copy(&artifact, &staged).map_err(|e| format!("copying the built program: {e}"))?;
@@ -186,7 +189,7 @@ pub fn stage(root: &Path, cfg: &InstallConfig, commit: &str) -> Result<Staged, C
 fn unresolved(commit: &str, git_error: &str) -> CliError {
     CliError::Other(if git_error.is_empty() {
         format!(
-            "could not install: `{commit}` names no commit in this repository\n  \
+            "could not install: `{commit}` refers to no commit in this repository\n  \
              next: the build is of the last merge's commit; fetch or restore it here, then `ris install`"
         )
     } else {
@@ -208,9 +211,7 @@ pub fn place(root: &Path, cfg: &InstallConfig, staged: Staged) -> Result<String,
 /// Record the build of `full` as failed, so it is not retried on every
 /// command, and the error that says so.
 fn failed(paths: &Paths, full: &str, e: &str) -> CliError {
-    if let Some(parent) = paths.failed.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
+    let _ = crate::parent_dir::made(&paths.failed);
     let _ = fs::write(&paths.failed, format!("{full}\n"));
     CliError::Other(format!(
         "could not install the build of {}: {e}\n  next: fix the build on the phase branch, then `ris install`",
@@ -244,7 +245,7 @@ pub fn running_items(root: &Path) -> Vec<ItemId> {
         .collect()
 }
 
-/// The items `running` names, as a line shows them.
+/// The items `running` lists, as a line shows them.
 fn items_line(running: &[ItemId]) -> String {
     running.iter().map(ItemId::to_string).join(", ")
 }

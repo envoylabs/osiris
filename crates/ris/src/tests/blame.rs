@@ -1,8 +1,8 @@
 use super::*;
 
-/// Of the commits blame names, the one with the latest committer time;
+/// Of the commits blame cites, the one with the latest committer time;
 /// a line of the file that looks like a commit is not one, and a line
-/// not committed yet names none.
+/// not committed yet cites none.
 #[test]
 fn the_latest_commit_blamed_is_the_last_to_change_a_line() {
     let older = "a".repeat(40);

@@ -10,7 +10,7 @@
 //! second.
 //!
 //! A worker is the same `ris` binary run with the command's own
-//! arguments behind [`FLAG`], which names its directory under
+//! arguments behind [`FLAG`], which gives its directory under
 //! `.osiris/work/`, one for each item and command. In it are:
 //!
 //! - `out` and `err`: what the worker prints. The command that starts
@@ -36,7 +36,7 @@
 //! group of its own, so neither a stop of the command's process group
 //! nor of the processes the command started reaches it.
 //!
-//! The worker names its process and its process group, which holds the
+//! The worker gives its process and its process group, which holds the
 //! checks it runs, in the log as it begins (`WorkBegun`). It ends that
 //! group itself when the log has its seat brought down at once (`ris
 //! down --now`, `crate::process`); no other process signals it.

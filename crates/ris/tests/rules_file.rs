@@ -26,7 +26,7 @@ const SOURCE: &str = "docs/project-rules.md";
 const RULES_FILE: &str = "AGENTS.md";
 
 /// The starter rules are the project's own part: none of their headings
-/// is one of the rules every seat is given, and they name neither `ris`
+/// is one of the rules every seat is given, and they cite neither `ris`
 /// nor this repository's code.
 #[test]
 fn the_starter_rules_are_the_projects_own_part() {
@@ -158,7 +158,7 @@ fn the_rules_decide_from_recorded_facts_not_wording() {
         .collect::<Vec<_>>()
         .join(" ");
     for words in [
-        "An item that asks the code to decide, refuse or count something names the recorded fact it goes by",
+        "An item that asks the code to decide, refuse or count something states the recorded fact it goes by",
         "Code that decides, refuses or counts from the words of a text, where a recorded fact should decide it, is a finding.",
     ] {
         assert!(seats.contains(words), "missing: {words}");
@@ -334,7 +334,7 @@ fn the_rules_keep_finding_a_fact_out_with_the_seat() {
     for words in [
         "a decision never asks the person to find a fact out",
         "The facts it rests on are yours to check before you raise it, and its case quotes them",
-        "name the host or the tool and the fact that needed it, take another item, \
+        "state the host or the tool and the fact that needed it, take another item, \
          and build nothing on the unchecked fact",
         "with the page, the section, the words quoted and the date read",
     ] {

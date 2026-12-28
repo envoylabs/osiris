@@ -14,7 +14,7 @@
 //! in, and a seat is where most waits are. kqueue sees a write to a file
 //! it watches, and a file added to or taken from a directory it
 //! watches, but not a write to a file inside a watched directory; so a
-//! wait names the files it follows as well as their directories, and
+//! wait lists the files it follows as well as their directories, and
 //! renews its watches every time it wakes, so that a file removed and
 //! made again is followed, and so is a file or a directory that was not
 //! there when the wait began.

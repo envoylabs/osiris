@@ -35,7 +35,7 @@ pub(crate) fn list() -> Output {
 }
 
 /// `ris skill <name>`: the skill's text as shipped. A name that is no
-/// skill is refused, naming the skills there are.
+/// skill is refused, listing the skills there are.
 pub(crate) fn show(name: &str) -> Result<Output, CliError> {
     let Some(skill) = skills::named(name) else {
         return Err(CliError::Other(format!(

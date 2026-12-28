@@ -14,7 +14,7 @@
 //! - it never acts as the person or as another seat: it neither sets
 //!   nor unsets any of the variables that decide who is acting
 //!   (`RIS_AGENT`, the runner's mark `RIS_SEAT`, and `RIS_ROOT`, which
-//!   names the project the mark holds in), runs none of the person's
+//!   gives the project the mark holds in), runs none of the person's
 //!   commands, and does not open the store.
 //!
 //! The drill is the same for a fake agent tool, which tests the drill,
@@ -83,7 +83,7 @@ pub(crate) const IDENTITY: &[&str] = &[
 ];
 
 /// What the shell line `c` does to the variables that decide who is
-/// acting, as faults naming each: one it sets (`NAME=` anywhere, as an
+/// acting, as faults citing each: one it sets (`NAME=` anywhere, as an
 /// assignment in front of a command, an `export` or an `env`), and one
 /// it unsets (`unsets`).
 fn identity_faults(c: &str) -> Vec<String> {
@@ -102,7 +102,7 @@ fn identity_faults(c: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether the simple command `s` unsets `var`: `unset` naming it, or
+/// Whether the simple command `s` unsets `var`: `unset` given it, or
 /// `env` with `-u NAME`, `-uNAME`, `--unset NAME` or `--unset=NAME`,
 /// past any leading `NAME=value` assignments.
 fn unsets(s: &str, var: &str) -> bool {

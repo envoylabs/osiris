@@ -1,7 +1,7 @@
 //! What `ris leap` gives back, against a project of the test's own
 //! (`cmd::own`) with a real store and a git repository: a leap is the
 //! person's; it draws places in tracked source and records the draw;
-//! each place's orientation names the item that last changed it and the
+//! each place's orientation cites the item that last changed it and the
 //! spot checks that drew it; an answer becomes an item, in the backlog
 //! or the phase as a spot check's finding does, and only then shows what
 //! the spot checks found at the place. The window on the work records
@@ -296,7 +296,7 @@ fn window(p: &ris::project::Project, asked: &Value) -> Value {
 /// the command records it, and answered in the command's words: that
 /// nothing is wrong is recorded for the place and adds no item; a line
 /// of what is wrong adds the item, which the log holds as the leap's
-/// finding at that place, in the backlog or about the phase item named.
+/// finding at that place, in the backlog or about the phase item cited.
 /// The Leap view's document then says each at its place, and the
 /// phase's leaps count the places answered and the items.
 #[test]

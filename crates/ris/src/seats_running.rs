@@ -39,7 +39,7 @@ use ris_core::ids::{AgentName, ItemId, PhaseId};
 use crate::schema::metrics::{AtSeats, Measure, SeatWaiting};
 
 /// The milliseconds in an hour.
-const HOUR_MS: f64 = 3_600_000.0;
+pub(crate) const HOUR_MS: f64 = 3_600_000.0;
 
 /// A stretch of time in milliseconds since the Unix epoch: from `from`
 /// up to `to`, which is not part of it.
@@ -86,6 +86,17 @@ impl Span {
 pub struct Figures {
     pub by_seats_running: Vec<AtSeats>,
     pub waiting_to_merge: BTreeMap<AgentName, SeatWaiting>,
+}
+
+impl Figures {
+    /// The time the phase's writing seats had a run going, summed over
+    /// the seats.
+    pub fn running_ms(&self) -> u64 {
+        self.waiting_to_merge
+            .values()
+            .map(|seat| seat.running_ms)
+            .sum()
+    }
 }
 
 /// The figures of `phase`, from `log`.
@@ -216,7 +227,7 @@ fn stretches(spans: impl Iterator<Item = Span>) -> Vec<Span> {
 }
 
 /// A number to a hundredth.
-fn hundredths(n: f64) -> f64 {
+pub(crate) fn hundredths(n: f64) -> f64 {
     (n * 100.0).round() / 100.0
 }
 

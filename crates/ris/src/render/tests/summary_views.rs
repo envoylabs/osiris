@@ -22,7 +22,7 @@ use crate::project::Loaded;
 use crate::style::Styling;
 use crate::written::{
     add, after, agent, claim, decide, depending, done, loaded_with, never_run, open, retire_all,
-    reworking, seat, send_back, supersede,
+    retire_refuse, retire_request, reworking, seat, send_back, supersede,
 };
 
 /// The seats of a project made with the template.
@@ -71,6 +71,7 @@ fn landed(item: u32) -> [Command; 2] {
         Command::Merge {
             item: ItemId(item),
             commit: CommitHash(format!("c{item}")),
+            lines: None,
         },
     ]
 }
@@ -100,6 +101,46 @@ fn picture(text: &str) -> &str {
         .split("\n--\n")
         .next()
         .unwrap()
+}
+
+/// An open request to retire an item is counted in the line apart from
+/// the decisions, and listed in the footer with its item, seat and
+/// reason; a refusal takes it off both.
+#[test]
+fn a_retire_request_is_counted_and_listed_apart_from_the_decisions() {
+    let asked = written([
+        open("retire"),
+        add("fix the scan", Tag::Open),
+        add("other work", Tag::Open),
+        retire_request(1, "heron", "852664e already fixed it"),
+    ]);
+    let (line, v) = state(&asked);
+    assert_eq!(
+        line,
+        format!(
+            "0 of 2 items merged; 1 set aside; 1 not started; \
+             1 retire request(s) wait on you, apart from the decisions: `ris status`; {NO_SEAT}"
+        )
+    );
+    assert_eq!(v["open_decisions"], json!([]));
+    assert_eq!(v["retire_requests"][0]["item"], "I-1");
+    assert_eq!(v["retire_requests"][0]["seat"], "heron");
+    let text = summary_of(&asked, HERON, false).text;
+    let foot = text.split("\n--\n").nth(1).unwrap();
+    assert!(
+        foot.starts_with(
+            "1 retire request(s) wait on you, apart from the decisions\n  \
+             heron asks to retire I-1: 852664e already fixed it\n  next: "
+        ),
+        "{foot}"
+    );
+    let refused = after(asked, [retire_refuse(1, "the second case is not tested")]);
+    let (line, v) = state(&refused);
+    assert_eq!(
+        line,
+        format!("0 of 2 items merged; 2 not started; {NO_SEAT}")
+    );
+    assert_eq!(v["retire_requests"], json!([]));
 }
 
 #[test]
@@ -211,6 +252,7 @@ fn summary_opens_with_the_phases_state_in_one_line() {
         [Command::SetupFault {
             seat: seat("heron"),
             what: crate::written::text("cannot reach the registry"),
+            about: None,
         }],
     );
     let (line, v) = state(&l);
@@ -301,7 +343,7 @@ fn with_the_auditors_reviews_done_the_line_asks_for_the_review_then_the_close() 
 }
 
 /// A phase opened on a branch of its own name has the summary and the
-/// report name it, in text and as data, and keeps it once closed; a
+/// report give it, in text and as data, and keeps it once closed; a
 /// phase on the default branch has neither spell it out.
 #[test]
 fn a_phase_on_a_branch_of_its_own_name_is_named_by_the_summary_and_the_report() {
@@ -438,7 +480,7 @@ fn summary_shows_the_open_phase_and_counts_the_rest() {
         ),
         "{text}"
     );
-    // The footer counts what is left out and names where it is.
+    // The footer counts what is left out and says where it is.
     assert!(text.contains("1 open decision(s) in all"), "{text}");
     assert!(text.contains("`ris decide`"), "{text}");
     assert!(
@@ -570,7 +612,7 @@ fn a_decision_sent_back_keeps_its_link_and_is_counted_where_it_is_not_shown() {
 
 /// The picture keeps a merged item of the phase, with its state, and
 /// the link to what depended on it: `met`, since nothing waits on it
-/// any more. A claimed item names its holder.
+/// any more. A claimed item gives its holder.
 #[test]
 fn a_merged_item_stays_on_the_picture_with_its_link() {
     let l = written(

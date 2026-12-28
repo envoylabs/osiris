@@ -72,9 +72,10 @@ fn hold_length(log: &[Event], began: &Event, seat: &AgentName) -> Measure<u64> {
 }
 
 /// Whether `e` is a run the supervisor started at a usage limit's reset:
-/// a start recorded as at a reset whose seat's previous stop recorded
-/// when its limit resets. A start at the end of a hold near the limit,
-/// whose stop recorded only `held_back_until`, is not one.
+/// a start recorded as at a reset whose seat's previous stop ended on a
+/// usage limit, as [`Event::run_ended_on_limit`] reads it. A start at
+/// the end of a hold near the limit, whose stop recorded only
+/// `held_back_until`, is not one.
 fn restarted_at_limit(log: &[Event], e: &Event) -> bool {
     let Structure::RunStarted {
         seat,
@@ -87,11 +88,11 @@ fn restarted_at_limit(log: &[Event], e: &Event) -> bool {
     log.iter()
         .rev()
         .filter(|before| before.seq < e.seq)
-        .find_map(|before| match &before.structure {
-            Structure::RunStopped {
-                seat: s, resets_at, ..
-            } if s == seat => Some(resets_at.is_some()),
-            _ => None,
+        .find_map(|before| {
+            before
+                .run_ended_on_limit()
+                .filter(|(s, _)| *s == seat)
+                .map(|(_, on_limit)| on_limit == Some(true))
         })
         .unwrap_or(false)
 }

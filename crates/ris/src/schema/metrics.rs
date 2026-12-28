@@ -2,12 +2,16 @@
 
 use std::collections::BTreeMap;
 
-use ris_core::ids::{AgentName, CheckId, ItemId, PhaseId};
+use ris_core::ids::{Actor, AgentName, CheckId, ItemId, PhaseId};
 use ris_core::primitives::{CheckStage, ModelTokens, PushSource};
 use schemars::JsonSchema;
 use serde::Serialize;
 
 use super::{ItemTokens, KindReview, RaisedByReview};
+
+#[cfg(test)]
+#[path = "tests/metrics.rs"]
+mod tests;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(untagged)]
@@ -20,6 +24,20 @@ impl<T> Measure<T> {
     pub fn unknown(reason: &str) -> Self {
         Self::Unknown {
             unknown: reason.to_owned(),
+        }
+    }
+
+    /// The known value given by `f`, or the same reason it is not known.
+    pub fn map<U>(self, f: impl FnOnce(T) -> U) -> Measure<U> {
+        self.and_then(|value| Measure::Known(f(value)))
+    }
+
+    /// The measure `f` gives from the known value, or the same reason it
+    /// is not known.
+    pub fn and_then<U>(self, f: impl FnOnce(T) -> Measure<U>) -> Measure<U> {
+        match self {
+            Self::Known(value) => f(value),
+            Self::Unknown { unknown } => Measure::Unknown { unknown },
         }
     }
 }
@@ -92,9 +110,175 @@ pub struct Totals {
     pub rework_after_phase: usize,
 }
 
+/// How a phase grew against how it merged, and the rework its items
+/// brought after them.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct Growth {
+    /// The phase's tally, as `ris report --json` gives it.
+    pub tally: crate::render::Tally,
+    /// The merges made while the phase was open for each item it
+    /// opened with; not known for a phase that opened with none.
+    pub merged_per_opened_with: Measure<f64>,
+    /// The items added with a reworks link (`ris item add --reworks`)
+    /// to an item tagged for the phase, counted from the link alone:
+    /// an item added to fix merged work without the link is not among
+    /// them.
+    pub reworks: usize,
+    /// `reworks` for each item tagged for the phase that has merged;
+    /// not known where none has.
+    pub reworks_per_merged: Measure<f64>,
+    /// The items in the longest chain of reworks that starts at an item
+    /// tagged for the phase, that item among them: three for a fix of a
+    /// fix of an item. Zero where no item of the phase is reworked.
+    pub longest_rework_chain: usize,
+    /// Of the items added to the phase itself while it was open (the
+    /// tally's `added_to_phase`), those that rework nothing and depend
+    /// on nothing: beside a low `reworks`, it says how many adds could
+    /// have carried a link and carry none.
+    pub added_unlinked: usize,
+}
+
+/// What a phase cost, in the few figures its measurements open with,
+/// over the runs started while it was open.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+pub struct Cost {
+    /// The merges made while the phase was open, as its tally counts
+    /// them: what each figure "for each merged item" divides by.
+    pub merged: usize,
+    /// The spend of the runs that reported one, summed; not known where
+    /// none did.
+    pub spend_nano_usd: Measure<u64>,
+    /// The runs `spend_nano_usd` is over, and those it leaves out: a run
+    /// with no usage report, or one a model of which reported no spend.
+    pub spend_runs: Covered,
+    /// `spend_nano_usd` for each of `merged`; not known where the spend
+    /// is not, or nothing merged.
+    pub spend_per_merged_nano_usd: Measure<u64>,
+    /// The phase's runs, every one, for each of `merged`, to a
+    /// hundredth; not known where nothing merged.
+    pub runs_per_merged: Measure<f64>,
+    /// The time the writing seats had a run going while the phase was
+    /// open (each seat's `running_ms` in `waiting_to_merge`, summed), for
+    /// each of `merged`, in milliseconds; not known where nothing merged.
+    pub agent_ms_per_merged: Measure<u64>,
+    /// Each model's share of `spend_nano_usd`, the largest first: a
+    /// fraction to a thousandth. Empty where no spend is known.
+    pub spend_by_model: Vec<ModelShare>,
+    /// Each seat's share of `spend_nano_usd`, the same way.
+    pub spend_by_seat: BTreeMap<AgentName, f64>,
+    /// Cache reads as a share of the tokens of every kind (input,
+    /// output, cache read and cache write, added up as the tool counts
+    /// each), a fraction to a thousandth, over the runs of `token_runs`;
+    /// not known where no such run reported every kind. A run counts
+    /// only where its tool's counts of each kind are known to be apart,
+    /// none part of another, since a sum across kinds that overlap counts
+    /// a token twice.
+    pub cache_read_share: Measure<f64>,
+    /// The runs `cache_read_share` is over, and those it leaves out: a
+    /// run with no usage report, with no closing count of its output, or
+    /// on a tool whose counts of each kind are not known to be apart.
+    pub token_runs: Covered,
+    /// Of the runs `token_runs` leaves out, those that reported every
+    /// kind on a tool whose counts of each kind are not known to be
+    /// apart. The tool is the one that started the run, as its
+    /// `run_started` event records it (`runner`); a run whose record
+    /// names no tool known here is among them.
+    pub token_runs_not_apart: usize,
+    /// The runs that ended on their agent tool's usage limit, by seat: a
+    /// stop recorded as one (`usage_limit` on `run_stopped`), or one that
+    /// records when its limit resets (`resets_at`). A seat with none is
+    /// absent.
+    pub ended_on_limit: BTreeMap<AgentName, usize>,
+    /// The stops `ended_on_limit` is counted over, and those it leaves
+    /// out, which do not record how the run ended.
+    pub stops: Covered,
+    /// The lines the merges made while the phase was open changed (each
+    /// merge's `lines_added` and `lines_removed` on `item_merged`, added
+    /// up), over the merges that record them; not known where nothing
+    /// merged, or no merge recorded them.
+    pub lines_merged: Measure<u64>,
+    /// The merges `lines_merged` is over, and those it leaves out, which
+    /// record no count of their lines.
+    pub line_merges: CoveredMerges,
+    /// `spend_nano_usd` for each thousand of `lines_merged`; not known
+    /// where either is not, or the merges changed no line. The spend is
+    /// that of every run that reported one, and the lines those of the
+    /// merges that record them, so where `line_merges` leaves merges out
+    /// the figure is higher than the phase's whole change would give.
+    pub spend_per_thousand_lines_nano_usd: Measure<u64>,
+    /// How the cost of the phase's tokens divides between the kinds of
+    /// token, at the prices the project's configuration gives
+    /// (`[prices."<model>"]`), over the runs of `token_runs`. It is a
+    /// share of what those tokens cost at those prices and not of
+    /// `spend_nano_usd`, the spend the tools reported, and the two need
+    /// not agree. Not known where the configuration gives no price, where
+    /// a model that used tokens has none (the reason lists each such
+    /// model), where no run reported every kind, or where the tokens cost
+    /// nothing at the prices given.
+    pub spend_by_kind: Measure<KindSpend>,
+}
+
+/// What a phase's tokens cost at the configuration's prices, and each
+/// kind of token's share of it.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+pub struct KindSpend {
+    /// The tokens of every kind, each model's at its own prices, in
+    /// billionths of a US dollar: what the shares are shares of.
+    pub priced_nano_usd: u64,
+    /// The input tokens' share, a fraction to a thousandth, as the three
+    /// beside it.
+    pub input: f64,
+    pub output: f64,
+    pub cache_read: f64,
+    pub cache_write: f64,
+}
+
+/// How many of a phase's runs a figure is over, and how many it leaves
+/// out because they do not record what it needs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct Covered {
+    pub runs: usize,
+    pub left_out: usize,
+}
+
+/// How many of a phase's merges a figure is over, and how many it leaves
+/// out because they do not record what it needs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct CoveredMerges {
+    pub merges: usize,
+    pub left_out: usize,
+}
+
+/// One model's share of a phase's spend.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+pub struct ModelShare {
+    /// The model as the run's usage report gives it; null where it gives
+    /// none.
+    pub model: Option<String>,
+    pub share: f64,
+}
+
+/// The cost of the phase before another.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+pub struct CostBefore {
+    pub phase: PhaseId,
+    pub cost: Cost,
+}
+
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct PhaseMetrics {
     pub phase: PhaseId,
+    /// The lines `ris metrics` and the Metrics view open with: what the
+    /// phase cost (`cost`), each figure with that of the phase before
+    /// (`cost_before`) beside it.
+    pub opening: Vec<String>,
+    /// What the phase cost.
+    pub cost: Cost,
+    /// What the phase before it cost: the phase with the next lower
+    /// number. Null for the first phase.
+    pub cost_before: Option<CostBefore>,
+    /// How the phase grew against how it merged.
+    pub growth: Growth,
     pub reviews: Vec<KindReview>,
     /// The spot check, as a row of `reviews`: recorded, skipped at the
     /// close, or neither.
@@ -119,6 +303,11 @@ pub struct PhaseMetrics {
     pub by_model: Vec<ModelUsage>,
     pub usage_notes: Vec<String>,
     pub items_added: Vec<ItemId>,
+    /// The items of `items_added` counted by who added them: the person
+    /// first, then each seat by its name, then those whose adding does
+    /// not record who added them (`by` null), each present only where it
+    /// added one.
+    pub added_by: Vec<AddedBy>,
     pub decisions_raised: usize,
     pub decisions_taken: BTreeMap<String, usize>,
     /// How the substantive decisions seats raised for the person while
@@ -137,6 +326,19 @@ pub struct PhaseMetrics {
     /// open, how much of that time it had an item done and waiting to
     /// merge.
     pub waiting_to_merge: BTreeMap<AgentName, SeatWaiting>,
+}
+
+/// How many of a phase's added items one adder added.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct AddedBy {
+    /// The person or a seat; null for items whose adding was recorded
+    /// before the log recorded who added an item.
+    pub by: Option<Actor>,
+    /// The items it added that correct no merged item's work.
+    pub items: usize,
+    /// The items it added that correct a merged item's work
+    /// (`ris item add --reworks`), counted apart from `items`.
+    pub reworks: usize,
 }
 
 /// Where the time of a phase's items went between their adding and
@@ -221,11 +423,11 @@ pub struct LineUse {
 /// counted from the events written in it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct UsageLimits {
-    /// The runs the supervisor started because the time a seat's
-    /// previous run, stopped on its usage limit, recorded for the limit
-    /// to reset had come (`at_reset` on `run_started`, after a
-    /// `run_stopped` with `resets_at`). A start once a hold near the
-    /// limit ends is not among them.
+    /// The runs the supervisor started at the reset of the usage limit a
+    /// seat's previous run stopped on (`at_reset` on `run_started`, after
+    /// a `run_stopped` recorded as on a limit by `usage_limit`, or one
+    /// that does not say and records `resets_at`). A start once a hold
+    /// near the limit ends is not among them.
     pub restarts: usize,
     /// The checkpoints made of work a seat left unfinished when its run
     /// ended on a usage limit (`checkpoint_made`).
@@ -250,7 +452,7 @@ pub struct UsageLimits {
 pub struct HeldAtLimit {
     pub item: ItemId,
     pub seat: AgentName,
-    /// From the run's end to what `until` names; 0 for an item passed
+    /// From the run's end to what `until` gives; 0 for an item passed
     /// on, which ris takes from the seat before it records the stop.
     pub held_ms: Measure<u64>,
     pub until: HeldUntil,

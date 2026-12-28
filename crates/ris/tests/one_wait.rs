@@ -35,7 +35,7 @@ use crate::common;
 /// The one file a wait is made in, from the workspace's root.
 const ONE: &str = "crates/ris/src/tests/until.rs";
 
-/// What a wait is made of, as this check names each.
+/// What a wait is made of, as this check calls each.
 const SLEEP: &str = "a sleep";
 const CLOCK: &str = "a read of the clock";
 const BOUNDED: &str = "a wait with a bound of its own";

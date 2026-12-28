@@ -1,43 +1,29 @@
 //! `tools/test-starts.sh`, the tool this repository declares for timing
 //! the starts of its test programs, run by `bash` against a stand-in for
-//! cargo that names stand-in test programs, so nothing is built. It is a
+//! cargo that lists stand-in test programs, so nothing is built. It is a
 //! bash script for bash's `time`, so the test runs it with `bash`, given
 //! the script as an argument as the tool's declaration does.
 
 use crate::common;
-use common::Run as _;
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 /// The committed script.
 const SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/test-starts.sh");
 
-/// A directory of the test's own, in its canonical form, with a `bin`
-/// directory in it for the stand-in cargo.
+/// A directory of the test's own for the script to run in.
 fn scratch(name: &str) -> PathBuf {
-    let dir = common::fresh(&format!("test-starts-{name}"));
-    std::fs::create_dir_all(dir.join("bin")).unwrap();
-    dir
+    common::tool_scratch(&format!("test-starts-{name}"))
 }
 
-/// The script run in `dir` with `args`, with `dir/bin` first on PATH.
+/// The script run in `dir` with `args`, against the stand-in cargo there.
 fn starts(dir: &Path, args: &[&str]) -> Output {
-    let path = format!(
-        "{}:{}",
-        dir.join("bin").display(),
-        std::env::var("PATH").unwrap_or_default()
-    );
-    Command::new("bash")
-        .arg(SCRIPT)
-        .args(args)
-        .current_dir(dir)
-        .env("PATH", path)
-        .run()
+    common::tool_script("bash", SCRIPT, dir, args)
 }
 
 /// Each line the script prints, for each program the stand-in cargo
-/// names: its source, the program, and two times in seconds.
+/// lists: its source, the program, and two times in seconds.
 fn line_is_timed(line: &str, source: &str, program: &Path) -> bool {
     let Some(rest) = line.strip_prefix(&format!("{source} ({}): first start ", program.display()))
     else {
@@ -57,7 +43,7 @@ fn each_test_program_cargo_built_is_timed_twice_one_line_for_each() {
     for program in [&lib, &integration] {
         common::stand_in(program, "[ \"$1\" = --list ] && exit 0\nexit 9\n");
     }
-    // cargo names what it built on its standard error, between lines
+    // cargo lists what it built on its standard error, between lines
     // that are no program; it is given the script's arguments.
     common::stand_in(
         &dir.join("bin/cargo"),

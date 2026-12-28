@@ -147,7 +147,7 @@ fn the_map_of_a_phase_is_read_from_git_while_it_is_open_and_once_it_is_closed() 
     assert!(!dir.join("src/net.rs").exists());
 
     // Each file's status and counts as git gives them; the test files
-    // are counted, and named nowhere.
+    // are counted, and listed nowhere.
     let line = |path: &str| {
         let n = node(&doc, path);
         (
@@ -168,7 +168,7 @@ fn the_map_of_a_phase_is_read_from_git_while_it_is_open_and_once_it_is_closed() 
     );
     assert!(
         !doc.to_string().contains("tests/"),
-        "no node, edge or diff names a test file: {doc}"
+        "no node, edge or diff cites a test file: {doc}"
     );
     // The tip's text is read: a changed file's functions are found in it.
     assert_eq!(node(&doc, "src/net.rs")["functions"][0]["name"], "send");
@@ -308,7 +308,7 @@ fn the_map_of_a_phase_is_read_from_git_while_it_is_open_and_once_it_is_closed() 
     assert_eq!(git(&dir, &["status", "--porcelain"]), "", "ignored");
     assert_eq!(embedded(&fs::read_to_string(&page).unwrap()), judged);
 
-    // Closing names the command, and the closed phase's map is read
+    // Closing gives the command, and the closed phase's map is read
     // from its closing merge: the same files with the same numbers,
     // the judgement kept.
     let closed = ok(

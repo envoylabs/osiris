@@ -127,8 +127,15 @@ pub fn rebase_unfinished(branch: &str, onto: &str) -> String {
 /// which the person's run checks out and builds in outside any sandbox:
 /// a seat that wrote it could point its `.git` at a git directory of its
 /// own, or leave a file in its build cache for the person's checks to
-/// use. The store and evidence beside them stay writable; the chain
-/// shows any tampering with the store.
+/// use. With it, the `.cargo` directory in `.osiris/`, a parent of that
+/// worktree: cargo reads the configuration in every parent of where it
+/// runs, and what it specifies it runs (see [`cargo_protected`]). And the
+/// cargo home that run builds with (`crate::status::after_merge_cargo_home`),
+/// as every build the person's process runs on its own does
+/// (`crate::checks::persons_environment`), whose unpacked dependency
+/// sources they compile and run the build scripts of. The store
+/// and evidence beside them stay writable; the chain shows any
+/// tampering with the store.
 pub fn protected(root: &Path, rules: &Path, dir: &Path) -> Vec<PathBuf> {
     let osiris = root.join(crate::project::DIR);
     let rendered = [root, dir].into_iter().flat_map(|base| {
@@ -143,6 +150,8 @@ pub fn protected(root: &Path, rules: &Path, dir: &Path) -> Vec<PathBuf> {
         osiris.join(crate::project::RULES_FILE),
         rules.to_path_buf(),
         crate::status::after_merge_dir(root),
+        crate::status::after_merge_cargo_home(root),
+        osiris.join(".cargo"),
     ]
     .into_iter()
     .chain(rendered)
@@ -170,9 +179,7 @@ pub fn run(
     root: &Path,
     out: &Outputs,
 ) -> std::io::Result<Option<i32>> {
-    if let Some(parent) = out.log.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
+    crate::parent_dir::made(out.log)?;
     // Mutable by interface: `std::io::Write` writes through `&mut self`.
     let mut file = std::fs::File::create(out.log)?;
     let path = path_with_ris(std::env::current_exe().ok().as_deref());
@@ -335,25 +342,25 @@ pub fn last_said(reads: &dyn Adapter, text: &str) -> Option<String> {
         })
 }
 
-/// The line `ris logs` shows at the top of a run whose output names the
+/// The line `ris logs` shows at the top of a run whose output gives the
 /// model it used (`used`): that model, and beside it what the run was
 /// started with where that differs (an alias of the tool's, or a model
 /// the tool did not give) or was none. `asked` is the model the run's
 /// record says it was started with, `Some(None)` for the tool's
 /// default, and `None` when the record cannot be read, in which case
-/// the model is named alone. `None` where the output names no model.
+/// the model is given alone. `None` where the output gives no model.
 pub fn model_line(used: Option<&str>, asked: Option<Option<&str>>) -> Option<String> {
     let used = used?;
     Some(match asked {
         Some(Some(a)) if a != used => format!("model: {used} (its binding asked for {a})"),
-        Some(None) => format!("model: {used} (the tool's default: its binding names none)"),
+        Some(None) => format!("model: {used} (the tool's default: its binding gives none)"),
         _ => format!("model: {used}"),
     })
 }
 
 /// The line `ris logs` shows at the top of a run for what it loaded of
 /// the person's own setup for its tool: the plugins and MCP servers its
-/// output names, or, for a tool whose output names neither (`None`),
+/// output lists, or, for a tool whose output lists neither (`None`),
 /// that it does not.
 pub fn setup_line(setup: Option<&crate::adapter::Setup>) -> String {
     let listed = |names: &[String]| {
@@ -369,7 +376,7 @@ pub fn setup_line(setup: Option<&crate::adapter::Setup>) -> String {
             listed(&s.plugins),
             listed(&s.mcp_servers)
         ),
-        None => "plugins and MCP servers: not named in this tool's output".to_owned(),
+        None => "plugins and MCP servers: not listed in this tool's output".to_owned(),
     }
 }
 
@@ -402,12 +409,12 @@ pub fn usage_lines(used: &crate::status::RunUse) -> Vec<String> {
 }
 
 /// One model's tokens in a run, on one line. A model whose name the text
-/// checks refused is said to be left out, not unnamed.
+/// checks refused is said to be left out, not to be not given.
 fn model_use_line(m: &crate::status::ModelUse) -> String {
     let name = match (&m.model, m.left_out) {
         (Some(name), _) => name.as_str(),
         (None, true) => "model's name left out: the text checks refused it",
-        (None, false) => "model not named",
+        (None, false) => "model not given",
     };
     format!("  {name}: {}", tokens_words(&m.tokens))
 }
@@ -436,9 +443,9 @@ pub fn tokens_words(t: &ris_core::primitives::ModelTokens) -> String {
 
 /// The lines `ris logs` shows at the top of a run, from `lines`, the
 /// run's next lines: the model the run used (`model_line`) and what it
-/// loaded of the person's setup (`setup_line`), as its output names
-/// them. For a tool whose output names them, nothing until it does; for
-/// one whose output names neither, the line that says so, once there
+/// loaded of the person's setup (`setup_line`), as its output gives
+/// them. For a tool whose output gives them, nothing until it does; for
+/// one whose output gives neither, the line that says so, once there
 /// are lines. `asked` is as `model_line` takes it.
 fn top_lines(reads: &dyn Adapter, lines: &[&str], asked: Option<Option<&str>>) -> Vec<String> {
     if lines.is_empty() {
@@ -489,7 +496,7 @@ pub enum RunEnd {
     /// The tool stopped on its usage limit; `resets` is when the limit
     /// resets, in the tool's own words, when it said, and `resets_at` the
     /// same as a time, in milliseconds since the Unix epoch, where the
-    /// tool gave one that names a single instant.
+    /// tool gave one that states a single instant.
     UsageLimit {
         resets: Option<String>,
         resets_at: Option<u64>,
@@ -581,6 +588,106 @@ pub fn git_protected(git: &GitDirs, dir: &Path) -> Vec<PathBuf> {
             .chain([dir.join(".git")])
     });
     common.chain(own).collect()
+}
+
+/// What in cargo's home cargo reads as configuration, or keeps
+/// credentials or installed programs in. From the Cargo Book, read
+/// 2026-12-27: the reference's Configuration page, "Hierarchical
+/// structure", lists "`$CARGO_HOME/config.toml`" among the files probed
+/// and says "Cargo also reads config files without the `.toml`
+/// extension, such as `.cargo/config`"; its "Credentials" section says
+/// "Configuration values with sensitive information are stored in the
+/// `$CARGO_HOME/credentials.toml` file" and that cargo "reads and writes
+/// credential files without the `.toml` extension"; the guide's "Cargo
+/// Home" page says "The bin directory contains executables of crates
+/// that were installed via `cargo install` or `rustup`".
+///
+/// The rest of the home stays writable as the seats' build cache, and
+/// no build the person's process runs on its own builds with it: the
+/// checks after merges, the closing checks of `ris phase close` and the
+/// `[install]` build of the person's `ris` (`crate::install::stage`) all
+/// build with a home of their own (`crate::checks::persons_environment`). The same
+/// "Cargo Home" page, read 2026-12-27, says of `registry/src` "If a
+/// downloaded `.crate` archive is required by a package, it is unpacked
+/// into `registry/src` folder where rustc will find the `.rs` files",
+/// and of `git/checkouts` that the commit of a git dependency "is
+/// checked out from the bare repo inside `git/db` into this directory";
+/// no page of the book (the copy rustup installs with the stable
+/// toolchain) says that cargo checks an unpacked source against the
+/// registry's checksum again before it builds from it. The one guard
+/// against changed sources it states is for directory sources (the
+/// reference's "Source Replacement" page: a `.cargo-checksum.json` "to
+/// protect against accidental modifications"). So a source a seat edited
+/// there may be built as it is, and only the seats' own builds, in their
+/// sandboxes, and the builds the person types themselves (`cargo`, or
+/// `ris check`, which keeps the environment of whoever runs it), use it.
+/// Denying `registry/src` and
+/// `git/checkouts` instead would fail every seat's build from the first
+/// merge that brings in a dependency not unpacked yet, since cargo
+/// unpacks it there when a build first needs it.
+///
+/// The `env` scripts are rustup's, not cargo's: rustup's installer
+/// writes one for each shell at the top of cargo's home and adds a line
+/// to the shell's profile that sources it, so what a seat wrote there
+/// would run as the person at their next shell start. From rustup's
+/// source, branch `master`, read 2026-12-28:
+/// `src/cli/self_update/unix.rs`, `write_env_files`, has "`let
+/// cargo_home = process.cargo_home()?;`" and "`sh.write_script(&script,
+/// &cargo_home, &bin_dir, home_dir.as_deref())?;`";
+/// `src/cli/self_update/shell.rs`, `write_script`, has "`let env_name =
+/// env_dir.join(script.name);`", with the names "`env`" (the default,
+/// for POSIX sh, bash and zsh), "`env.fish`", "`env.nu`", "`env.tcsh`",
+/// "`env.ps1`" and "`env.xsh`"; `add_to_path` in `unix.rs` appends
+/// `source_string` to each of the shell's `rcs`, such as
+/// "`r#\". \"{}/env\"\"#`" to `.profile`, `.bashrc` or `.zshenv`.
+const CARGO_HOME_PROTECTED: [&str; 11] = [
+    "config.toml",
+    "config",
+    "credentials.toml",
+    "credentials",
+    "bin",
+    "env",
+    "env.fish",
+    "env.nu",
+    "env.tcsh",
+    "env.ps1",
+    "env.xsh",
+];
+
+/// What in cargo's home at `cargo_home` a seat must never write, though
+/// a project may let it write the home as a build cache
+/// (`[runner] write`): the files cargo reads as configuration, its
+/// credentials, the programs installed there, and the scripts rustup has
+/// the person's shell source (`CARGO_HOME_PROTECTED`). A build the
+/// person's process runs on its own (`crate::checks::persons_environment`
+/// lists them) runs cargo outside any sandbox, with a home
+/// of its own, but still reads this home's configuration where this home
+/// is the `.cargo` of a parent of the project (the Configuration page's
+/// "Hierarchical structure": cargo "looks for configuration files in the
+/// current directory and all parent directories"), and the
+/// configuration gives programs cargo runs (the Configuration page,
+/// read 2026-12-27, under `build.rustc-wrapper`: "Sets a wrapper to
+/// execute instead of `rustc`"), so a seat that wrote it would have
+/// its code run as the person. They are denied whether or not a grant
+/// covers them, so a wider grant (the home directory whole) does not
+/// reach them either.
+pub fn cargo_protected(cargo_home: &Path) -> Vec<PathBuf> {
+    CARGO_HOME_PROTECTED
+        .iter()
+        .map(|f| cargo_home.join(f))
+        .collect()
+}
+
+/// Cargo's home: `set`, the value of `CARGO_HOME`, where it is set to
+/// something, and `.cargo` in the `home` directory otherwise (the Cargo
+/// Book's "Cargo Home" page, read 2026-12-27: "By default, the Cargo
+/// home is located in `$HOME/.cargo/`" and "You can alter the location
+/// of the Cargo home by setting the `CARGO_HOME` environmental
+/// variable"). `None` where neither is known.
+pub fn cargo_home(set: Option<std::ffi::OsString>, home: Option<&Path>) -> Option<PathBuf> {
+    set.filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| home.map(|h| h.join(".cargo")))
 }
 
 #[cfg(test)]

@@ -11,7 +11,7 @@
 //! the parse itself knows nothing of effects.
 //!
 //! What is read is what the text says, not what the program does: a
-//! method called on a value (`conn.execute(..)`) names no module and is
+//! method called on a value (`conn.execute(..)`) gives no module and is
 //! not a reference, since which type it belongs to takes a type checker.
 
 use std::collections::BTreeMap;
@@ -44,7 +44,7 @@ pub struct Reference {
 }
 
 /// A call, as far as the text says what it calls: the callee's own
-/// name (`load`, or with its type in front where the call names one:
+/// name (`load`, or with its type in front where the call gives one:
 /// `Store::new`), and the module the file's imports say it comes from
 /// (`crate::store`, `./store`, a Go import path, a Clojure namespace),
 /// or `None` when they say nothing: a name of the file's own.
@@ -52,7 +52,7 @@ pub struct Reference {
 /// A method called on a value is a call only where the text says the
 /// value's type: the type the method is written in (`self`, `this`, a
 /// Go method's receiver), or a parameter or a `let` with its type. It
-/// is then named with that type in front, as a call that names the type
+/// is then given with that type in front, as a call that gives the type
 /// is. A method on any other value is not a call here: its bare name
 /// could mean any type's method of that name, in the repository or not.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -73,7 +73,7 @@ pub struct Parsed {
     pub calls: Vec<Call>,
     /// The namespace a Clojure file declares in its `ns` form.
     pub namespace: Option<String>,
-    /// What the file imports, as it names it: a TypeScript module
+    /// What the file imports, as it gives it: a TypeScript module
     /// specifier (`./store`, `fs`), a Go import path, a Clojure
     /// namespace it requires. Sorted, each once.
     pub imports: Vec<String>,
@@ -88,7 +88,7 @@ pub fn method_separator(language: &str) -> &'static str {
 /// level.
 pub const SUPPORTED: &[&str] = &["rust", "typescript", "go", "clojure"];
 
-/// The kinds of effect a pattern may name.
+/// The kinds of effect a pattern may give.
 pub const KINDS: &[&str] = &["database", "filesystem", "network", "process"];
 
 /// `file`'s functions and references, or `None` when its language is
@@ -123,7 +123,7 @@ enum Found {
     Reference(Reference),
     Call(Call),
     Import(String),
-    /// The namespace a Clojure `ns` form declares, where it names one.
+    /// The namespace a Clojure `ns` form declares, where it gives one.
     Namespace(Option<String>),
 }
 
@@ -430,7 +430,7 @@ const TYPESCRIPT_BINDERS: &[(&str, &str)] = &[
 /// language: once is a name with one meaning throughout; more is a name
 /// shadowed or bound again, whose meaning at a line takes the scopes.
 fn bindings(scope: Node, name: &str, src: &[u8], binders: &[(&str, &str)]) -> usize {
-    // How many times a pattern names it.
+    // How many times a pattern holds it.
     let named = |pattern: Node| -> usize {
         found_in(pattern, &|c| {
             let names = c.kind().contains("identifier") && text(c, src) == name;
@@ -674,7 +674,7 @@ fn rust_owner_type(n: Node, src: &[u8]) -> Option<String> {
     rust_owner(n).map(|owner| bare_type(text(owner, src)))
 }
 
-/// A path as it is named: its text with the white space it may be
+/// A path as it is given: its text with the white space it may be
 /// written with left out.
 fn rust_path(n: Node, src: &[u8]) -> String {
     text(n, src).split_whitespace().collect()
@@ -831,7 +831,7 @@ fn rust_use(n: Node, prefix: &str, src: &[u8]) -> Vec<(String, String)> {
         "scoped_identifier" | "identifier" | "crate" | "super" => {
             vec![named(join_rust(prefix, &rust_path(n, src)))]
         }
-        // `self` in a list names the list's own path.
+        // `self` in a list stands for the list's own path.
         "self" if !prefix.is_empty() => vec![named(prefix.to_owned())],
         "use_as_clause" => n
             .child_by_field_name("path")
@@ -865,7 +865,7 @@ fn rust_use(n: Node, prefix: &str, src: &[u8]) -> Vec<(String, String)> {
 
 // ---- TypeScript ----
 
-/// A module as a reference names it: no quotes, no `node:` prefix.
+/// A module as a reference gives it: no quotes, no `node:` prefix.
 fn module_name(literal: &str) -> String {
     let m = literal.trim_matches(['"', '\'', '`']);
     m.strip_prefix("node:").unwrap_or(m).to_owned()
@@ -885,7 +885,7 @@ fn member_chain(n: Node, src: &[u8]) -> Option<Vec<String>> {
     }
 }
 
-/// The type written for the parameter `name` names, in the nearest
+/// The type written for the parameter called `name`, in the nearest
 /// function that takes one of that name; `None` when none does, or its
 /// type is not one name.
 fn typescript_parameter(name: Node, src: &[u8]) -> Option<String> {
@@ -927,7 +927,7 @@ fn typescript_class<'a>(n: Node, src: &'a [u8]) -> Option<&'a str> {
     .map(|c| text(c, src))
 }
 
-/// What a file's imports give: a module the file imports, as it names
+/// What a file's imports give: a module the file imports, as it gives
 /// it, or a name the file then uses, with what the import says of it.
 enum Imported<T> {
     Module(String),
@@ -952,12 +952,12 @@ fn first_string<'t>(call: Node<'t>) -> Option<Node<'t>> {
         .filter(|first| first.kind() == "string")
 }
 
-/// An imported name's module, and the member it names: none for a
+/// An imported name's module, and the member it stands for: none for a
 /// default or namespace import, or a `require`.
 type TypescriptImport = (String, Option<String>);
 
 /// The names an `import` of `module` brings in, where `c` is a part of
-/// it that names any.
+/// it that gives any.
 fn typescript_import_names(c: Node, module: &str, src: &[u8]) -> Vec<Imported<TypescriptImport>> {
     match c.kind() {
         // `import fs from "fs"`: the default export.
@@ -1032,9 +1032,9 @@ fn typescript_imported(n: Node, src: &[u8]) -> (Vec<Imported<TypescriptImport>>,
 }
 
 fn typescript(root: Node, src: &[u8]) -> Vec<Found> {
-    // Each imported name: the module, and the member it names.
+    // Each imported name: the module, and the member it stands for.
     let (modules, imports) = imported(found_in(root, &|n| typescript_imported(n, src)));
-    // What each imported name stands for, as a reference names it.
+    // What each imported name stands for, as a reference gives it.
     let aliases: BTreeMap<String, String> = imports
         .iter()
         .map(|(local, (module, member))| {
@@ -1191,7 +1191,7 @@ fn go_package(path: &str) -> &str {
     }
 }
 
-/// The type written for the receiver or parameter `name` names, in the
+/// The type written for the receiver or parameter called `name`, in the
 /// nearest function that takes one of that name, as its methods carry
 /// it (`*Store` is `Store`; a type of another package keeps the
 /// package: `store.Store`). `None` when no function around it does.

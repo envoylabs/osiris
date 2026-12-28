@@ -63,7 +63,7 @@ fn only_an_auditor_records_the_reading_of_a_decision() {
         assert!(forbidden_by_role(&p, &wren, command).is_ok());
     }
     // A point failed comes with the finding, and the finding with a
-    // point; a word that names no point is refused with the names.
+    // point; a word that is no point is refused with the names.
     for typed in [
         &["ris", "decision", "read", "D-1", "--fails", "one-thing"][..],
         &["ris", "decision", "read", "D-1", "--finding", "unclear"][..],
@@ -115,6 +115,32 @@ fn an_advisor_may_ask_for_a_tool_and_its_declaration_decides() {
     );
 }
 
+/// A request to retire an item is a writing seat's or an auditor's: an
+/// advisor is refused it by its role, in words that say who asks.
+#[test]
+fn a_writing_seat_or_an_auditor_asks_for_a_retirement_and_an_advisor_does_not() {
+    let p = own::seated(
+        &own::project("role-retire-request"),
+        "[agents.heron]\nrole = \"lead\"\n\
+         [agents.finch]\nrole = \"builder\"\n\
+         [agents.wren]\nrole = \"auditor\"\n\
+         [agents.kite]\nrole = \"advisor\"\n",
+    );
+    let asks = parsed(&["item", "retire-request", "I-1", "--reason", "I-2 did it"]);
+    for name in ["heron", "finch", "wren"] {
+        let ran = forbidden_by_role(&p, &seat(name), &asks);
+        assert!(ran.is_ok(), "{name}: {ran:?}");
+    }
+    let refused = forbidden_by_role(&p, &seat("kite"), &asks)
+        .expect_err("an advisor does not ask")
+        .to_string();
+    assert!(
+        refused.contains("ask for an item's retirement: a writing seat or an auditor does"),
+        "{refused}"
+    );
+    std::fs::remove_dir_all(&p.root).unwrap();
+}
+
 /// What an advisor may not do, each written as typed.
 const ADVISOR_REFUSED: &[&[&str]] = &[
     &["claim", "I-1"],
@@ -136,6 +162,7 @@ const ADVISOR_REFUSED: &[&[&str]] = &[
     &["check"],
     &["phase", "close", "--unreviewed", "--skip-reviews"],
     &["item", "supersede", "I-1", "--by", "I-1"],
+    &["item", "retire-request", "I-1", "--reason", "r"],
     &["action", "raise", "x", "--done-when", "y"],
     &["up"],
 ];
@@ -164,6 +191,7 @@ fn an_advisor_adds_sends_and_raises_and_is_refused_the_rest() {
         &["verify"],
         &["audit"],
         &["item", "add", "the parser drops trailing blank lines"],
+        &["item", "depend", "I-2", "--on", "I-1"],
         &["send", "heron", "--kind", "question", "is I-1 settled?"],
         &[
             "decision",

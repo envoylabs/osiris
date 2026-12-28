@@ -220,7 +220,7 @@ fn the_command_line_is_an_unattended_run_under_the_profile() {
         "{args:?}"
     );
 
-    // With no model named, none is asked for.
+    // With no model given, none is asked for.
     let args = codex_args(
         "do the work",
         &limits,
@@ -243,7 +243,7 @@ fn a_reasoning_level_is_passed_as_written() {
 /// With the person's setup loaded their `config.toml` is not left out,
 /// and every key the seat's limits rest on is still given on the command
 /// line, where it holds over that file. The keys are the ones the
-/// adapter names, each found here; one left off the command line fails.
+/// adapter lists, each found here; one left off the command line fails.
 #[test]
 fn the_limits_are_on_the_command_line_with_the_person_s_config_loaded() {
     let limits = profile(true, &strings(&["/repo/.osiris"]), &[], &[], None);

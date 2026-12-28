@@ -228,7 +228,7 @@ enum Cmd {
     },
     /// List the skills osiris ships, or with a name print that skill.
     /// Reads no state, so it runs anywhere and for every role. Not
-    /// listed in help: the rules name it.
+    /// listed in help: the rules describe it.
     #[command(hide = true)]
     Skill {
         /// The skill to print; every skill is listed when none is named.
@@ -322,7 +322,7 @@ enum Cmd {
     /// view, where ris is built with one and you run it at a terminal,
     /// and printed otherwise. With --answer, say what is wrong at one,
     /// which ris adds as an item, in the open phase about the item
-    /// --about names or in the backlog, then shows what spot checks
+    /// --about cites or in the backlog, then shows what spot checks
     /// found at the place. With --nothing-wrong, say that nothing is
     /// wrong at one, which ris records for the place, adding no item,
     /// and then shows the same.
@@ -391,7 +391,7 @@ enum Cmd {
     /// List the project's tools, declared in .osiris/tools.toml, or run
     /// one by name in your worktree and print what it printed. An
     /// auditor and an advisor run only a tool declared `reads_only`. Not
-    /// listed in help: the rules name it.
+    /// listed in help: the rules describe it.
     #[command(hide = true)]
     Tool {
         /// The tool to run; every tool is listed when none is named.
@@ -517,14 +517,14 @@ enum Cmd {
     Status,
     /// Scan the files git tracks or would pick up (or the given paths,
     /// tracked or not) as `ris merge` scans a commit: exit 2 on a hit,
-    /// naming the place and never the text. Scanning no files is an
+    /// giving the place and never the text. Scanning no files is an
     /// error, not a clean result.
     Scan { paths: Vec<String> },
     /// Verify the chain and print the head.
     Verify,
     /// Print the JSON Schema of the `--json` contract: the envelope,
     /// the error, and every command's data. Not listed in help, which
-    /// must fit one screen: `docs/json.md` names it for the clients
+    /// must fit one screen: `docs/json.md` documents it for the clients
     /// that validate against it.
     #[command(hide = true)]
     Schema,
@@ -538,7 +538,7 @@ enum Cmd {
     /// file into the open phase. The whole file is validated first; see `ris import
     /// --help` and the onboarding skill for the format. Not listed in
     /// help, which must fit one screen: it is run once, when a project
-    /// is onboarded, and the onboarding skill and the rules name it.
+    /// is onboarded, and the onboarding skill and the rules describe it.
     #[command(hide = true)]
     Import {
         file: PathBuf,
@@ -599,8 +599,8 @@ enum PhaseCmd {
     /// Close the open phase. Its items that have not merged lose their
     /// tag: they are in the backlog until tagged again. Refused unless
     /// the phase was reviewed at the tip of its work, and unless an
-    /// auditor did each of the three reviews (code, simplify, security)
-    /// over the phase or the close skips it. Where the closing
+    /// auditor did each review the configuration's reviews line asks
+    /// for over the phase or the close skips it. Where the closing
     /// merge is left to the git server (merge_on_close = false), also
     /// refused until the phase's work is on the local main line: push
     /// the branch, have it merged, pull, then close.
@@ -702,9 +702,10 @@ enum ItemCmd {
     },
     /// Take items that will not be built out of the work for good, with
     /// nothing to replace them (the person's only). Each must be
-    /// unmerged and held by no seat; an item still in the work that
-    /// waits on one is retired with it in the same command, or the
-    /// retirement is refused. Final.
+    /// unmerged, with no merge of it under way; a seat's claim of one
+    /// ends with it, and the seat is told by a handoff. An item still in
+    /// the work that waits on one is retired with it in the same
+    /// command, or the retirement is refused. Final.
     Retire {
         #[arg(required = true)]
         items: Vec<ItemId>,
@@ -713,6 +714,23 @@ enum ItemCmd {
         #[arg(long)]
         reason: String,
     },
+    /// Ask the person to retire an item in which there is nothing left
+    /// to build, where merged work already does what it asks: an item
+    /// not finished, unclaimed or held by you. It is set aside, so no
+    /// seat claims it, until the person answers: `ris item retire`
+    /// closes the request, and `--refuse` (the person's only) returns
+    /// the item to ready and sends the reason to the seat that asked. A
+    /// writing seat's or an auditor's; never a decision.
+    RetireRequest {
+        item: ItemId,
+        /// Why: the merged commit or item that leaves nothing to build;
+        /// with --refuse, what is left to build.
+        #[arg(long)]
+        reason: String,
+        /// Refuse the open request (the person's only).
+        #[arg(long)]
+        refuse: bool,
+    },
     /// Bring an item nobody has started from the backlog into the open
     /// phase, so a seat may claim it (the person's only).
     BringIn {
@@ -720,7 +738,7 @@ enum ItemCmd {
     },
     /// The item that last changed a line of a file, as this checkout's
     /// history has it: the item whose merged commit last changed the
-    /// line, or the item a commit's `Item:` trailer names. For naming
+    /// line, or the item a commit's `Item:` trailer cites. For citing
     /// the work an item corrects (`ris item add --reworks`).
     Changed {
         /// The file and the line, as `<path>:<line>`, the path relative
@@ -735,6 +753,17 @@ enum ItemCmd {
         item: ItemId,
         /// `P-n`, or `none`.
         phase: PhaseTag,
+    },
+    /// Record that an item waits on others, found after it was added:
+    /// `ris ready` leaves it out, and a claim of it is refused, until
+    /// each has merged. For an item that is ready, claimed or set
+    /// aside; a seat that holds it releases it after (`ris release`).
+    /// Refused where the item would then wait on itself.
+    Depend {
+        item: ItemId,
+        /// An item it cannot start before. Repeatable.
+        #[arg(long, required = true)]
+        on: Vec<ItemId>,
     },
 }
 
@@ -783,7 +812,7 @@ enum ActionCmd {
 #[derive(Subcommand)]
 enum SeatCmd {
     /// Add a seat: a durable pseudonym, never a real person's name. Its
-    /// binding names its runner, `claude` where none is given. The
+    /// binding gives its runner, `claude` where none is given. The
     /// person's only.
     Add {
         name: String,
@@ -849,7 +878,7 @@ enum SeatCmd {
         lists: ListFlags,
     },
     /// Write the default runner (the first runner ris knows) into every
-    /// seat's binding that names no runner, which is how such a binding
+    /// seat's binding that gives no runner, which is how such a binding
     /// is read; no other line changes. The person's only.
     NameRunners,
     /// Start a seat's agent unattended through the runner, in its own
@@ -897,6 +926,11 @@ enum SeatCmd {
     Fault {
         /// What is missing, and the command or path that needed it.
         what: String,
+        /// The item you hold and were working when you met the fault;
+        /// give it whenever you hold one. Once it merges, the fault no
+        /// longer keeps your seat from being started again.
+        #[arg(long)]
+        about: Option<ItemId>,
     },
     /// Answer an agent tool's hook: read one tool call as JSON from
     /// standard input and refuse it when it is outside the limits. Run
@@ -976,12 +1010,12 @@ struct ItemAdd {
     carries: Vec<DecisionId>,
     /// The merged item whose work this one corrects: for an item raised
     /// to fix merged work, from a finding or found in old code (`ris
-    /// item changed` names the item that last changed a line). It holds
-    /// nothing back. An item whose goal names a finding about an item
+    /// item changed` gives the item that last changed a line). It holds
+    /// nothing back. An item whose goal cites a finding about an item
     /// that has merged is refused without this or --no-rework.
     #[arg(long)]
     reworks: Option<ItemId>,
-    /// The goal names a finding about an item that has merged, and this
+    /// The goal cites a finding about an item that has merged, and this
     /// item does not correct that item's work.
     #[arg(long, conflicts_with = "reworks")]
     no_rework: bool,
@@ -1059,7 +1093,7 @@ struct DecisionFollowed {
 struct DecisionRead {
     decision: DecisionId,
     /// A point the decision fails, by its name, as in `--fails
-    /// one-thing`; a word that names no point is refused with every
+    /// one-thing`; a word that is no point's name is refused with every
     /// name and what it says. Repeatable. With none, the decision
     /// passed.
     #[arg(long = "fails", value_name = "POINT", requires = "finding")]
@@ -1322,8 +1356,9 @@ fn main() -> ExitCode {
     ExitCode::from(code)
 }
 
-/// A command that failed because the log holds an event of a kind this
-/// build does not know is handed over to the installed program, which
+/// A command that failed because the log holds an event a newer build
+/// wrote, with what this one does not know in it, is handed over to the
+/// installed program, which
 /// runs it in this process's place (D-236, `ris::newer`); where it
 /// cannot be, or is not because this process has appended (D-268), the
 /// failure says why in plain words. Any other failure is returned as it
@@ -1333,14 +1368,14 @@ fn hand_over(cli: &Cli, e: CliError) -> CliError {
     let Some(met) = e.newer_log() else {
         return e;
     };
-    let (kind, seq) = (met.kind, met.seq);
+    let (unknown, seq) = (met.unknown, met.seq);
     let args: Vec<std::ffi::OsString> = match met.own {
         Some(args) => args.iter().map(Into::into).collect(),
         None => std::env::args_os().skip(1).collect(),
     };
     let program = installed_program();
-    let next = ris::newer::after_unknown_kind(
-        kind,
+    let next = ris::newer::after_unknown(
+        unknown,
         seq,
         met.recorded,
         cli.handed_over,
@@ -1358,7 +1393,7 @@ fn hand_over(cli: &Cli, e: CliError) -> CliError {
             // `exec` returns only when the program could not be run.
             let failed = std::process::Command::new(&program).args(&with).exec();
             CliError::Other(ris::newer::hand_over_failed(
-                kind,
+                unknown,
                 seq,
                 &program,
                 &failed.to_string(),
@@ -1676,7 +1711,7 @@ fn run_as(cli: &Cli, p: Project, actor: &Actor, styling: Styling) -> Result<Outp
     }
 }
 
-/// The view `--view` names; the argument's parser takes no other name.
+/// The view `--view` gives; the argument's parser takes no other name.
 fn window_view(name: &str) -> ris::ui::View {
     ris::ui::View::parse(name).expect("a view --view takes")
 }
@@ -1792,7 +1827,7 @@ fn seat(p: &Project, actor: &Actor, json: bool, action: &SeatCmd) -> Result<Outp
         SeatCmd::Stopped { seat } => cmd::seat::stopped(p, actor, seat),
         SeatCmd::Pause(set) => cmd::seat::set_paused(p, actor, set.seat.as_deref(), true),
         SeatCmd::Resume(set) => cmd::seat::set_paused(p, actor, set.seat.as_deref(), false),
-        SeatCmd::Fault { what } => cmd::seat::fault(p, actor, what),
+        SeatCmd::Fault { what, about } => cmd::seat::fault(p, actor, what, *about),
         SeatCmd::Hook { .. } => unreachable!("the hook is answered above, with no project"),
     }
 }
@@ -1810,7 +1845,7 @@ fn phase(
             goal,
             move_on,
             branch,
-        } => cmd::phase::open(p, goal, *move_on, branch.as_deref()),
+        } => cmd::phase::open(p, actor, goal, *move_on, branch.as_deref()),
         PhaseCmd::Review => cmd::phase::review(p, actor, json, styling),
         PhaseCmd::Close {
             unreviewed,
@@ -1845,8 +1880,14 @@ fn item(p: &Project, actor: &Actor, action: &ItemCmd) -> Result<Output, CliError
         ItemCmd::Phase { item, phase } => cmd::item::tag(p, actor, *item, phase.0),
         ItemCmd::Supersede { item, by } => cmd::item::supersede(p, actor, *item, *by),
         ItemCmd::Retire { items, reason } => cmd::item::retire(p, actor, items, reason),
+        ItemCmd::RetireRequest {
+            item,
+            reason,
+            refuse,
+        } => cmd::item::retire_request(p, actor, *item, reason, *refuse),
         ItemCmd::BringIn { item } => cmd::item::bring_in(p, actor, *item),
         ItemCmd::Changed { at } => cmd::item::changed(p, at),
+        ItemCmd::Depend { item, on } => cmd::item::depend(p, actor, *item, on),
     }
 }
 

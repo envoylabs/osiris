@@ -91,7 +91,7 @@ fn each_final_round_records_its_reason_and_only_a_completed_handover_is_recorded
     );
     assert_eq!(
         end_record(&Err(CliError::HandOver {
-            kind: "future".into(),
+            unknown: ris_core::unknown::Unknown::Kind("future".into()),
             seq: 1,
             args: vec![]
         })),
@@ -224,7 +224,7 @@ fn starts(p: &Project) -> Vec<u64> {
 /// A supervisor whose round carries on lets its lock go, and another may
 /// own the lock, start and end before it takes the lock again. The round
 /// that takes it again records a start of its own, later than the
-/// other's, and its end names that start: so the status shows this
+/// other's, and its end cites that start: so the status shows this
 /// supervisor's end, or that it has none, and not the other's.
 #[test]
 fn a_round_that_takes_the_lock_again_records_a_start_that_its_end_names() {
@@ -259,7 +259,8 @@ fn a_round_that_takes_the_lock_again_records_a_start_that_its_end_names() {
         status().latest_run,
         Some(SupervisorRun {
             started: again,
-            end: None
+            end: None,
+            said: Vec::new(),
         })
     );
     assert!(ris::status::supervisor_line(&status()).ends_with("ended with no record"));
@@ -271,7 +272,7 @@ fn a_round_that_takes_the_lock_again_records_a_start_that_its_end_names() {
     assert_eq!(status().latest_run.unwrap().end, Some(reason));
 }
 
-/// An end that names a start older than the newest one is not the end of
+/// An end that cites a start older than the newest one is not the end of
 /// the newest lock owner's run, whatever it says.
 #[test]
 fn an_end_naming_an_earlier_start_is_not_the_latest_runs_end() {
@@ -297,8 +298,48 @@ fn an_end_naming_an_earlier_start_is_not_the_latest_runs_end() {
         ris::status::supervisor(&p, &p.load().unwrap()).latest_run,
         Some(SupervisorRun {
             started: other,
-            end: Some(SupervisorEnd::NothingLeft)
+            end: Some(SupervisorEnd::NothingLeft),
+            said: Vec::new(),
         })
+    );
+}
+
+/// A supervisor that ended with no record of its end printed why on its
+/// output, and the status shows the last lines it printed there, found
+/// by the start the log records for it: not those of an earlier
+/// supervisor, whose lines come before its start line.
+#[test]
+fn the_status_of_a_supervisor_ended_with_no_record_shows_what_it_printed_last() {
+    let root = project("printed-last");
+    let p = Project::open(&root).unwrap();
+    p.run(&Command::SupervisorStarted).unwrap();
+    let [earlier] = starts(&p)[..] else {
+        panic!("one start was recorded");
+    };
+    p.run(&Command::SupervisorStarted).unwrap();
+    let [_, started] = starts(&p)[..] else {
+        panic!("two starts were recorded");
+    };
+    std::fs::write(
+        ris::supervisor_out::file(&p),
+        [
+            ris::supervisor_out::start_line(earlier, 0),
+            "supervisor: started".to_owned(),
+            "the earlier supervisor's line".to_owned(),
+            ris::supervisor_out::start_line(started, 0),
+            "supervisor: started".to_owned(),
+            "supervisor: could not record exit Error(Store): the disk is full".to_owned(),
+        ]
+        .join("\n"),
+    )
+    .unwrap();
+    let status = ris::status::supervisor(&p, &p.load().unwrap());
+    assert_eq!(
+        ris::status::supervisor_line(&status),
+        "supervisor: not running; `ris up` starts it\n  \
+         supervisor ended with no record; it printed last:\n    \
+         supervisor: started\n    \
+         supervisor: could not record exit Error(Store): the disk is full"
     );
 }
 

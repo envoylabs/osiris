@@ -2,7 +2,7 @@
 //! calls a command's function. No process runs: the log is changed
 //! through the core's commands, as the shell changes it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ris::project::{CliError, Project};
 use ris::render::Output;
@@ -104,22 +104,27 @@ pub(crate) fn newer_writes_after(p: &Project, event: &str) {
 }
 
 /// Hold that a command stopped at the event a newer ris wrote
-/// ([`newer_writes_after`]) naming `events`, by kind and in order, as
+/// ([`newer_writes_after`]) listing `events`, by kind and in order, as
 /// what it had appended: how a command stops whose read or write was
 /// given what its process had appended. One given an older record fails
 /// as a command that has appended nothing does, which is handed to a
 /// newer ris and run again from its start; that is a failure here.
 pub(crate) fn stopped_having_appended<T>(result: Result<T, CliError>, events: &[&str]) {
     match result {
-        Err(CliError::Interrupted { kind, recorded, .. }) => {
-            assert_eq!(kind, newer_kind::KIND);
+        Err(CliError::Interrupted {
+            unknown, recorded, ..
+        }) => {
+            assert_eq!(
+                unknown,
+                ris_core::unknown::Unknown::Kind(newer_kind::KIND.into())
+            );
             let kinds: Vec<&str> = recorded
                 .iter()
                 .map(|named| named.split(' ').next().unwrap_or_default())
                 .collect();
             assert_eq!(kinds, events, "{recorded:?}");
         }
-        Err(e) => panic!("expected the command to stop naming what it appended, got {e:?}"),
+        Err(e) => panic!("expected the command to stop listing what it appended, got {e:?}"),
         Ok(_) => panic!("expected the command to stop at the event a newer ris wrote"),
     }
 }
@@ -132,13 +137,19 @@ mod apart;
 /// Make `p`'s directory a git repository, on `main`, with no commit,
 /// which the machine's hooks, template and excludes file do not reach.
 pub(crate) fn git_repo(p: &Project) {
-    apart::repository(|args| ris::git::git(&p.root, args));
+    repository(&p.root);
+}
+
+/// Make `dir` a git repository as [`git_repo`] makes a project's, for a
+/// test whose repository is there before its project is.
+pub(crate) fn repository(dir: &Path) {
+    apart::repository(|args| ris::git::git(dir, args));
 }
 
 /// What [`git_repo`] keeps out, where a test can plant it without the
 /// machine's configuration: a new repository takes no file from a
 /// template, and a commit runs no hook of the repository's own hooks
-/// directory, which is where git looks unless `core.hooksPath` names
+/// directory, which is where git looks unless `core.hooksPath` gives
 /// another, so the path is named and the machine's is not read.
 #[test]
 fn a_repository_of_a_test_takes_no_template_and_its_commits_run_no_hook() {
@@ -158,7 +169,7 @@ fn a_repository_of_a_test_takes_no_template_and_its_commits_run_no_hook() {
 }
 
 /// The machine's excludes file is not read in a repository
-/// [`git_repo`] made: the repository's own configuration names one, and
+/// [`git_repo`] made: the repository's own configuration gives one, and
 /// git takes the repository's before the machine's. Only the machine's
 /// configuration could plant such a file, so what is held is the name.
 #[test]
@@ -196,7 +207,7 @@ pub(crate) fn identified(p: &Project) {
 
 /// Commit `files` in `p`'s worktree, which is its main checkout unless
 /// the test opened it in another, with `message`, by the tests' fixed
-/// identity, which the command names, and unsigned: the commit's full
+/// identity, which the command gives, and unsigned: the commit's full
 /// hash. The repository is one [`git_repo`] made, so the machine's hooks
 /// and excludes file do not reach the commit either.
 pub(crate) fn commit(p: &Project, files: &[&str], message: &str) -> String {
@@ -212,12 +223,18 @@ pub(crate) fn commit(p: &Project, files: &[&str], message: &str) -> String {
 /// and unsigned, for a command that writes a commit: what git prints,
 /// or what it said where it failed.
 pub(crate) fn as_tests(p: &Project, args: &[&str]) -> Result<String, String> {
+    as_tests_in(&p.work, args)
+}
+
+/// Run git with `args` in `dir` as [`as_tests`] runs it in a project's
+/// worktree.
+pub(crate) fn as_tests_in(dir: &Path, args: &[&str]) -> Result<String, String> {
     let (name, email) = (
         format!("user.name={}", identity::NAME),
         format!("user.email={}", identity::EMAIL),
     );
     let fixed = ["-c", &name, "-c", &email, "-c", "commit.gpgsign=false"];
-    ris::git::git(&p.work, &[&fixed[..], args].concat())
+    ris::git::git(dir, &[&fixed[..], args].concat())
 }
 
 /// I-<item> claimed by heron, done and merged at `commit`, as the
@@ -239,6 +256,7 @@ pub(crate) fn merged(p: &Project, item: u32, commit: &str) {
         &Command::Merge {
             item,
             commit: CommitHash(commit.to_owned()),
+            lines: None,
         },
     );
 }

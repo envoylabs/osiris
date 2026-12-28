@@ -226,22 +226,20 @@ impl SqliteStore {
     }
 }
 
-/// The structure of event `seq` from its stored JSON. One of a kind this
-/// build does not know is [`StoreError::UnknownKind`], since a newer
-/// build wrote it; any other failure is the engine's.
+/// The structure of event `seq` from its stored JSON. One that holds
+/// what this build does not know, a kind, or a field or a value on a
+/// kind it knows, is [`StoreError::Newer`], since a newer build wrote
+/// it; any other failure is the engine's.
 fn decode_structure(seq: u64, json: &str) -> Result<Structure, StoreError> {
-    serde_json::from_str(json).map_err(|e| match unknown_kind(json) {
-        Some(kind) => StoreError::UnknownKind { seq, kind },
-        None => backend(e),
+    serde_json::from_str(json).map_err(|e| {
+        match serde_json::from_str(json)
+            .ok()
+            .and_then(|value| ris_core::unknown::unknown_in(&value))
+        {
+            Some(unknown) => StoreError::Newer { seq, unknown },
+            None => backend(e),
+        }
     })
-}
-
-/// The `event` tag of a stored structure, where it names a kind this
-/// build does not know.
-fn unknown_kind(json: &str) -> Option<String> {
-    let value: serde_json::Value = serde_json::from_str(json).ok()?;
-    let kind = value.get("event")?.as_str()?;
-    (!ris_core::event::known_kind(kind)).then(|| kind.to_owned())
 }
 
 fn hash_from(bytes: &[u8]) -> Result<Hash, StoreError> {

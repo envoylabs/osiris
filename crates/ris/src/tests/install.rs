@@ -92,21 +92,68 @@ fn a_name_that_is_no_commit_is_said_to_name_none() {
         .unwrap_err()
         .to_string();
     assert!(
-        why.starts_with("could not install: `no-such-commit` names no commit in this repository"),
+        why.starts_with(
+            "could not install: `no-such-commit` refers to no commit in this repository"
+        ),
         "{why}"
     );
     assert!(!cfg.paths(&root).failed.exists());
     let _ = fs::remove_dir_all(&root);
 }
 
+/// The build of the person's `ris` runs outside any sandbox, so it builds
+/// with the cargo home of the person's runs, which no seat may write, and
+/// not with the one the process has: the built program here is the
+/// `CARGO_HOME` the build command was given.
+#[test]
+fn the_build_is_given_the_cargo_home_no_seat_may_write() {
+    let root = scratch("cargo-home");
+    let kept = root.with_file_name(format!(
+        "{}-kept",
+        root.file_name().unwrap().to_string_lossy()
+    ));
+    let git = |args: &[&str]| {
+        crate::git::git(&root, args).unwrap_or_else(|e| panic!("git {args:?}: {e}"))
+    };
+    crate::git_apart::repository(|args| crate::git::git(&root, args));
+    for (key, value) in [
+        ("user.name", crate::git_identity::NAME),
+        ("user.email", crate::git_identity::EMAIL),
+        ("commit.gpgsign", "false"),
+    ] {
+        git(&["config", key, value]);
+    }
+    fs::write(root.join("file"), "built from\n").unwrap();
+    git(&["add", "--all"]);
+    git(&["commit", "-q", "-m", "base"]);
+    let cfg = InstallConfig {
+        build: "mkdir out && printf %s \"$CARGO_HOME\" > out/ris".into(),
+        artifact: "out/ris".into(),
+        to: kept.join("bin/ris").to_string_lossy().into_owned(),
+        dir: Some(kept.join("install").to_string_lossy().into_owned()),
+    };
+    let staged = stage(&root, &cfg, "HEAD").unwrap();
+    let home = crate::status::after_merge_cargo_home(&root);
+    assert_eq!(
+        fs::read_to_string(&staged.path).unwrap(),
+        home.to_string_lossy()
+    );
+    assert_ne!(std::env::var_os("CARGO_HOME"), Some(home.clone().into()));
+    assert!(crate::runner::protected(&root, &root.join("rules"), &kept).contains(&home));
+    // The worktree the build ran in is registered in the repository
+    // removed with it.
+    let _ = fs::remove_dir_all(&kept);
+    let _ = fs::remove_dir_all(&root);
+}
+
 /// Only git's silence is a name that is no commit: an error git gave
-/// words to is passed on with them, and is not said to name none.
+/// words to is passed on with them, and is not said to be none.
 #[test]
 fn an_error_git_gave_words_to_is_passed_on() {
     let silent = unresolved("abc", "").to_string();
-    assert!(silent.contains("`abc` names no commit"), "{silent}");
+    assert!(silent.contains("`abc` refers to no commit"), "{silent}");
     let said = unresolved("abc", "fatal: not a git repository").to_string();
     assert!(said.contains("fatal: not a git repository"), "{said}");
     assert!(said.contains("`abc`"), "{said}");
-    assert!(!said.contains("names no commit"), "{said}");
+    assert!(!said.contains("refers to no commit"), "{said}");
 }

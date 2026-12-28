@@ -55,7 +55,9 @@ pub struct Hand {
 
 /// What an item set aside waits on that wakes its seat: a decision to
 /// be taken or another item to merge. An item set aside on a person
-/// action is not in a hand, since nothing a seat waits for clears it.
+/// action is not in a hand, since nothing a seat waits for clears it;
+/// nor one set aside on a request to retire it, whose refusal reaches
+/// the seat that asked as a message and returns the item to ready.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AsideOn {
     Decision(DecisionId),
@@ -68,7 +70,7 @@ impl AsideOn {
         match b {
             Blocker::Decision(d) => Some(Self::Decision(*d)),
             Blocker::Item(i) => Some(Self::Item(*i)),
-            Blocker::Action(_) => None,
+            Blocker::Action(_) | Blocker::RetireRequest => None,
         }
     }
 }
@@ -157,7 +159,7 @@ pub enum Wake {
 }
 
 impl Wake {
-    /// What came, as the supervisor's output names it.
+    /// What came, as the supervisor's output gives it.
     pub fn said(self) -> &'static str {
         match self {
             Self::Refused => "the merge of an item it finished was refused",

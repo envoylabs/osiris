@@ -20,7 +20,7 @@
 //! "The same change" is git's patch id, which is taken over a diff with
 //! its line numbers and whitespace left out. A merge the server had to
 //! resolve by hand makes a different change and is not found: the
-//! person names its commit ([`named`]).
+//! person gives its commit ([`named`]).
 
 use std::path::Path;
 
@@ -37,7 +37,7 @@ pub enum How {
     Rebase,
     /// One commit carries the branch's whole change.
     Squash,
-    /// The person named the commit.
+    /// The person gave the commit.
     Named,
 }
 
@@ -59,7 +59,7 @@ impl OnMain {
             How::FastForward => format!("fast-forwarded, from {first} to {last}"),
             How::Rebase => format!("rebased, from {first} to {last}"),
             How::Squash => format!("squashed into {last}"),
-            How::Named => format!("at {last}, as named"),
+            How::Named => format!("at {last}, as given"),
         }
     }
 }
@@ -257,7 +257,7 @@ pub fn squash_of(
         })
 }
 
-/// The commit the person names as carrying the phase's work, which
+/// The commit the person gives as carrying the phase's work, which
 /// must be on the main line. Reads git, and [`named_of`] decides.
 pub fn named(dir: &Path, main: &str, name: &str) -> Result<OnMain, String> {
     // A name that starts with a dash would be read as an option.
@@ -270,12 +270,12 @@ pub fn named(dir: &Path, main: &str, name: &str) -> Result<OnMain, String> {
     named_of(name, main, at.as_deref(), on_main)
 }
 
-/// The work at the commit the person named `name`: `at`, the commit it
-/// names in full, where it names one, and `on_main`, whether the main
-/// line `main` holds it.
+/// The work at the commit the person gave as `name`: `at`, the commit
+/// it refers to in full, where it refers to one, and `on_main`, whether
+/// the main line `main` holds it.
 pub fn named_of(name: &str, main: &str, at: Option<&str>, on_main: bool) -> Result<OnMain, String> {
     match at {
-        None => Err(format!("`{name}` names no commit in this repository")),
+        None => Err(format!("`{name}` refers to no commit in this repository")),
         Some(at) if !on_main => Err(format!("{} is not on the main line {main}", short(at))),
         Some(at) => Ok(OnMain {
             first: at.to_owned(),

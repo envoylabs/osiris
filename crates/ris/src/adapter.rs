@@ -8,8 +8,8 @@
 //! (permissions and sandbox in the tool's syntax), the rules files the
 //! tool loads by name, and how the tool's output is read back.
 //!
-//! A seat's adapter is the one its `runner` field names; with none
-//! named it is the first here. Two adapters: Claude Code's, and the
+//! A seat's adapter is the one its `runner` field gives; with none
+//! given it is the first here. Two adapters: Claude Code's, and the
 //! OpenAI agent CLI's. Adding a tool is adding a module beside them and
 //! a line in `ALL`.
 
@@ -100,7 +100,7 @@ pub struct Inputs<'a> {
     /// tool's default.
     pub model: Option<&'a str>,
     /// The reasoning level to run at, in the tool's own naming: the
-    /// seat's binding's, or [`DEFAULT_REASONING`] where it names none.
+    /// seat's binding's, or [`DEFAULT_REASONING`] where it gives none.
     pub reasoning: &'a str,
     /// Whether the tool loads the person's own setup for it (their
     /// settings, plugins, hooks, MCP servers and skills), as
@@ -110,7 +110,7 @@ pub struct Inputs<'a> {
 }
 
 /// What a run loaded of the person's own setup for its tool, as the
-/// run's output names it: its plugins and MCP servers, by name.
+/// run's output gives it: its plugins and MCP servers, by name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Setup {
     pub plugins: Vec<String>,
@@ -119,7 +119,7 @@ pub struct Setup {
 
 /// What a run used, as its output reports it (`Adapter::run_usage`):
 /// the numbers, and the name of each model in `usage.models`, in its
-/// order, where the output names it. Built only by [`Used::new`], from
+/// order, where the output gives it. Built only by [`Used::new`], from
 /// one list of each model's name with its tokens, so it holds exactly
 /// one name for each model.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -130,7 +130,7 @@ pub struct Used {
 
 impl Used {
     /// The use `usage` of the run's `models`, each its name (`None`
-    /// where the output names none) with its tokens, in order; the use's
+    /// where the output gives none) with its tokens, in order; the use's
     /// own `models` are replaced by those tokens, so each name is beside
     /// its own.
     pub fn new(
@@ -152,7 +152,7 @@ impl Used {
         &self.usage
     }
 
-    /// Each model's name where the output names it, beside its tokens,
+    /// Each model's name where the output gives it, beside its tokens,
     /// in the order of `usage.models`.
     pub fn models(&self) -> impl Iterator<Item = (Option<&str>, &ModelTokens)> {
         self.names
@@ -173,7 +173,7 @@ pub enum ItemCall {
 }
 
 impl ItemCall {
-    /// The item it names.
+    /// The item it cites.
     pub fn item(self) -> ItemId {
         match self {
             Self::Claim(item) | Self::Merge(item) | Self::Release(item) => item,
@@ -233,7 +233,7 @@ impl ItemCall {
 /// word after it that is an item id, so a flag and its value may stand
 /// on either side of the id (`ris merge --commit <hash> I-7`). Words
 /// inside quotes are an argument, never a command: a commit message or
-/// a message's text that names a call makes none.
+/// a message's text that cites a call makes none.
 pub fn item_calls(line: &str) -> Vec<ItemCall> {
     crate::shell::commands(line)
         .iter()
@@ -255,7 +255,7 @@ pub fn item_calls(line: &str) -> Vec<ItemCall> {
         .collect()
 }
 
-/// The reasoning level a seat runs at when its binding names none. Each
+/// The reasoning level a seat runs at when its binding gives none. Each
 /// adapter passes it, so the level a run was given is chosen in the
 /// project and recorded, never the tool's own default or the person's
 /// settings for the tool.
@@ -308,22 +308,22 @@ pub trait Adapter: Sync {
     /// (`crate::drill`).
     fn tool_uses(&self, log: &str) -> Vec<ToolUse>;
 
-    /// The model a run used, as the lines `text` of its output name it;
-    /// `None` where they name none. Always `None` for a tool whose
-    /// output never names one (`names_model`).
+    /// The model a run used, as the lines `text` of its output give it;
+    /// `None` where they give none. Always `None` for a tool whose
+    /// output never gives one (`names_model`).
     fn run_model(&self, _text: &str) -> Option<String> {
         None
     }
 
-    /// Whether this tool's output names the model a run used, so that
-    /// the model of a seat whose binding names none is still known
+    /// Whether this tool's output gives the model a run used, so that
+    /// the model of a seat whose binding gives none is still known
     /// after a run.
     fn names_model(&self) -> bool {
         false
     }
 
     /// The reasoning levels the tool takes, where they are the same for
-    /// every model, so that a binding naming another is refused when
+    /// every model, so that a binding giving another is refused when
     /// the configuration is read; `None` where they depend on the model
     /// and a level is passed as written.
     fn reasoning_levels(&self) -> Option<&'static [&'static str]> {
@@ -331,13 +331,13 @@ pub trait Adapter: Sync {
     }
 
     /// The plugins and MCP servers a run loaded, as the lines `text` of
-    /// its output name them; `None` where they name none. Always `None`
+    /// its output list them; `None` where they list none. Always `None`
     /// for a tool whose output never says (`names_setup`).
     fn run_setup(&self, _text: &str) -> Option<Setup> {
         None
     }
 
-    /// Whether this tool's output names the plugins and MCP servers a
+    /// Whether this tool's output lists the plugins and MCP servers a
     /// run loaded.
     fn names_setup(&self) -> bool {
         false
@@ -349,6 +349,15 @@ pub trait Adapter: Sync {
     /// reports no use at all.
     fn run_usage(&self, _text: &str, _holding: &BTreeSet<ItemId>) -> Option<Used> {
         None
+    }
+
+    /// Whether the counts of each kind of token `run_usage` gives (input,
+    /// output, cache read, cache write) are known to be apart, none of
+    /// them part of another, so that they may be added up to a whole.
+    /// False unless it is shown for the tool, since a sum across kinds
+    /// whose counts overlap counts a token twice.
+    fn counts_apart(&self) -> bool {
+        false
     }
 
     /// The usage windows of the seat's account, as one line of a run's
@@ -445,10 +454,10 @@ pub fn reads_nothing_said(seat: &str, runner: &str) -> String {
 }
 
 /// Every adapter. The first is `default`, the one a seat gets when it
-/// names none.
+/// gives none.
 static ALL: &[&dyn Adapter] = &[&claude::Claude, &codex::Codex];
 
-/// Every adapter, the one a seat naming none gets first.
+/// Every adapter, the one a seat giving none gets first.
 pub fn all() -> &'static [&'static dyn Adapter] {
     ALL
 }
@@ -464,7 +473,7 @@ pub fn default() -> &'static dyn Adapter {
     ALL[0]
 }
 
-/// The adapter a seat's `runner` field names, unset meaning `default`;
+/// The adapter a seat's `runner` field gives, unset meaning `default`;
 /// `None` when no adapter has that name.
 pub fn named(runner: Option<&str>) -> Option<&'static dyn Adapter> {
     match runner {
@@ -474,10 +483,10 @@ pub fn named(runner: Option<&str>) -> Option<&'static dyn Adapter> {
 }
 
 /// The adapter that reads a seat's latest run: the one the run's own
-/// record names (`recorded`, the runner of its `run_started` event),
+/// record gives (`recorded`, the runner of its `run_started` event),
 /// since a seat's `runner` field may have changed since that run. A
-/// run with no record to read, or one naming no adapter here, is read
-/// by the seat's adapter, and by the first for a seat naming none that
+/// run with no record to read, or one giving no adapter here, is read
+/// by the seat's adapter, and by the first for a seat giving none that
 /// exists.
 pub fn reading(seat: &AgentConfig, recorded: Option<&str>) -> &'static dyn Adapter {
     recorded

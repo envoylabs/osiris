@@ -57,9 +57,9 @@ fn a_watch_once_replays_from_where_it_is_asked_and_refuses_beyond_the_log() {
 
 /// `ris import` of a backlog: a seat's is refused, as the decisions it
 /// records are the person's; a dry run says what it would import and
-/// writes nothing; the import writes it all and names what it added;
+/// writes nothing; the import writes it all and lists what it added;
 /// the same file again is refused and writes nothing. What the plan
-/// holds, and each problem it names, is tested in `tests/import.rs`.
+/// holds, and each problem it lists, is tested in `tests/import.rs`.
 #[test]
 fn a_backlog_imports_whole_or_not_at_all_and_only_by_the_person() {
     let p = own::project("import");
@@ -149,7 +149,7 @@ fn a_backlog_imports_whole_or_not_at_all_and_only_by_the_person() {
     assert_eq!(p.load().unwrap().log.len(), before, "nothing written");
 }
 
-/// A file whose second item the core would refuse, as its goal names a
+/// A file whose second item the core would refuse, as its goal cites a
 /// finding about merged work and does not say whether it corrects it,
 /// is refused by the dry run and by the import, and neither writes the
 /// item before it. Once the item says which, the file is imported whole.
@@ -235,7 +235,7 @@ fn closed_phases_export_verify_and_replay() {
     assert!(refused(export(&p, &out)).contains("P-1.jsonl exists and differs"));
 
     // A denylist that grew since the text went in stops the export
-    // before anything is written, naming the field and not the text.
+    // before anything is written, citing the field and not the text.
     let config = p.root.join(".osiris/config.toml");
     fs::write(
         &config,
@@ -276,7 +276,7 @@ fn the_log_is_a_stream_of_its_events() {
 
 /// An import writes one command after another: each after the first is
 /// written by a process that has appended. Where a newer ris writes
-/// after the first, the import stops at the second naming the first, and
+/// after the first, the import stops at the second citing the first, and
 /// is not handed over to import the file from its start.
 #[test]
 fn an_import_carries_what_it_appended_from_each_write_to_the_next() {

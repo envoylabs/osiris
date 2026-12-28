@@ -83,7 +83,7 @@ fn trailers_are_read_from_message_lines() {
     assert!(require_trailer(msg, ItemId(7), "abcdef123456").is_ok());
     assert!(require_trailer(msg, ItemId(8), "abcdef123456").is_err());
     // A hand-over whose head carries no item, as before the item is
-    // committed, is refused naming the trailer to add.
+    // committed, is refused giving the trailer to add.
     let none = require_trailer("no trailer\n", ItemId(7), "abc").unwrap_err();
     assert_eq!(
         none.to_string(),
@@ -93,7 +93,7 @@ fn trailers_are_read_from_message_lines() {
     assert!(require_trailer("Item: seven\n", ItemId(7), "abc").is_err());
 }
 
-/// The item a message names is read as the merge reads it: an `Item:`
+/// The item a message cites is read as the merge reads it: an `Item:`
 /// line in a paragraph before the last counts, which git's own trailer
 /// reading (the last paragraph only) would not see.
 #[test]
@@ -135,16 +135,21 @@ fn a_check_records_its_output_as_evidence() {
         &dir,
         "ok",
         &CheckConfig {
-            command: "echo fine".into(),
+            command: "echo fine \"$GIVEN\"".into(),
             when: When::WithTheItem,
         },
+        &[("GIVEN", std::path::PathBuf::from("by-the-caller"))],
         &store,
     )
     .unwrap();
     assert!(ok.passed);
     let blob = store.get(ok.evidence).unwrap().unwrap();
     let text = String::from_utf8(blob).unwrap();
-    assert!(text.starts_with("check: ok\ncommand: echo fine\nexit: 0\ntook: "));
+    assert!(text.starts_with("check: ok\ncommand: echo fine \"$GIVEN\"\nexit: 0\ntook: "));
+    assert!(
+        text.contains("fine by-the-caller"),
+        "the variables given are set: {text}"
+    );
     let took = text.lines().nth(3).unwrap();
     assert!(
         took.strip_prefix("took: ")
@@ -160,6 +165,7 @@ fn a_check_records_its_output_as_evidence() {
             command: "echo boom >&2; exit 3".into(),
             when: When::WithTheItem,
         },
+        &[],
         &store,
     )
     .unwrap();

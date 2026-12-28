@@ -7,12 +7,12 @@ use std::iter::once;
 use itertools::Itertools;
 
 use super::FoldError;
-use super::{Index, KindReview, Map, OnMain, PhaseCheck, Pushed, Review, State};
-use crate::event::{Event, Structure};
+use super::{Index, KindReview, Map, OnMain, PhaseCheck, Pushed, Review, Set, State};
+use crate::event::{Event, LineMove, Structure};
 use crate::ids::{DecisionId, ItemId, PhaseId};
 use crate::primitives::{
     Blocker, CheckRun, Decision, DecisionState, FollowUp, Item, ItemState, Message, Phase,
-    PhaseState,
+    PhaseState, RetireRequest,
 };
 
 impl State {
@@ -23,6 +23,7 @@ impl State {
         Ok(Self {
             len: e.seq,
             head: e.hash,
+            merging: in_line_after(&folded.merging, &e.structure),
             ..folded
         })
     }
@@ -64,8 +65,27 @@ impl State {
                 checks,
                 depends_on,
                 reworks,
-            } => self.item_added(seq, *item, *phase, checks, depends_on, *reworks),
+                by,
+            } => self.item_added(Item {
+                id: *item,
+                phase: *phase,
+                added_in: *phase,
+                at: seq,
+                checks: checks.clone(),
+                depends_on: depends_on.clone(),
+                check_runs: Vec::new(),
+                author: None,
+                audited_by: Vec::new(),
+                state: ItemState::Ready,
+                carries: Vec::new(),
+                reworks: *reworks,
+                added_by: by.clone(),
+                retire_request: None,
+            }),
             // The phase may be one not opened yet: a tag is a plan.
+            Structure::ItemDependencyAdded {
+                item, depends_on, ..
+            } => self.item_depends(seq, *item, depends_on)?,
             Structure::ItemScoped { item, phase, .. } => self.with_item(seq, *item, |i| Item {
                 phase: *phase,
                 ..i.clone()
@@ -103,7 +123,7 @@ impl State {
                     evidence: evidence.clone(),
                 },
             )?,
-            Structure::ItemMerged { item, commit } => self.item_merged(seq, *item, commit)?,
+            Structure::ItemMerged { item, commit, .. } => self.item_merged(seq, *item, commit)?,
             Structure::ActionRaised {
                 action,
                 by,
@@ -129,8 +149,10 @@ impl State {
             },
             // A start that failed before its run is recorded as a fault:
             // the seat is not started again until the person brings it up
-            // again.
-            Structure::SetupFault { seat } => Self {
+            // again. A fault a seat reports about an item it holds stays
+            // listed here; `ris`'s supervisor treats it as over once that
+            // item merges.
+            Structure::SetupFault { seat, .. } => Self {
                 faults: appended(&self.faults, seat.clone(), seq),
                 brought_up: self.brought_up.remove(seat),
                 ..self
@@ -196,6 +218,10 @@ impl State {
                 skipped_reviews: appended(&self.skipped_reviews, *phase, *kind),
                 ..self
             },
+            Structure::ReviewsAsked { phase, kinds } => Self {
+                asked_reviews: self.asked_reviews.insert(*phase, kinds.clone()),
+                ..self
+            },
             Structure::PhaseReviewed { phase, tip } => Self {
                 reviews: self.reviews.insert(
                     *phase,
@@ -246,7 +272,7 @@ impl State {
                 ..self
             },
             // A record of what a run used, read from the log by the run it
-            // names; nothing in the state depends on it.
+            // cites; nothing in the state depends on it.
             Structure::RunUsed { .. }
             | Structure::MergeChecked { .. }
             | Structure::MergeRebasing { .. } => self,
@@ -257,8 +283,9 @@ impl State {
                 refused: self.refused.insert(*item),
                 ..self
             },
-            // The line of merges is read from the log by what makes the
-            // merges; nothing in the state depends on it.
+            // Which items are in the line of merges is folded for every
+            // record (`in_line_after`); its order is read from the log by
+            // what makes the merges.
             Structure::MergeAsked { .. }
             | Structure::MergeLeft { .. }
             | Structure::SupervisorStarted
@@ -266,20 +293,20 @@ impl State {
             // A worker's process is read from the log by what stops it;
             // nothing in the state depends on it.
             Structure::WorkBegun { .. } => self,
-            // A checkpoint is read from the log by what names it; nothing
+            // A checkpoint is read from the log by what shows it; nothing
             // in the state depends on it.
             Structure::CheckpointMade { .. }
             | Structure::CheckpointRefused { .. }
             | Structure::CheckpointTaken { .. } => self,
             // The item's return to ready is the `ItemReady` that follows;
             // what it was passed on with is read from the log by what
-            // names it.
+            // shows it.
             Structure::ItemPassedOn { .. } => self,
             // A check's start is read from the log by what says which
             // check is running; the state keeps the run once it ends.
             Structure::CheckStarted { .. } => self,
             // A record for counting the person's steps; the configuration
-            // it names is not in the state.
+            // it records is not in the state.
             Structure::ConfigChanged { .. } => self,
             Structure::SeatPaused { seat, at } => self.seat_paused(seat, *at),
             Structure::ItemHandedOver { item, .. } => Self {
@@ -293,9 +320,14 @@ impl State {
                 ..self
             },
             Structure::SeatUp { seat, finish } => self.seat_up(seat, *finish),
+            // Superseding an item closes any request to retire it, which
+            // neither the retire nor its refusal could answer after.
             Structure::ItemSuperseded { item, by } => {
-                let superseded =
-                    self.with_item_state(seq, *item, ItemState::Superseded { by: *by })?;
+                let superseded = self.with_item(seq, *item, |i| Item {
+                    state: ItemState::Superseded { by: *by },
+                    retire_request: None,
+                    ..i.clone()
+                })?;
                 Self {
                     index: Index {
                         // In id order, as a scan of the items gives it.
@@ -305,8 +337,36 @@ impl State {
                     ..superseded
                 }
             }
+            // Retiring an item closes any request to retire it.
             Structure::ItemsRetired { items } => items.iter().try_fold(self, |s, item| {
-                s.with_item_state(seq, *item, ItemState::Retired { at: seq })
+                s.with_item(seq, *item, |i| Item {
+                    state: ItemState::Retired { at: seq },
+                    retire_request: None,
+                    ..i.clone()
+                })
+            })?,
+            Structure::RetireRequested { item, by } => self.with_item(seq, *item, |i| Item {
+                retire_request: Some(RetireRequest {
+                    by: by.clone(),
+                    at: seq,
+                }),
+                ..i.clone()
+            })?,
+            // The move back to Ready, where nothing else holds the item,
+            // is its own event, emitted by apply.
+            Structure::RetireRefused { item, .. } => self.with_item(seq, *item, |i| Item {
+                state: match &i.state {
+                    ItemState::Blocked { on } => ItemState::Blocked {
+                        on: on
+                            .iter()
+                            .filter(|b| **b != Blocker::RetireRequest)
+                            .cloned()
+                            .collect(),
+                    },
+                    other => other.clone(),
+                },
+                retire_request: None,
+                ..i.clone()
             })?,
             Structure::DecisionRaised {
                 decision,
@@ -461,33 +521,15 @@ impl State {
         })
     }
 
-    fn item_added(
-        self,
-        seq: u64,
-        item: ItemId,
-        phase: Option<PhaseId>,
-        checks: &[crate::ids::CheckId],
-        depends_on: &[ItemId],
-        reworks: Option<ItemId>,
-    ) -> Self {
-        let added = Item {
-            id: item,
-            phase,
-            added_in: phase,
-            at: seq,
-            checks: checks.to_vec(),
-            depends_on: depends_on.to_vec(),
-            check_runs: Vec::new(),
-            author: None,
-            audited_by: Vec::new(),
-            state: ItemState::Ready,
-            carries: Vec::new(),
-            reworks,
-        };
-        let dependents = depends_on
+    /// The state with `added`, a new item, in it and in the indexes of
+    /// what waits on an item and what reworks one.
+    fn item_added(self, added: Item) -> Self {
+        let item = added.id;
+        let dependents = added
+            .depends_on
             .iter()
             .fold(self.index.dependents.clone(), |m, d| appended(&m, *d, item));
-        let reworked_by = match reworks {
+        let reworked_by = match added.reworks {
             Some(r) => appended(&self.index.reworked_by, r, item),
             None => self.index.reworked_by.clone(),
         };
@@ -500,6 +542,32 @@ impl State {
             },
             ..self
         }
+    }
+
+    /// `item` waits on `depends_on` beside what it waited on before.
+    fn item_depends(
+        self,
+        seq: u64,
+        item: ItemId,
+        depends_on: &[ItemId],
+    ) -> Result<Self, FoldError> {
+        let depending = self.with_item(seq, item, |i| Item {
+            depends_on: i.depends_on.iter().chain(depends_on).copied().collect(),
+            ..i.clone()
+        })?;
+        // In id order, as a scan of the items gives it.
+        let dependents = depends_on
+            .iter()
+            .fold(depending.index.dependents.clone(), |m, d| {
+                sorted_in(&m, *d, item)
+            });
+        Ok(Self {
+            index: Index {
+                dependents,
+                ..depending.index
+            },
+            ..depending
+        })
     }
 
     fn item_merged(
@@ -731,7 +799,7 @@ impl State {
         Self { items, ..self }
     }
 
-    /// The phase `phase`, which an event at `seq` names, is in the log.
+    /// The phase `phase`, which an event at `seq` cites, is in the log.
     fn phase_known(&self, seq: u64, phase: PhaseId) -> Result<(), FoldError> {
         if self.phases.contains_key(&phase) {
             Ok(())
@@ -814,6 +882,16 @@ impl State {
             actions: self.actions.insert(action, changed),
             ..self
         })
+    }
+}
+
+/// The items in the line of merges, `merging`, once `structure` is
+/// recorded.
+fn in_line_after(merging: &Set<ItemId>, structure: &Structure) -> Set<ItemId> {
+    match structure.line_move() {
+        Some(LineMove::Join { item, .. }) => merging.insert(item),
+        Some(LineMove::Leave(item)) => merging.remove(&item),
+        None => merging.clone(),
     }
 }
 

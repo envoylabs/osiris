@@ -186,7 +186,7 @@ fn refusals_do_not_echo_the_match() {
                 "refusal {rendered:?} echoes {window:?}"
             );
         }
-        assert!(rendered.contains("rationale"), "refusal names the field");
+        assert!(rendered.contains("rationale"), "refusal gives the field");
     }
 }
 

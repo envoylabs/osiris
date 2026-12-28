@@ -28,7 +28,7 @@ fn path_with_caffeinate(test: &str) -> String {
 }
 
 /// A file of the test's own, by its path, as the program a
-/// configuration names for the guard: it is looked for and not run.
+/// configuration gives for the guard: it is looked for and not run.
 fn named_program(test: &str) -> String {
     let at = crate::scratch::dir(&format!("awake-named-{test}")).join("guard");
     std::fs::write(&at, "").unwrap();

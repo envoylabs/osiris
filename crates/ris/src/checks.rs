@@ -2,12 +2,12 @@
 //! `merge`.
 //!
 //! A check is a shell command run in the project root; it passes on
-//! exit status zero. Its combined output, with a header naming the
+//! exit status zero. Its combined output, with a header giving the
 //! command and the status, is stored as evidence, and the log records
 //! the run by evidence id. A commit's message must carry exactly one
-//! `Item: I-n` trailer naming the item it merges.
+//! `Item: I-n` trailer citing the item it merges.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use ris_core::ids::{EvidenceId, ItemId};
@@ -24,11 +24,13 @@ pub struct CheckOutcome {
     pub evidence: EvidenceId,
 }
 
-/// Run `check` in `root`, store its output, and say whether it passed.
+/// Run `check` in `root`, with the variables `env` set beside those of
+/// this process, store its output, and say whether it passed.
 pub fn run_check(
     root: &Path,
     name: &str,
     check: &CheckConfig,
+    env: &[(&str, PathBuf)],
     evidence: &EvidenceStore,
 ) -> Result<CheckOutcome, CliError> {
     let started = std::time::Instant::now();
@@ -36,6 +38,7 @@ pub fn run_check(
         .arg("-c")
         .arg(&check.command)
         .current_dir(root)
+        .envs(env.iter().map(|(k, v)| (k, v)))
         .output()?;
     let header = evidence_header(name, &check.command, out.status.code(), started.elapsed());
     let stderr: &[u8] = if out.stderr.is_empty() {
@@ -69,20 +72,75 @@ pub fn evidence_header(
     )
 }
 
-/// Run `check` in `dir` without recording anything: whether it passed,
-/// and its combined output.
-pub fn run_check_quietly(dir: &Path, check: &CheckConfig) -> Result<(bool, String), CliError> {
-    let (status, text) = run_sh(dir, &["-c".to_owned(), check.command.clone()])?;
+/// The variables given to a build that the person's process runs on its
+/// own, outside any sandbox, in the project at `root`, beside those of
+/// the process that runs it: `CARGO_HOME`, a cargo home of the person's
+/// runs' own (`crate::status::after_merge_cargo_home`), made fresh first
+/// where ris did not make it (`crate::status::after_merge_cargo_mark`).
+/// Three runs are the person's: the checks after merges (`ris
+/// after-merge`), the closing checks of `ris phase close`, and the
+/// `[install]` build of the person's `ris` (`crate::install::stage`),
+/// which all take their variables from here, so that none builds a
+/// dependency source a seat could have changed in the cargo home the
+/// seats share (see `crate::runner::cargo_protected`). The Cargo Book's
+/// "Cargo Home" page, read 2026-12-27: "You can alter the location of
+/// the Cargo home by setting the `CARGO_HOME` environmental variable".
+///
+/// The three share the one home, and two of them can run at once: the
+/// install build goes before a command of the person's while the
+/// supervisor runs the checks after merges. Unchecked: no page of the
+/// Cargo Book (the copy rustup installs with the stable toolchain, read
+/// 2026-12-28) says whether two runs of cargo may use one home at once.
+/// Every seat's build already relies on it, since the seats build at the
+/// same time with the home they share, so a home apart for the install
+/// build would remove no reliance the project does not already have,
+/// and would download and unpack every dependency a second time.
+pub fn persons_environment(root: &Path) -> std::io::Result<Vec<(&'static str, PathBuf)>> {
+    let home = crate::status::after_merge_cargo_home(root);
+    let mark = crate::status::after_merge_cargo_mark(root);
+    remove_unmarked(&home, &mark)?;
+    std::fs::create_dir_all(&home)?;
+    std::fs::write(&mark, "")?;
+    Ok(vec![("CARGO_HOME", home)])
+}
+
+/// Remove `dir`, a directory the person's checks use, where it is there
+/// without `mark`, the file ris writes in it once it has made it, so
+/// that it is made again: one made before seats were denied it may hold
+/// what a seat planted there (in a worktree, its build cache, which `git
+/// clean` keeps as ignored). Whether it was removed.
+pub fn remove_unmarked(dir: &Path, mark: &Path) -> std::io::Result<bool> {
+    let unmarked = dir.exists() && !mark.exists();
+    if unmarked {
+        std::fs::remove_dir_all(dir)?;
+    }
+    Ok(unmarked)
+}
+
+/// Run `check` in `dir`, with the variables `env` set beside those of
+/// this process, without recording anything: whether it passed, and its
+/// combined output.
+pub fn run_check_quietly(
+    dir: &Path,
+    check: &CheckConfig,
+    env: &[(&str, PathBuf)],
+) -> Result<(bool, String), CliError> {
+    let (status, text) = run_sh(dir, &["-c".to_owned(), check.command.clone()], env)?;
     Ok((status.success(), text))
 }
 
-/// Run `sh` with `args` in `dir`, with no input, recording nothing: how
-/// it exited, and what it printed, its standard output and then its
-/// standard error.
-pub fn run_sh(dir: &Path, args: &[String]) -> Result<(std::process::ExitStatus, String), CliError> {
+/// Run `sh` with `args` in `dir`, with the variables `env` set beside
+/// those of this process and no input, recording nothing: how it exited,
+/// and what it printed, its standard output and then its standard error.
+pub fn run_sh(
+    dir: &Path,
+    args: &[String],
+    env: &[(&str, PathBuf)],
+) -> Result<(std::process::ExitStatus, String), CliError> {
     let out = Command::new("sh")
         .args(args)
         .current_dir(dir)
+        .envs(env.iter().map(|(k, v)| (k, v)))
         .stdin(std::process::Stdio::null())
         .output()?;
     let text = [
@@ -228,7 +286,7 @@ fn trailers<'m>(message: &'m str, key: &str) -> Vec<&'m str> {
         .collect()
 }
 
-/// The items named by `Item:` trailers in a commit message.
+/// The items cited by `Item:` trailers in a commit message.
 pub fn item_trailers(message: &str) -> Vec<Result<ItemId, String>> {
     trailers(message, "Item")
         .into_iter()
@@ -236,9 +294,9 @@ pub fn item_trailers(message: &str) -> Vec<Result<ItemId, String>> {
         .collect()
 }
 
-/// The one item a commit message names: its `Item:` trailers, read as
+/// The one item a commit message cites: its `Item:` trailers, read as
 /// the merge reads them ([`require_trailer`]), are exactly one item id.
-/// A message with none, several, or one that is no id names no item.
+/// A message with none, several, or one that is no id cites no item.
 pub fn named_item(message: &str) -> Option<ItemId> {
     match item_trailers(message).as_slice() {
         [Ok(item)] => Some(*item),
@@ -246,7 +304,7 @@ pub fn named_item(message: &str) -> Option<ItemId> {
     }
 }
 
-/// The item `commit`'s message in `dir` names ([`named_item`]), or
+/// The item `commit`'s message in `dir` cites ([`named_item`]), or
 /// `None` where git gives no message.
 pub fn item_named_at(dir: &Path, commit: &str) -> Option<ItemId> {
     commit_message(dir, commit)
@@ -255,9 +313,9 @@ pub fn item_named_at(dir: &Path, commit: &str) -> Option<ItemId> {
 }
 
 /// The item whose work `commit` is: the item the log records as merged
-/// at it, or else the item its message names (`named`, by
-/// [`named_item`]), where that item is merged. A message naming an item
-/// not merged (a done commit in a seat's worktree) names no item: its
+/// at it, or else the item its message cites (`named`, by
+/// [`named_item`]), where that item is merged. A message citing an item
+/// not merged (a done commit in a seat's worktree) gives no item: its
 /// work is not merged work, which is what an item that reworks it must
 /// name.
 pub fn item_of_commit(
@@ -281,7 +339,7 @@ pub fn item_of_commit(
     })
 }
 
-/// Check that `message` names exactly `item`, and nothing else.
+/// Check that `message` cites exactly `item`, and nothing else.
 pub fn require_trailer(message: &str, item: ItemId, commit: &str) -> Result<(), CliError> {
     let short = short(commit);
     let trailers = item_trailers(message);
@@ -291,19 +349,19 @@ pub fn require_trailer(message: &str, item: ItemId, commit: &str) -> Result<(), 
             "commit {short} has no `Item:` trailer\n  next: amend or recommit with `Item: {item}` as a trailer"
         ))),
         [Ok(found)] => Err(CliError::Other(format!(
-            "commit {short} names {found}, not {item}\n  next: merge {found}, or recommit with `Item: {item}`"
+            "commit {short} cites {found}, not {item}\n  next: merge {found}, or recommit with `Item: {item}`"
         ))),
         [Err(bad)] => Err(CliError::Other(format!(
             "commit {short} has an `Item:` trailer that is not an item id ({bad})\n  next: use `Item: {item}`"
         ))),
         _ => Err(CliError::Other(format!(
-            "commit {short} names more than one item; one commit merges one item\n  next: split the commit, or recommit with only `Item: {item}`"
+            "commit {short} cites more than one item; one commit merges one item\n  next: split the commit, or recommit with only `Item: {item}`"
         ))),
     }
 }
 
 /// Check that `message` carries exactly one `Agent:` trailer and that
-/// it names `agent`, the seat that did the item. This is how a commit
+/// it cites `agent`, the seat that did the item. This is how a commit
 /// records co-authorship: by the agent's alias, with no address and no
 /// model, so the message scan needs no exceptions.
 pub fn require_agent_trailer(message: &str, agent: &str, commit: &str) -> Result<(), CliError> {
@@ -315,10 +373,10 @@ pub fn require_agent_trailer(message: &str, agent: &str, commit: &str) -> Result
             "commit {short} has no `Agent:` trailer\n  next: amend with `Agent: {agent}` beside the `Item:` trailer"
         ))),
         [one] => Err(CliError::Other(format!(
-            "commit {short} names agent {one}, but the item was done by {agent}\n  next: amend with `Agent: {agent}`"
+            "commit {short} cites agent {one}, but the item was done by {agent}\n  next: amend with `Agent: {agent}`"
         ))),
         _ => Err(CliError::Other(format!(
-            "commit {short} names more than one agent; one item has one author\n  next: amend with only `Agent: {agent}`"
+            "commit {short} cites more than one agent; one item has one author\n  next: amend with only `Agent: {agent}`"
         ))),
     }
 }

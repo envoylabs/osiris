@@ -35,7 +35,7 @@
 //! here was run against the tool: every test uses a stand-in program.
 //!
 //! - An unattended run is `codex exec [OPTIONS] [PROMPT]`. `--json`
-//!   prints events as JSON lines, `-m` names the model, `--ephemeral`
+//!   prints events as JSON lines, `-m` gives the model, `--ephemeral`
 //!   writes no session files, `--skip-git-repo-check` runs outside a
 //!   git repository.
 //! - `--ignore-user-config`, in the help's words: "Do not load
@@ -144,7 +144,7 @@ pub mod events;
 /// The OpenAI agent CLI.
 pub struct Codex;
 
-/// The tool's program. `[runner] program` names Claude Code's and is
+/// The tool's program. `[runner] program` gives Claude Code's and is
 /// not read here.
 const PROGRAM: &str = "codex";
 
@@ -314,7 +314,7 @@ const SKILLS_DIR: &str = ".agents/skills";
 
 /// The instruction files the tool loads from a directory, by name: its
 /// override file, which takes precedence over `AGENTS.md` where both
-/// are, `AGENTS.md`, and osiris's own, which `codex_args` names as a
+/// are, `AGENTS.md`, and osiris's own, which `codex_args` gives as a
 /// fallback.
 const RULES_FILES: &[&str] = &[
     "AGENTS.override.md",
@@ -377,7 +377,7 @@ fn absolute(path: &str, home: Option<&Path>) -> String {
 ///
 /// Unknown: whether a seat can commit from a linked worktree under a
 /// profile. The profile extends no built-in one, so it takes none of
-/// the built-in protection of `.git`, and names what git writes itself.
+/// the built-in protection of `.git`, and lists what git writes itself.
 pub fn profile(
     writes: bool,
     write: &[String],
@@ -458,7 +458,7 @@ pub fn hook_command(held: &Limits) -> String {
 /// The tool's hooks setting: `command` run before every tool call.
 ///
 /// The matcher is a regular expression on the tool's name and takes
-/// every name. The documentation names three kinds of call a hook is
+/// every name. The documentation lists three kinds of call a hook is
 /// run for (a shell command, a file edit, an MCP tool); the hook refuses
 /// a tool of any other name, so one the tool adds is refused until the
 /// hook is taught it.
@@ -494,7 +494,7 @@ pub fn hooks(command: &str) -> Table {
 /// enforces the profile's list of hosts.
 ///
 /// The program runs in the seat's directory, which is then its
-/// workspace, so no directory is named. Unknown: whether a `.git`
+/// workspace, so no directory is given. Unknown: whether a `.git`
 /// pointer file counts as a repository; `--skip-git-repo-check` starts
 /// the run either way, and in a project with no git at all.
 ///

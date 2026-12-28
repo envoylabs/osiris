@@ -404,7 +404,7 @@ fn up_says_whether_the_machine_is_kept_awake_and_names_the_key() {
     );
 }
 
-/// Once a seat's agent is running, `ris up` names how to watch the
+/// Once a seat's agent is running, `ris up` says how to watch the
 /// work: the progress window where this ris has one, the summary where
 /// not. A start that failed, or that stopped at once, is nothing to
 /// watch. What decides is how many are running, not what a line says.

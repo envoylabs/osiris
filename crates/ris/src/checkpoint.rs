@@ -73,7 +73,7 @@ pub enum NotMade {
 
 impl NotMade {
     /// The reason in words, with where the scan failed or what git
-    /// said. A scan's hit names its place and its kind, never what it
+    /// said. A scan's hit gives its place and its kind, never what it
     /// found.
     pub fn why(&self) -> String {
         match self {
@@ -107,7 +107,7 @@ impl NotMade {
 /// What a checkpoint's commit says of itself: the item and the seat it
 /// is from, what it holds, and the checkpoint before it that it keeps as
 /// its second parent, `earlier`, where it has one ([`earlier`]). It
-/// carries no `Item:` trailer, so it names no item as a merge reads one
+/// carries no `Item:` trailer, so it cites no item as a merge reads one
 /// (`crate::checks::named_item`).
 pub fn message(item: ItemId, seat: &str, left_unmerged: bool, earlier: Option<&str>) -> String {
     let holds = if left_unmerged {
@@ -272,7 +272,7 @@ pub enum Took {
 /// conflicts and all, and nothing is put aside.
 ///
 /// The worktree's side of the merge is a commit ris makes of that tree,
-/// which no branch names. For a worktree with no unmerged path
+/// which no branch points to. For a worktree with no unmerged path
 /// ([`unmerged`]), of which git writes no tree. An error is git's words,
 /// or that git could not merge trees, as one older than 2.38 cannot.
 pub fn take_in(dir: &Path, commit: &str) -> Result<Took, String> {
@@ -299,7 +299,7 @@ pub fn unmerged(dir: &Path) -> Result<bool, String> {
 /// What a checkpoint is made on in the worktree at `dir`: the commit it
 /// follows, and whether the worktree's files are left out of it. With a
 /// rebase unfinished there, it follows the commit the rebase started
-/// from, which the seat's branch still names, and leaves the files out;
+/// from, which the seat's branch is still at, and leaves the files out;
 /// with unmerged paths and no rebase, it follows the worktree's head and
 /// leaves them out; otherwise it follows the head and takes them.
 fn stands_on(dir: &Path) -> Result<(String, bool), String> {
@@ -451,7 +451,7 @@ pub fn make(
 /// `root`, where it has one: the item is settled, having merged, so that
 /// its work is on the branch merges land on, or been retired or
 /// superseded, so that no seat will take its work up. A branch git does
-/// not remove is left, and nothing names it: no checkpoint stands for a
+/// not remove is left, and nothing cites it: no checkpoint stands for a
 /// settled item ([`standing`]).
 pub fn remove(root: &Path, item: ItemId) {
     let name = branch(item);

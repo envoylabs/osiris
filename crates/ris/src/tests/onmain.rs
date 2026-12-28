@@ -134,7 +134,7 @@ fn a_squash_is_the_newest_commit_since_the_fork_that_makes_the_whole_change() {
 fn a_named_commit_must_be_one_and_on_the_main_line() {
     assert_eq!(
         named_of("no-such", "main", None, false),
-        Err("`no-such` names no commit in this repository".to_owned())
+        Err("`no-such` refers to no commit in this repository".to_owned())
     );
     assert_eq!(
         named_of("abc", "main", Some(&c("abc")), false),
@@ -160,5 +160,5 @@ fn each_way_the_work_reached_the_main_line_is_said_with_its_commits_cut_to_twelv
         format!("rebased, from {first} to {last}")
     );
     assert_eq!(said(How::Squash), format!("squashed into {last}"));
-    assert_eq!(said(How::Named), format!("at {last}, as named"));
+    assert_eq!(said(How::Named), format!("at {last}, as given"));
 }

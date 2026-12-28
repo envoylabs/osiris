@@ -29,7 +29,7 @@
   /* Every rule below the body's is for an element of this page by its
      id, or inside one, so the page's parts can stand in a page that
      holds another's (`crate::render::work_page`). */
-  #metrics-head, #metrics-phases, #metrics-detail {
+  #metrics-head, #metrics-growth, #metrics-phases, #metrics-detail {
     background: var(--panel);
     border: 1px solid var(--line);
     border-radius: 6px;
@@ -47,6 +47,18 @@
   /* A document older than a following window ever leaves one, or a
      look at the work that failed: what is shown may not be now. */
   #metrics-head p#metrics-built.stale, #metrics-head p#metrics-built.failed { color: var(--deleted); }
+  /* How the phases grew, a row each, across the view above the phases,
+     so one phase is read against another. It scrolls on its own, so a
+     long history leaves room for the phases below it. */
+  #metrics-growth { flex: none; margin: 12px 12px 0; max-height: 30vh; overflow: auto; }
+  #metrics-growth h2 { margin: 0 0 6px; font-size: 13px; font-weight: 600; }
+  #metrics-growth .quiet { color: var(--faint); }
+  #metrics-growth table { border-collapse: collapse; }
+  #metrics-growth th, #metrics-growth td { padding: 1px 2ch 1px 0; text-align: right; white-space: nowrap; }
+  #metrics-growth th { color: var(--faint); font-weight: 400; border-bottom: 1px solid var(--line); }
+  #metrics-growth th:first-child, #metrics-growth td:first-child { text-align: left; }
+  #metrics-growth tr.open td { color: var(--modified); font-weight: 600; }
+  #metrics-growth tr td.unknown { color: var(--risk); }
   /* The phases on the left and the phase shown on the right, each
      scrolling on its own and keeping its place when a new document is
      drawn. */
@@ -89,6 +101,7 @@
   <p id="metrics-line"></p>
   <p id="metrics-built"></p>
 </header>
+<section id="metrics-growth" aria-label="How each phase grew against how it merged"></section>
 <main id="metrics-main" aria-label="What the work cost and how it went">
   <div id="metrics-phases" role="listbox" aria-label="Phases, the newest first"></div>
   <article id="metrics-detail" aria-live="polite"></article>
@@ -127,6 +140,8 @@
     tokens: function (n) { return n + " tokens"; },
     turns: function (n) { return n + " turns"; },
     per_hour: function (n) { return n + " an hour"; },
+    // A count for each of another, to one decimal place.
+    rate: function (n) { return n.toFixed(1); },
     // A share, which the document gives as a fraction to a hundredth.
     share: function (n) { return Math.round(n * 100) + "%"; },
     ms: function (n) {
@@ -309,6 +324,12 @@
 
   // The phase's sums, in the order the view gives them.
   var drawSums = function (box, m) {
+    // What the phase cost, each figure with the phase before beside it:
+    // the lines `ris metrics` opens with, as the document gives them,
+    // the first of them the heading.
+    m.opening.forEach(function (line, n) {
+      add(box, el(n ? "div" : "h3", n ? "sum" : "", line.trim())).setAttribute("data-part", "opening");
+    });
     drawTokens(box, m);
     add(box, el("h3", "", "runs"));
     sum(box, "runs", m.run_count, "count");
@@ -376,6 +397,37 @@
     }).setAttribute("data-part", "items");
   };
 
+  // How each phase grew against how it merged, from the growth each
+  // phase's entry carries: a row each under the same heads, in the
+  // document's order, the newest first, so the open phase, where there
+  // is one, is the first, and is marked. The table keeps where it was
+  // scrolled to.
+  var drawGrowth = function () {
+    var box = document.getElementById("metrics-growth");
+    var top = box.scrollTop;
+    box.textContent = "";
+    add(box, el("h2", "", "how the phases grew: items added against items merged"));
+    if (current.phases.length === 0) {
+      add(box, el("div", "quiet", "no phase has opened"));
+      return;
+    }
+    var open = function (p) { return p.phase.state === "open"; };
+    var t = table(box, ["phase", "opened with", "added to it", "merged", "still in the work",
+      "merged for each opened with", "reworks for each merged", "longest rework chain"],
+    current.phases, function (p) {
+      var g = p.metrics.growth;
+      return [[p.phase.id + (open(p) ? " (open)" : "")], [g.tally.opened_with, "count"],
+        [g.tally.added_to_phase, "count"], [g.tally.merged, "count"],
+        [g.tally.in_the_work, "count"], [g.merged_per_opened_with, "rate"],
+        [g.reworks_per_merged, "rate"], [g.longest_rework_chain, "count"]];
+    });
+    // The heads are the table's first row; each phase's row follows.
+    current.phases.forEach(function (p, n) {
+      t.childNodes[n + 1].classList.toggle("open", open(p));
+    });
+    box.scrollTop = top;
+  };
+
   // The phase shown, in full: its sums, then its items.
   var drawDetail = function () {
     var e = chosen === null ? null : entry(chosen);
@@ -425,6 +477,7 @@
     document.getElementById("metrics-line").textContent = current.line;
     built(current);
     if (chosen === null || entry(chosen) === null) { chosen = current.opens_on; }
+    drawGrowth();
     list.textContent = "";
     rows = {};
     current.phases.forEach(function (p) { add(list, row(p)); });
@@ -433,7 +486,7 @@
     if (on !== null && rows[on]) { rows[on].focus({ preventScroll: true }); }
   };
 
-  // The part of the page's address that names the phase shown: its own
+  // The part of the page's address that gives the phase shown: its own
   // name, since the Decisions view keeps `phase` for its filter.
   var ADDRESSED = "metrics_phase";
   // Keep the phase shown in the page's address (`keepAddressed`).
@@ -455,7 +508,7 @@
   };
 
   // The address changed from outside the view (Back, Forward, or the
-  // reader editing it): the phase it names is drawn.
+  // reader editing it): the phase it gives is drawn.
   window.addEventListener("hashchange", function () {
     if (current === null) { return; }
     var named = addressed(ADDRESSED) || null;

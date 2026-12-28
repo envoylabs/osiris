@@ -115,7 +115,7 @@ pub fn run(
         Ok(range) => {
             let map = crate::map::build(p, &l, &range, &crate::colour::Syntaxes::load())?;
             // The one-step marks as a count: `ris map --list --steps`
-            // names each, and the list's last lines say so.
+            // lists each, and the list's last lines say so.
             let list =
                 crate::map::output(map.clone(), crate::map::Show::List { steps: false })?.text;
             (Some(Box::new(map)), Some(CommitHash(range.tip)), list)

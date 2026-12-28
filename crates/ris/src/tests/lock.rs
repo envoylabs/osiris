@@ -56,7 +56,7 @@ fn a_lock_held_by_its_owner_refuses_another_and_is_seen_by_a_probe() {
     assert!(hold(&other).unwrap());
 }
 
-/// Owning a lock makes its file and names this process in it; a second
+/// Owning a lock makes its file and gives this process in it; a second
 /// owner is refused and leaves the file as the first wrote it.
 #[test]
 fn owning_a_lock_names_the_process_and_refuses_a_second_owner() {

@@ -21,9 +21,11 @@ const DOCS_GOAL: &str = "Docs describe the system as built: the README, the quic
 
 /// `ris phase open`: open the next phase on its branch, with the items
 /// tagged for it (or with their tags moved on), its docs item, and what
-/// the seats would lack to run its checks.
+/// the seats would lack to run its checks. The docs item is recorded as
+/// added by `actor`, who opens the phase.
 pub(crate) fn open(
     p: &Project,
+    actor: &Actor,
     goal: &str,
     move_on: bool,
     given: Option<&str>,
@@ -67,7 +69,7 @@ pub(crate) fn open(
         .chain(look.not_read.as_deref().map(render::push::not_read))
         .map(|line| format!("\n  {line}"))
         .collect();
-    let docs = add_docs_item(p, &appended)?;
+    let docs = add_docs_item(p, actor, &appended)?;
     let of_docs = docs.map_or_else(String::new, |id| {
         format!("\n  {id} brings the docs up to date; close waits for it")
     });
@@ -157,8 +159,13 @@ fn said_of_tagged(l: &Loaded, phase: PhaseId, tagged: &[ItemId], move_on: bool) 
 /// The standing rule: every phase ends with the docs describing what
 /// it built. Adds the item that holds the close to it, where the
 /// project has `docs_item` on, and returns it. `appended` is what the
-/// process has appended before, the phase's opening among it.
-fn add_docs_item(p: &Project, appended: &Appended) -> Result<Option<ItemId>, CliError> {
+/// process has appended before, the phase's opening among it; `actor`
+/// is who opened the phase.
+fn add_docs_item(
+    p: &Project,
+    actor: &Actor,
+    appended: &Appended,
+) -> Result<Option<ItemId>, CliError> {
     if !p.config.docs_item {
         return Ok(None);
     }
@@ -171,6 +178,7 @@ fn add_docs_item(p: &Project, appended: &Appended) -> Result<Option<ItemId>, Cli
             tag: ris_core::command::Tag::Open,
             carries: Vec::new(),
             reworks: ris_core::command::Rework::Unstated,
+            by: actor.clone(),
         },
     )?;
     Ok(Some(*l.state.items.last().expect("just added").0))
@@ -232,8 +240,8 @@ pub(crate) fn close(
     {
         return Err(CliError::Other(why));
     }
-    // An auditor did each of the three reviews over the phase, or the
-    // close goes without it.
+    // An auditor did each review over the phase that the configuration's
+    // reviews line asks for, or the close goes without it.
     let skipped_reviews = ris::reviews::for_close(
         &l,
         phase_id,
@@ -243,15 +251,21 @@ pub(crate) fn close(
     )
     .map_err(CliError::Other)?;
     let closing = closing_of(p, &l, phase_id, &goal, merged_at)?;
-    // The kinds the close goes without are recorded with it, once the
-    // closing merge is made and nothing can refuse the close.
+    // The kinds the configuration asks of the phase, and those the close
+    // goes without, are recorded with it, once the closing merge is made
+    // and nothing can refuse the close: what a closed phase's reviews
+    // were held to is read from them, not from a later configuration.
+    let asked = Command::AskReviews {
+        kinds: ris::reviews::asked_by_configuration(&l),
+    };
+    let appended = p.run_after(&Appended::none(), &asked)?.2;
     let appended = if skipped_reviews.is_empty() {
-        Appended::none()
+        appended
     } else {
         let skip = Command::SkipReviews {
             kinds: skipped_reviews.clone(),
         };
-        p.run_after(&Appended::none(), &skip)?.2
+        p.run_after(&appended, &skip)?.2
     };
     let (l, events, _) = p.run_after(
         &appended,
@@ -326,7 +340,7 @@ struct Closing {
 /// The phase's work put on the main line, or found there. Left to the
 /// git server (`merge_on_close = false`), the closing merge is looked
 /// for on the main line; otherwise it is made here, and `merged_at`,
-/// which names a merge made elsewhere, is refused.
+/// which refers to a merge made elsewhere, is refused.
 fn closing_of(
     p: &Project,
     l: &Loaded,
@@ -366,7 +380,7 @@ fn closing_of(
 /// `named`, the phase's branch, into `main` is made here.
 fn merged_at_made_here(named: &str, main: &str) -> String {
     format!(
-        "refused: --merged-at names a merge made elsewhere, and this project's \
+        "refused: --merged-at refers to a merge made elsewhere, and this project's \
          closing merge is made here (merge_on_close = true)\n  \
          next: `ris phase close` merges {named} into {main}"
     )
@@ -382,7 +396,7 @@ fn made_elsewhere(phase: PhaseId, main: &str, on: &ris::onmain::OnMain) -> Strin
 }
 
 /// The refusal of a close whose `branch`'s work is not found on `main`,
-/// with how to put it there and how to name a merge not recognised.
+/// with how to put it there and how to give a merge not recognised.
 fn not_on_main(phase: PhaseId, branch: &str, main: &str) -> String {
     format!(
         "refused: {branch}'s work is not on {main} in this repository, so {phase} stays open \
@@ -390,7 +404,7 @@ fn not_on_main(phase: PhaseId, branch: &str, main: &str) -> String {
          next: push {branch}, have it merged into {main} on the server, pull {main}, \
          then `ris phase close` again\n  \
          next: for a merge this does not recognise (one resolved by hand on the server), \
-         `ris phase close --merged-at <commit>` names the commit on {main} that carries the work"
+         `ris phase close --merged-at <commit>` gives the commit on {main} that carries the work"
     )
 }
 
@@ -414,7 +428,7 @@ fn drop_merged_branch(p: &Project, closing: Closing) -> String {
 /// `named`, on the local main line as it stands, and refuse when it is
 /// not there, so the phase stays open to take whatever the server's
 /// build or review still asks for. `merged_at` is the commit the person
-/// names as carrying the work, for a merge this cannot recognise;
+/// gives as carrying the work, for a merge this cannot recognise;
 /// `merged` is the commits of the phase's merged items, oldest first.
 /// Nothing is fetched, pushed or merged here.
 fn merged_elsewhere(
@@ -433,7 +447,7 @@ fn merged_elsewhere(
         let on = ris::onmain::named(&p.root, &main, name).map_err(|why| {
             CliError::Other(format!(
                 "refused: {why}, so {phase} stays open\n  \
-                 next: name the commit on {main} that carries {phase}'s work; \
+                 next: give the commit on {main} that carries {phase}'s work; \
                  `git log --first-parent {main}` lists them"
             ))
         })?;
@@ -451,7 +465,7 @@ fn merged_elsewhere(
         return Err(CliError::Other(format!(
             "refused: {phase}'s branch {named} is not in this repository, so its work cannot be \
              looked for on {main}, and {phase} stays open\n  \
-             next: `ris phase close --merged-at <commit>` names the commit on {main} that carries it"
+             next: `ris phase close --merged-at <commit>` gives the commit on {main} that carries it"
         )));
     } else if here == main {
         return Ok(Closing {
@@ -627,14 +641,17 @@ fn merged_line(
     )
 }
 
-/// The full checks on the merged result, in the main worktree: the
+/// The full checks on the merged result, in the main worktree, with the
+/// variables of the person's checks (`checks::persons_environment`),
+/// since the close runs them as the person outside any sandbox: the
 /// names of those that fail.
 fn failing_checks(p: &Project) -> Result<Vec<String>, CliError> {
+    let env = checks::persons_environment(&p.root)?;
     let ran = p
         .checks
         .checks
         .iter()
-        .map(|(name, check)| Ok((name, checks::run_check_quietly(&p.root, check)?.0)))
+        .map(|(name, check)| Ok((name, checks::run_check_quietly(&p.root, check, &env)?.0)))
         .collect::<Result<Vec<_>, CliError>>()?;
     Ok(ran
         .into_iter()

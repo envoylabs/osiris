@@ -78,7 +78,7 @@ fn every_seat_the_log_names_is_found_and_the_person_is_not() {
 }
 
 /// A seat whose own setup for its tool would undo its limits is refused
-/// before it starts, naming each thing and the two ways out; with
+/// before it starts, listing each thing and the two ways out; with
 /// nothing undone it starts.
 #[test]
 fn a_seat_whose_own_setup_undoes_its_limits_is_refused_with_the_ways_out() {
@@ -118,7 +118,8 @@ fn a_seat_s_agent_is_started_with_what_its_role_and_the_project_allow() {
         hold_back: std::collections::BTreeMap::new(),
     };
     let runner = RunnerConfig {
-        write: vec!["cache/of/the/build".to_owned()],
+        // Cargo's home, granted whole as a build cache.
+        write: vec!["cache/of/the/build".to_owned(), "home/.cargo".to_owned()],
         network: vec!["crates.example".to_owned()],
         allow: BTreeMap::from([
             ("builder".to_owned(), vec!["Bash(make:*)".to_owned()]),
@@ -137,6 +138,7 @@ fn a_seat_s_agent_is_started_with_what_its_role_and_the_project_allow() {
         root: Path::new("repo"),
         rules: Path::new("repo/OSIRIS.md"),
         dir: Path::new("repo-rook"),
+        cargo_home: Some(Path::new("home/.cargo")),
         git: Some(&git),
         rebase: None,
     };
@@ -145,7 +147,7 @@ fn a_seat_s_agent_is_started_with_what_its_role_and_the_project_allow() {
     let args = agent_args(claude, "rook", &cfg, &runner, &checks, &places);
 
     // The prompt is the seat's own, and the model and the reasoning
-    // level the ones it names.
+    // level the ones it gives.
     assert_eq!(
         after(&args, "-p"),
         ris::runner::prompt("rook", Role::Builder)
@@ -193,8 +195,20 @@ fn a_seat_s_agent_is_started_with_what_its_role_and_the_project_allow() {
         write.contains(&"cache/of/the/build".to_owned()),
         "{write:?}"
     );
+    assert!(write.contains(&"home/.cargo".to_owned()), "{write:?}");
     let deny = list(&settings["sandbox"]["filesystem"]["denyWrite"]);
-    for file in ["repo/.osiris/config.toml", "repo/.osiris/after-merge"] {
+    for file in [
+        "repo/.osiris/config.toml",
+        "repo/.osiris/after-merge",
+        "repo/.osiris/.cargo",
+        // What cargo, run as the person, reads as configuration or runs,
+        // and what the person's shell sources at its start.
+        "home/.cargo/config.toml",
+        "home/.cargo/config",
+        "home/.cargo/credentials.toml",
+        "home/.cargo/bin",
+        "home/.cargo/env",
+    ] {
         assert!(deny.contains(&file.to_owned()), "{file}: {deny:?}");
     }
     assert_eq!(
@@ -231,7 +245,7 @@ fn a_seat_s_agent_is_started_with_what_its_role_and_the_project_allow() {
     );
 
     // On the other tool the level goes as a setting, as written, and
-    // medium where the binding names none.
+    // medium where the binding gives none.
     let codex = ris::adapter::named(Some("codex")).unwrap();
     let on_codex = AgentConfig {
         runner: Some("codex".to_owned()),
@@ -263,6 +277,7 @@ fn a_seat_loads_the_person_s_setup_unless_its_binding_or_the_runner_says_not() {
         root: Path::new("repo"),
         rules: Path::new("repo/OSIRIS.md"),
         dir: Path::new("repo-rook"),
+        cargo_home: None,
         git: None,
         rebase: None,
     };
@@ -321,6 +336,7 @@ fn a_seat_s_own_entry_is_in_its_run_alone() {
         root: Path::new("repo"),
         rules: Path::new("repo/OSIRIS.md"),
         dir: Path::new("repo-rook"),
+        cargo_home: None,
         git: None,
         rebase: None,
     };
@@ -417,8 +433,9 @@ fn carried(e: &CliError) -> Option<Vec<&str>> {
 fn a_seat_s_process_that_has_appended_is_still_handed_over_to_carry_on() {
     // What a read fails with once the process has appended its run's
     // start: no other command is handed over then.
+    let spot_picked = ris_core::unknown::Unknown::Kind("spot_picked".into());
     let interrupted = CliError::Interrupted {
-        kind: "spot_picked".into(),
+        unknown: spot_picked.clone(),
         seq: 42,
         recorded: vec!["run_started (event 40)".into()],
     };
@@ -435,7 +452,7 @@ fn a_seat_s_process_that_has_appended_is_still_handed_over_to_carry_on() {
         ])
     );
     let met = handed.newer_log().unwrap();
-    assert_eq!((met.kind, met.seq), ("spot_picked", 42));
+    assert_eq!((met.unknown, met.seq), (&spot_picked, 42));
     assert!(met.recorded.is_empty());
 }
 
@@ -445,7 +462,7 @@ fn a_hand_over_already_made_keeps_its_own_arguments() {
     assert!(matches!(handed, CliError::Other(_)));
     let first = handed_on(
         CliError::Interrupted {
-            kind: "spot_picked".into(),
+            unknown: ris_core::unknown::Unknown::Kind("spot_picked".into()),
             seq: 42,
             recorded: vec!["run_started (event 40)".into()],
         },
@@ -519,13 +536,14 @@ fn a_setup_fault_is_a_seat_s_and_stands_until_its_next_run() {
             .faults
     };
     assert!(
-        super::fault(&p, &Actor::Person, "x").is_err(),
+        super::fault(&p, &Actor::Person, "x", None).is_err(),
         "a seat's only"
     );
     let said = super::fault(
         &p,
         &Actor::Agent(heron.clone()),
         "the build cannot reach the mirror host",
+        None,
     )
     .unwrap();
     assert!(said.text.contains("setup fault recorded"), "{}", said.text);
@@ -669,8 +687,17 @@ fn a_seat_stopped_on_its_limit_shows_when_the_supervisor_starts_it_again() {
     );
     assert!(matches!(
         stop,
-        Command::RunStop { resets_at, unreachable: false, .. }
+        Command::RunStop { resets_at, unreachable: false, usage_limit: Some(true), .. }
             if resets_at == Some(reset_seconds * 1000)
+    ));
+    // A stop whose run's output was not read does not say how it ended.
+    let unread = super::stop(heron.clone(), &Actor::Person, None, None, None, None, None);
+    assert!(matches!(
+        unread,
+        Command::RunStop {
+            usage_limit: None,
+            ..
+        }
     ));
     own::run(&p, &stop);
     let heron_now = |p: &ris::project::Project| {
@@ -698,7 +725,7 @@ fn a_seat_stopped_on_its_limit_shows_when_the_supervisor_starts_it_again() {
 
 /// A run that ended because its agent tool could not reach its service
 /// has its stop recorded as such, from what its run file holds, and
-/// `ris status` then names that end and, while the supervisor is alive,
+/// `ris status` then says that end and, while the supervisor is alive,
 /// when the seat is started again to try once more; with none alive,
 /// nothing starts it.
 #[test]
@@ -752,6 +779,7 @@ fn a_run_that_reached_no_service_is_recorded_so_and_shown_with_its_next_start() 
         stop.structure,
         Structure::RunStopped {
             unreachable: true,
+            usage_limit: Some(false),
             resets_at: None,
             ..
         }
@@ -833,7 +861,7 @@ fn the_person_adds_seats_and_a_name_in_the_log_is_never_reused() {
     assert!(said.contains("never given to another seat"), "{said}");
 }
 
-/// A seat's binding names its runner and model without the file being
+/// A seat's binding gives its runner and model without the file being
 /// edited by hand: `ris seat add` writes them, `ris seat set` changes one
 /// seat's, and `ris seat name-runners` writes the runner a binding with
 /// none is read as. Each leaves the rest of the file as it was, each
@@ -877,7 +905,7 @@ fn the_person_binds_a_seat_to_its_runner_and_model() {
         read()
     );
     // A level the tool does not take, and a runner no adapter has, are
-    // refused, naming those there are, and nothing is written.
+    // refused, listing those there are, and nothing is written.
     let was = read();
     let said = seat_said(
         &p,

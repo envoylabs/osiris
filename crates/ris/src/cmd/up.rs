@@ -12,7 +12,7 @@ use ris::render::Output;
 use ris::schema;
 use ris_core::command::Command;
 use ris_core::ids::{Actor, AgentName, ItemId, PhaseId};
-use ris_core::primitives::{ItemState, MessageKind, StopAt};
+use ris_core::primitives::{ItemState, StopAt};
 
 use super::action::{self, close_checked};
 use super::git::{git, git_identity_missing, rules_changed};
@@ -604,11 +604,13 @@ fn start_supervisor(p: &Project) -> Result<Option<String>, CliError> {
     if ris::status::supervisor_alive(p) {
         return Ok(None);
     }
-    // Not waited on: it outlives this command, which ends first.
+    // Not waited on: it outlives this command, which ends first. Its
+    // output is appended to what earlier supervisors printed, so that the
+    // reason one ended stays to be read (`ris::supervisor_out`).
     super::supervise::spawn(
         p,
         &super::supervise::ARGS,
-        &super::supervise::supervisor_file(p),
+        ris::supervisor_out::open(&ris::supervisor_out::file(p))?,
     )?;
     Ok(Some(
         "supervisor: started; it starts the seats and starts them again when there is work"
@@ -697,7 +699,7 @@ fn start_seen(l: &Loaded, from: u64, seat: &str) -> (Outcome, String) {
             Structure::RunStopped { seat: s, .. } if s.0 == seat => {
                 (Outcome::Stopped, String::new())
             }
-            Structure::SetupFault { seat: s } if s.0 == seat => {
+            Structure::SetupFault { seat: s, .. } if s.0 == seat => {
                 (Outcome::Failed, l.text(e.seq, "what").to_owned())
             }
             _ => seen,
@@ -992,7 +994,7 @@ fn rebase_held_back(seat: &str, uncommitted: u32, running: bool) -> Option<Strin
 /// the person's `ris up` can do. The seat's commits are kept on a branch
 /// named for the seat and its head, its worktree is reset to the phase
 /// branch (which writes the rules files its sandbox refuses), and the
-/// seat is sent a handoff naming the cherry-pick that brings its commits
+/// seat is sent a handoff giving the cherry-pick that brings its commits
 /// back, so it resolves the conflict in its own worktree, where no rules
 /// file is touched. The worktree is clean and its agent stopped, so the
 /// kept branch holds everything the reset moves past. Beside the line
@@ -1063,14 +1065,7 @@ fn hand_back_conflict(
         .load_after(appended)
         .map(|l| item.filter(|i| l.state.items.contains_key(i)))
         .and_then(|about| {
-            let handoff = Command::MessageSend {
-                from: Actor::Person,
-                to: AgentName(seat.clone()),
-                kind: MessageKind::Handoff,
-                about,
-                body: p.text("body", &body)?,
-            };
-            p.run_after(appended, &handoff)
+            super::message::hand_off(p, appended, &AgentName(seat.clone()), about, &body)
         });
     match sent {
         Ok((_, _, appended)) => (format!("{line}; told in its inbox"), appended),
@@ -1132,7 +1127,7 @@ pub(crate) fn down(
     }
     if to_pause.is_empty() {
         return Ok(Output::of(
-            format!("nothing to do: every seat named is already down{note}"),
+            format!("nothing to do: every seat given is already down{note}"),
             &schema::Down {
                 changed: Vec::new(),
                 attended,

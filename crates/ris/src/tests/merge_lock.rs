@@ -48,7 +48,7 @@ fn the_waiting_line_names_the_holder_or_says_none_is_known() {
     );
 }
 
-/// The merge that takes the lock is named while it holds it, and no
+/// The merge that takes the lock is shown while it holds it, and no
 /// longer once it lets it go; a merge that finds it free says nothing.
 #[test]
 fn the_holder_is_named_while_it_holds_the_lock() {
@@ -68,7 +68,7 @@ fn the_holder_is_named_while_it_holds_the_lock() {
     );
 }
 
-/// A record whose holder is gone names no one: its file is there, but
+/// A record whose holder is gone gives no one: its file is there, but
 /// nothing holds its lock.
 #[test]
 fn a_record_left_by_a_holder_that_is_gone_names_no_one() {
@@ -82,7 +82,7 @@ fn a_record_left_by_a_holder_that_is_gone_names_no_one() {
 }
 
 /// A merge that finds the lock held says once which merge holds it,
-/// waits, and takes the lock, naming itself, once the holder lets it go.
+/// waits, and takes the lock, as its holder, once the holder lets it go.
 #[test]
 fn a_merge_that_waits_names_the_holder_and_takes_the_lock_after_it() {
     let root = Root::new("waits");
@@ -109,7 +109,7 @@ fn a_merge_that_waits_names_the_holder_and_takes_the_lock_after_it() {
     assert_eq!(
         waiter.join().unwrap().unwrap(),
         Some(holder_of("I-2", "rook")),
-        "the waiter takes the lock and is named"
+        "the waiter takes the lock and is shown"
     );
     assert!(heard.try_recv().is_err(), "the line is said once");
 }

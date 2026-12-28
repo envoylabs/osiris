@@ -109,6 +109,7 @@ fn merge_says_its_merge_is_in_the_line_and_once_landed_where() {
         &Command::Merge {
             item: ItemId(1),
             commit: ris_core::ids::CommitHash("abc123".to_owned()),
+            lines: None,
         },
     );
     let landed = landed(&p.load().unwrap(), ItemId(1)).expect("the merge the log records");

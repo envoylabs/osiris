@@ -4,7 +4,7 @@ use super::*;
 fn the_rule_set_loads_and_almost_all_of_it_compiles() {
     assert!(count() >= 170, "{} rules", count());
     let skipped = uncompilable();
-    // Every skipped rule is named here, so a newer rule set that
+    // Every skipped rule is listed here, so a newer rule set that
     // loses rules to syntax fails this test rather than shrinking
     // the scan silently.
     let expected: &[&str] = &[];

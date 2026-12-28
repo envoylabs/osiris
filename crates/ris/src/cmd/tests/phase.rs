@@ -84,8 +84,8 @@ fn a_name_the_branch_cannot_take_is_refused_saying_why_and_what_to_give() {
 
 /// Where the closing merge is left to the git server: the close found
 /// the work, as `ris::onmain` says how, or refuses with the branch to
-/// push and how to name a merge it does not recognise; and where the
-/// merge is made here, a commit is not named.
+/// push and how to give a merge it does not recognise; and where the
+/// merge is made here, a commit is not given.
 #[test]
 fn a_close_left_to_the_server_says_where_the_work_is_or_what_to_push() {
     let on = OnMain {
@@ -150,7 +150,7 @@ fn project_with(name: &str, setting: &str) -> Project {
 #[test]
 fn a_phase_opens_with_its_docs_item_and_closes_only_with_it_settled() {
     let p = project_with("phase-docs-on", "docs_item = true");
-    let out = open(&p, "with docs", false, None).unwrap();
+    let out = open(&p, &Actor::Person, "with docs", false, None).unwrap();
     assert!(
         out.text
             .contains("\n  I-1 brings the docs up to date; close waits for it"),
@@ -161,6 +161,7 @@ fn a_phase_opens_with_its_docs_item_and_closes_only_with_it_settled() {
     let l = p.load().unwrap();
     let docs = &l.state.items[&ItemId(1)];
     assert_eq!(l.text(docs.at, "goal"), DOCS_GOAL);
+    assert_eq!(docs.added_by, Some(Actor::Person), "added by who opened");
     assert!(DOCS_GOAL.starts_with("Docs describe the system as built"));
     assert_eq!(
         docs.checks,
@@ -200,7 +201,7 @@ fn close_unreviewed(p: &Project) -> Result<ris::render::Output, CliError> {
 }
 
 /// A close is refused while the phase's reviews are not recorded and no
-/// flag goes without them, and where it names a merge made elsewhere in
+/// flag goes without them, and where it gives a merge made elsewhere in
 /// a project whose closing merge is made here.
 #[test]
 fn a_close_is_refused_without_its_reviews_or_naming_a_merge_made_elsewhere() {
@@ -215,7 +216,7 @@ fn a_close_is_refused_without_its_reviews_or_naming_a_merge_made_elsewhere() {
         super::close(p, true, &all, true, Some("abc123"), plain)
     });
     assert!(
-        why.contains("refused: --merged-at names a merge made elsewhere"),
+        why.contains("refused: --merged-at refers to a merge made elsewhere"),
         "{why}"
     );
     close_unreviewed(&p).unwrap();
@@ -226,7 +227,9 @@ fn a_close_is_refused_without_its_reviews_or_naming_a_merge_made_elsewhere() {
 #[test]
 fn a_phase_is_not_opened_on_a_named_branch_where_phase_branches_are_off() {
     let p = project_with("phase-branches-off", "phase_branches = false");
-    let why = refused(&p, |p| open(p, "the work", false, Some("feature/x")));
+    let why = refused(&p, |p| {
+        open(p, &Actor::Person, "the work", false, Some("feature/x"))
+    });
     assert!(why.contains("refused: phase branches are off"), "{why}");
 }
 
@@ -235,7 +238,7 @@ fn a_phase_is_not_opened_on_a_named_branch_where_phase_branches_are_off() {
 #[test]
 fn a_phase_opens_with_no_docs_item_where_it_is_turned_off() {
     let p = project_with("phase-docs-off", "docs_item = false");
-    let out = open(&p, "without docs", false, None).unwrap();
+    let out = open(&p, &Actor::Person, "without docs", false, None).unwrap();
     assert!(!out.text.contains("docs up to date"), "{}", out.text);
     assert!(out.json["docs_item"].is_null(), "{}", out.json);
     let l = p.load().unwrap();
@@ -256,7 +259,7 @@ fn a_phase_opens_with_its_tagged_items_or_moves_them_on_and_its_close_untags_the
     own::add_for(&p, "one", Tag::Phase(PhaseId(1)));
     own::add_for(&p, "two", Tag::Phase(PhaseId(1)));
     own::add_for(&p, "later", Tag::Phase(PhaseId(2)));
-    let out = open(&p, "first", false, None).unwrap();
+    let out = open(&p, &Actor::Person, "first", false, None).unwrap();
     assert!(
         out.text.contains("\n  2 item(s) tagged for it are in it:"),
         "{}",
@@ -299,7 +302,7 @@ fn a_phase_opens_with_its_tagged_items_or_moves_them_on_and_its_close_untags_the
         [None, None, Some(PhaseId(2))]
     );
 
-    let out = open(&p, "second", true, None).unwrap();
+    let out = open(&p, &Actor::Person, "second", true, None).unwrap();
     assert!(
         out.text
             .contains("\n  1 item(s) tagged for it moved on to P-3:"),
@@ -321,7 +324,7 @@ fn a_phase_opens_with_its_tagged_items_or_moves_them_on_and_its_close_untags_the
 #[test]
 fn a_phase_is_not_opened_while_the_denylist_is_empty() {
     let p = own::project("phase-denylist-empty");
-    let why = refused(&p, |p| open(p, "the work", false, None));
+    let why = refused(&p, |p| open(p, &Actor::Person, "the work", false, None));
     assert!(
         why.contains("the denylist in .osiris/config.toml is empty")
             && why.contains("or set confirm_empty_denylist = true"),
@@ -396,7 +399,7 @@ fn the_closing_merge_says_where_it_landed_what_it_deleted_and_what_it_rendered()
 /// phase review` records the review and then reads the log, and `ris
 /// phase close` records what it goes without and then the close: what
 /// follows the first write is done by a process that has appended.
-/// Where a newer ris writes in between, each stops naming its first
+/// Where a newer ris writes in between, each stops citing its first
 /// write, and is not handed over to be run from its start.
 #[test]
 fn an_open_a_review_and_a_close_carry_what_they_appended() {
@@ -404,7 +407,10 @@ fn an_open_a_review_and_a_close_carry_what_they_appended() {
 
     let p = project_with("phase-open-appended", "docs_item = true");
     own::newer_writes_after(&p, "phase_opened");
-    own::stopped_having_appended(open(&p, "with docs", false, None), &["phase_opened"]);
+    own::stopped_having_appended(
+        open(&p, &Actor::Person, "with docs", false, None),
+        &["phase_opened"],
+    );
 
     let p = own::project("phase-review-appended");
     own::open(&p, "the work");
@@ -413,7 +419,8 @@ fn an_open_a_review_and_a_close_carry_what_they_appended() {
     own::stopped_having_appended(reviewed, &["phase_reviewed"]);
 
     // Each of the three reviews is recorded, so the close goes without
-    // the spot check alone, and records that in one event.
+    // the spot check alone. Its first write is the kinds the
+    // configuration asks of the phase, in one event.
     let p = own::project("phase-close-appended");
     own::open(&p, "the work");
     for kind in ReviewKind::ALL {
@@ -427,7 +434,31 @@ fn an_open_a_review_and_a_close_carry_what_they_appended() {
             },
         );
     }
-    own::newer_writes_after(&p, "review_skipped");
+    own::newer_writes_after(&p, "reviews_asked");
     let closed = super::close(&p, true, &[], true, None, ris::style::Styling::PLAIN);
-    own::stopped_having_appended(closed, &["review_skipped"]);
+    own::stopped_having_appended(closed, &["reviews_asked"]);
+}
+
+/// The closing checks run as the person, outside any sandbox, so they
+/// build with the cargo home no seat may write, as the checks after
+/// merges do: `CARGO_HOME` is that home, marked as made by ris, and a
+/// home there without the mark, with what a seat could have planted in
+/// it, is removed and made again before they run.
+#[test]
+fn the_closing_checks_build_with_the_cargo_home_no_seat_may_write() {
+    // The check passes only where CARGO_HOME is the home in the main
+    // checkout it runs in, holds ris's mark, and holds no planted file.
+    let p = own::with_file(
+        &own::project("phase-close-cargo-home"),
+        "checks.toml",
+        "[checks.home]\n\
+         command = 'test \"$(cd \"$CARGO_HOME\" && pwd -P)\" = \"$(cd .osiris/after-merge-cargo && pwd -P)\" \
+         && test -e \"$CARGO_HOME/.ris-made-fresh\" && test ! -e \"$CARGO_HOME/registry/src/planted\"'\n",
+    );
+    let home = ris::status::after_merge_cargo_home(&p.root);
+    let planted = home.join("registry/src/planted");
+    std::fs::create_dir_all(planted.parent().unwrap()).unwrap();
+    std::fs::write(&planted, "x\n").unwrap();
+    assert_eq!(super::failing_checks(&p).unwrap(), Vec::<String>::new());
+    assert!(!planted.exists(), "the unmarked home was kept");
 }
