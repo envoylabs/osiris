@@ -1039,28 +1039,25 @@ every seat's, the agent time only the lead's and the builders'), the
 spend for each thousand lines merged, whose spend it was by model and
 by seat, the share of its tokens that were cache reads, how the cost of
 its tokens divides between the kinds of token at the prices you give
-(below), and how many of its runs ended on a usage limit, by seat. A figure that some runs or
-merges do not record is given for the rest, with how many it leaves
-out; a merge made before `ris` recorded the lines a merge changed
-records none; a run
-that ended before `ris` recorded whether a run ended on its usage limit
-is left out of that count unless its stop recorded when the limit
-resets. Then it gives its sums:
-tokens and spend by model and by seat, the runs and their sizes, the
-times to ship summed over its items, failed checks, refused merges and
-findings, rework within the phase and after it, decisions raised and
-taken by class, your steps by kind, and the reviews done and skipped.
-Then it gives a row for each of its items with that item's own numbers.
-Time to done runs from adding an item to the latest time its checks
-passed and ris recorded it done. Time to
-merge runs from adding it to its merge. Two items worked in parallel
-can cover the same hours, so their times can add up to more than the
-duration of the phase.
-Each number has its unit beside it: a time in hours, minutes and
-seconds, a spend in dollars, and the exact number in the cell's
-tooltip. What `ris` cannot measure reads "not known", with why. The
-page's address keeps the phase shown, and a redraw keeps it and where
-you scrolled to.
+(below), and how many of its runs ended on a usage limit, by seat. A
+figure that some runs or merges do not record is given for the rest,
+with how many it leaves out; a merge made before `ris` recorded the
+lines a merge changed records none; a run that ended before `ris`
+recorded whether a run ended on its usage limit is left out of that
+count unless its stop recorded when the limit resets. Then it gives its
+sums: tokens and spend by model and by seat, the runs and their sizes,
+the times to ship summed over its items, failed checks, refused merges
+and findings, rework within the phase and after it, decisions raised
+and taken by class, your steps by kind, and the reviews done and
+skipped. Then it gives a row for each of its items with that item's own
+numbers. Time to done runs from adding an item to the latest time its
+checks passed and ris recorded it done. Time to merge runs from adding
+it to its merge. Two items worked in parallel can cover the same hours,
+so their times can add up to more than the duration of the phase. Each
+number has its unit beside it: a time in hours, minutes and seconds, a
+spend in dollars, and the exact number in the cell's tooltip. What
+`ris` cannot measure reads "not known", with why. The page's address
+keeps the phase shown, and a redraw keeps it and where you scrolled to.
 
 One of the opening figures needs prices from you: how the cost of the
 phase's tokens divides between the kinds of token (input, output, cache
@@ -1079,11 +1076,12 @@ cache_write = 1.25
 ```
 
 The numbers above are an example and no model's prices; put in what
-your provider charges. The line then reads `cost of the tokens by
-kind: input 11.5%, output 42.3%, cache read 38.5%, cache write 7.7% of
-$26.00 priced by [prices], not of the spend reported`: the shares are
-of what the tokens cost at your prices, which need not be the spend the
-tool reported. With no table, or where a model that used tokens has no
+your provider charges. With prices given, the line has the form `cost
+of the tokens by kind: input A%, output B%, cache read C%, cache write
+D% of $X priced by [prices], not of the spend reported`, with a figure
+in place of each letter: the shares are of `$X`, what the phase's
+tokens cost at your prices, which need not be the spend the tool
+reported. With no table, or where a model that used tokens has no
 table, the line says that the figure is not known and which model lacks
 a price; a table that leaves a kind out is refused as the configuration
 is read. A provider may charge a cache write by how long it is kept,
