@@ -390,9 +390,10 @@ pub enum StopReason {
     UsageLimit,
     /// The seat reported a setup fault in its run.
     SetupFault,
-    /// The seat reported setup faults in its run, each about an item it
-    /// held that has merged since (`crate::fault`): it is treated as a
-    /// seat whose run stopped for want of work.
+    /// The seat reported setup faults in a run that finished normally,
+    /// each about an item it held that has merged since from its claim
+    /// (`crate::fault`): it is treated as a seat whose run stopped for
+    /// want of work.
     FaultOver,
     /// The person paused the seat.
     Paused,
@@ -419,9 +420,11 @@ pub enum StopReason {
 
 /// Why a seat stopped, the first that holds: the agent tool's usage
 /// limit, which its last result says; a setup fault the seat reported
-/// in that run (`fault`), which stands; a pause by the person; faults
-/// the seat reported in that run each of which is over; a run that finished normally
-/// holding no item while the open phase has items it could claim
+/// in that run (`fault`), which stands; a pause by the person; a run
+/// that finished normally after faults the seat reported in it each of
+/// which is over, since an over fault leaves the stop to how the run
+/// ended and a run that ended in failure keeps its failure; a run that
+/// finished normally holding no item while the open phase has items it could claim
 /// (`claimable`), which is `work_ready`, since a seat is to stop for
 /// want of work only when there is none; the same with none, which is
 /// how a seat stops once nothing is left for it; a run that finished
@@ -444,7 +447,7 @@ pub fn stopped(
         RunEnd::UsageLimit { resets, .. } => (StopReason::UsageLimit, resets),
         _ if fault == Fault::Stands => (StopReason::SetupFault, None),
         _ if paused => (StopReason::Paused, None),
-        _ if fault == Fault::Over => (StopReason::FaultOver, None),
+        RunEnd::Finished if fault == Fault::Over => (StopReason::FaultOver, None),
         RunEnd::Finished if holds => (StopReason::Holding, None),
         RunEnd::Finished if !claimable.is_empty() => (StopReason::WorkReady, None),
         RunEnd::Finished => (StopReason::NothingLeft, None),

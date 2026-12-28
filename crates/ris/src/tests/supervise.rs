@@ -1966,7 +1966,12 @@ fn fault(p: &Project, about: bool) {
 
 /// I-1, which rook holds, merges.
 fn merge_one(p: &Project) {
-    own::finish(p, ItemId(1), name("rook"));
+    merge_by(p, "rook");
+}
+
+/// I-1, which `seat` holds, merges.
+fn merge_by(p: &Project, seat: &str) {
+    own::finish(p, ItemId(1), name(seat));
     run(
         p,
         &Command::Merge {
@@ -1982,20 +1987,143 @@ fn merge_one(p: &Project) {
 /// latest run finished holding an item, not paused at its stop, with
 /// its faults where the supervisor finds them.
 fn plan_faulted(p: &Project) -> Plan {
+    plan_faulted_ended(p, &crate::runner::RunEnd::Finished, Happened::Log, 0)
+}
+
+/// The plan at `now` for the log as `p` holds it, `happened` as given,
+/// rook's work not running, and its latest run ended as `end` holding
+/// an item, not paused at its stop, with its faults where the
+/// supervisor finds them.
+fn plan_faulted_ended(
+    p: &Project,
+    end: &crate::runner::RunEnd,
+    happened: Happened,
+    now: u64,
+) -> Plan {
     plan(
         &p.load().unwrap(),
         &rook(),
         true,
         SpotScope::Off,
-        Happened::Log,
+        happened,
         &Looks {
             stopped: &|_, fault, _| {
-                let end = crate::runner::RunEnd::Finished;
-                Some(crate::status::stopped(end, fault, false, true, Vec::new()).reason)
+                Some(crate::status::stopped(end.clone(), fault, false, true, Vec::new()).reason)
             },
+            now,
             ..QUIET
         },
     )
+}
+
+/// A project where rook claimed I-1 in a run, handed it over, reported a
+/// setup fault about it, and its run ended because its agent tool could
+/// not reach its service; then I-1 merged. It gives the time of the
+/// stop as the log has it.
+fn faulted_unreachable(project_name: &str) -> (Project, u64) {
+    let p = project(project_name);
+    add_item(&p, "the work");
+    add_item(&p, "more work");
+    run_start(&p, "rook");
+    claim(&p);
+    hand_over(&p);
+    fault(&p, true);
+    let stop = run_stop_unreachable(&p, "rook");
+    merge_one(&p);
+    (p, stop)
+}
+
+/// A fault that is over leaves the stop to how the run ended: a run
+/// that could not reach its service keeps that reason, and is started
+/// by its backoff and not at once for the merge of the fault's item.
+#[test]
+fn a_fault_over_in_a_run_that_could_not_reach_its_service_keeps_its_backoff() {
+    use crate::runner::RunEnd;
+    let (p, stop) = faulted_unreachable("fault-over-unreachable");
+    assert_eq!(
+        crate::fault::of(&p.load().unwrap(), &name("rook")),
+        crate::fault::Fault::Over
+    );
+    assert_eq!(
+        crate::status::stopped(
+            RunEnd::Unreachable,
+            crate::fault::Fault::Over,
+            false,
+            false,
+            Vec::new()
+        )
+        .reason,
+        StopReason::Unreachable
+    );
+    let due = stop + millis(REACH_FIRST);
+    let before = plan_faulted_ended(&p, &RunEnd::Unreachable, Happened::Log, due - 1000);
+    assert!(before.acts.is_empty(), "{before:?}");
+    assert_eq!(
+        plan_faulted_ended(&p, &RunEnd::Unreachable, Happened::Time, due).acts,
+        start(Rule::Reach)
+    );
+}
+
+/// A fault that is over leaves a run that ended in error, or with no
+/// result, to wait for the person, as it would with no fault: neither
+/// the merge of the fault's item nor new work starts it.
+#[test]
+fn a_fault_over_in_a_run_that_ended_in_error_waits_for_the_person() {
+    use crate::runner::RunEnd;
+    for (end, reason) in [
+        (RunEnd::Error, StopReason::Error),
+        (RunEnd::NoResult, StopReason::NoResult),
+    ] {
+        assert_eq!(
+            crate::status::stopped(end, crate::fault::Fault::Over, false, false, Vec::new()).reason,
+            reason
+        );
+    }
+    let p = faulted_holding("fault-over-error", true);
+    merge_one(&p);
+    add_item(&p, "work new to it");
+    for end in [RunEnd::Error, RunEnd::NoResult] {
+        let plan = plan_faulted_ended(&p, &end, Happened::Log, 0);
+        assert!(plan.acts.is_empty(), "{end:?}: {plan:?}");
+    }
+}
+
+/// A fault is over only on a merge of its item from the claim of the
+/// seat that raised it. rook raises a fault about I-1 and releases it;
+/// wren claims I-1 and it merges as wren's. rook's fault stands, and
+/// rook waits for the person.
+#[test]
+fn a_fault_whose_item_another_seat_merged_after_a_release_still_stands() {
+    let p = project("fault-released");
+    add_item(&p, "the work");
+    add_item(&p, "more work");
+    run_start(&p, "rook");
+    claim(&p);
+    fault(&p, true);
+    run(
+        &p,
+        &Command::Release {
+            item: ItemId(1),
+            by: Actor::Agent(name("rook")),
+        },
+    )
+    .unwrap();
+    run_stop(&p, "rook");
+    run(
+        &p,
+        &Command::Claim {
+            item: ItemId(1),
+            agent: name("wren"),
+        },
+    )
+    .unwrap();
+    merge_by(&p, "wren");
+    assert_eq!(
+        crate::fault::of(&p.load().unwrap(), &name("rook")),
+        crate::fault::Fault::Stands
+    );
+    add_item(&p, "work new to it");
+    assert!(plan_faulted(&p).acts.is_empty());
 }
 
 #[test]

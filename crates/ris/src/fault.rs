@@ -3,11 +3,14 @@
 //! A fault leaves the seat to the person until `ris up` starts it again,
 //! since most are what only the person can clear: a path or a command the
 //! sandbox refuses. A fault the seat reported about an item it held is
-//! over once that item merges after it: the work the fault stood in the
-//! way of has landed, so the fault did not, or no longer does, stop it.
-//! Which of the two a fault is goes by what the log records, the item on
-//! the `setup_fault` event and that item's `item_merged`, and never by
-//! the fault's words.
+//! over once that item merges after it from the seat's own claim: the
+//! work the fault stood in the way of has landed as the seat's, so the
+//! fault did not, or no longer does, stop it. A merge of the item another
+//! seat claimed after this one released it is that seat's work, and says
+//! nothing of this seat's setup. Which of the two a fault is goes by what
+//! the log records, the item on the `setup_fault` event, that item's
+//! `item_merged` and the `item_claimed` in force at it, and never by the
+//! fault's words.
 
 use ris_core::event::{Event, Structure};
 use ris_core::ids::{AgentName, ItemId};
@@ -47,21 +50,39 @@ pub fn of(l: &Loaded, seat: &AgentName) -> Fault {
 }
 
 /// Whether `e` is a setup fault of `seat` that stands in `log`: one that
-/// records no item, or whose item has not merged after it. One recorded
+/// records no item, or whose item has not merged after it from `seat`'s
+/// claim. One recorded
 /// while the seat does not run is a start that failed before its run
 /// (`cmd::supervise::start`), which records no item and so stands.
 pub fn stands(log: &[Event], e: &Event, seat: &AgentName) -> bool {
     match &e.structure {
         Structure::SetupFault { seat: s, about } if s == seat => {
-            !about.is_some_and(|item| merged_after(log, item, e.seq))
+            !about.is_some_and(|item| merged_by_after(log, item, seat, e.seq))
         }
         _ => false,
     }
 }
 
-/// Whether `log` records `item`'s merge after event `seq`.
-fn merged_after(log: &[Event], item: ItemId, seq: u64) -> bool {
+/// Whether `log` records, after event `seq`, a merge of `item` while
+/// `seat` held it: the claim in force at the merge is `seat`'s. A merge
+/// of the item by a seat that claimed it after `seat` released it is
+/// that seat's work, and leaves `seat`'s fault standing.
+fn merged_by_after(log: &[Event], item: ItemId, seat: &AgentName, seq: u64) -> bool {
     log.iter().any(|e| {
-        e.seq > seq && matches!(&e.structure, Structure::ItemMerged { item: i, .. } if *i == item)
+        e.seq > seq
+            && matches!(&e.structure, Structure::ItemMerged { item: i, .. } if *i == item)
+            && claimant_at(log, item, e.seq) == Some(seat)
     })
+}
+
+/// The seat whose claim of `item` is the latest before event `seq` in
+/// `log`: the one that held it there, since an item merges only claimed.
+fn claimant_at(log: &[Event], item: ItemId, seq: u64) -> Option<&AgentName> {
+    log.iter()
+        .take_while(|e| e.seq < seq)
+        .filter_map(|e| match &e.structure {
+            Structure::ItemClaimed { item: i, agent } if *i == item => Some(agent),
+            _ => None,
+        })
+        .last()
 }

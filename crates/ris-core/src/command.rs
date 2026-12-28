@@ -1941,9 +1941,7 @@ fn worded(effect: Effect, question: &Text, options: &[Text]) -> Effect {
 /// the fault, so an item another seat carries would end it on that
 /// seat's work.
 fn fault_about(state: &State, seat: &AgentName, item: ItemId) -> Result<(), Refusal> {
-    if !state.items.contains_key(&item) {
-        return Err(Refusal::UnknownItem(item));
-    }
+    require_item(state, item)?;
     if state.in_hand(seat).any(|i| i.id == item) {
         Ok(())
     } else {

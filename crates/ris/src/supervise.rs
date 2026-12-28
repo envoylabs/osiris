@@ -272,7 +272,8 @@ pub struct Looks<'a> {
 /// Why `seat`'s latest run stopped, with the log as the [`Loaded`] given
 /// held it and the seat's setup faults where the [`Fault`] given leaves
 /// them (`crate::status::stopped`, which ranks a fault that stands, a
-/// pause and a fault that is over in that order).
+/// pause and, for a run that finished normally, a fault that is over,
+/// in that order).
 ///
 /// [`Fault`]: crate::fault::Fault
 pub type Stopped<'a> =
@@ -678,8 +679,9 @@ pub struct Waiting {
 /// until `ris up` starts it again. A fault the seat reported in its run
 /// ends the wait through `stopped`, which is given the seat's faults as
 /// `l` holds them now (`crate::fault::of`), since a fault is over once
-/// its item merges, whenever that is: it says `setup_fault` while one
-/// stands and `fault_over` once each is over, and a pause at the stop
+/// its item merges from the seat's claim, whenever that is: it says
+/// `setup_fault` while one stands and, for a run that finished
+/// normally, `fault_over` once each is over, and a pause at the stop
 /// comes before a fault that is over. Reading the rest of the stop as
 /// it stood then means that work that came while the stop was
 /// recorded, or while no supervisor lived, still starts it, and that a

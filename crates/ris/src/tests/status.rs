@@ -455,15 +455,19 @@ fn a_stop_s_reason_is_the_first_that_holds() {
         StopReason::SetupFault
     );
     assert_eq!(reason(RunEnd::Error, clear, true, true), StopReason::Paused);
-    // A fault that is over comes after a pause, and before how the run
-    // ended.
+    // A fault that is over comes after a pause, and is given only to a
+    // run that finished normally: a run that failed keeps its failure.
     assert_eq!(
         reason(RunEnd::Finished, over, true, false),
         StopReason::Paused
     );
     assert_eq!(
-        reason(RunEnd::NoResult, over, false, true),
+        reason(RunEnd::Finished, over, false, true),
         StopReason::FaultOver
+    );
+    assert_eq!(
+        reason(RunEnd::NoResult, over, false, true),
+        StopReason::NoResult
     );
     assert_eq!(reason(limit(), over, false, false), StopReason::UsageLimit);
     // Finished holding nothing: with work it could claim, and with none.
