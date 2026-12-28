@@ -681,8 +681,9 @@ pub struct KindReview {
     pub skipped: bool,
     /// The project's configuration turns this kind off: `reviews` leaves
     /// it out, or for the spot check `[spot_check] scope` is `off`. A
-    /// kind turned off is not asked for. Read from the configuration as
-    /// `off_from` says.
+    /// kind turned off is not asked for. Read from where `off_from`
+    /// says: the kinds the phase's close recorded, or the configuration
+    /// as it is read now.
     pub off: bool,
     /// Where `off` is read from: what the phase's close recorded, or
     /// the configuration as it is read now.

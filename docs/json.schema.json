@@ -3902,7 +3902,7 @@
           ]
         },
         "off": {
-          "description": "The project's configuration turns this kind off: `reviews` leaves\nit out, or for the spot check `[spot_check] scope` is `off`. A\nkind turned off is not asked for. Read from the configuration as\n`off_from` says.",
+          "description": "The project's configuration turns this kind off: `reviews` leaves\nit out, or for the spot check `[spot_check] scope` is `off`. A\nkind turned off is not asked for. Read from where `off_from`\nsays: the kinds the phase's close recorded, or the configuration\nas it is read now.",
           "type": "boolean"
         },
         "off_from": {
