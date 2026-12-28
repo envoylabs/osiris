@@ -157,6 +157,23 @@ fn a_retirement_by_a_seat_or_with_no_reason_is_told_what_it_lacks() {
     assert!(refusal.next_step().contains("--reason"));
 }
 
+/// A seat that refuses a request to retire is told that the answer is
+/// the person's, with both commands that answer as they are accepted:
+/// each takes a reason.
+#[test]
+fn a_seat_that_refuses_a_retire_request_reads_both_answers_with_their_reason() {
+    let refusal = Refusal::RetireRefuseIsForThePerson(ItemId(7));
+    assert_eq!(
+        refusal.to_string(),
+        "refused: only the person answers a request to retire I-7"
+    );
+    assert_eq!(
+        refusal.next_step(),
+        "leave it to the person, who retires I-7 (`ris item retire I-7 --reason \"<why>\"`) or \
+         refuses the request (`ris item retire-request I-7 --refuse --reason \"<why>\"`)"
+    );
+}
+
 /// An item that others left in the work wait on lists them, and its next
 /// step is to retire them with it.
 #[test]

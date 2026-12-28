@@ -213,7 +213,8 @@ fn state_before(l: &ris::project::Loaded, events: &[Event]) -> Result<State, Cli
 
 /// Send `seat`, whose claim of `item` a retire ended, the handoff that
 /// says so, with `landing`, the branch merges land on where it is known;
-/// what `ris item retire` prints of it, or of its failure.
+/// what `ris item retire` prints of it, or of its failure
+/// (`ris::render::retire::claim_ended`).
 fn tell_retired(p: &Project, item: ItemId, seat: &AgentName, landing: Option<&str>) -> String {
     let sent = p
         .text("body", &ris::retired::handoff(item, landing))
@@ -226,13 +227,7 @@ fn tell_retired(p: &Project, item: ItemId, seat: &AgentName, landing: Option<&st
                 body,
             })
         });
-    match sent {
-        Ok(_) => format!("  {seat} held {item}: told by a handoff that its claim ended"),
-        Err(e) => format!(
-            "  {seat} held {item}, and the handoff telling it so was not sent ({e})\n  next: \
-             `ris send {seat} --kind handoff --about {item} \"...\"`"
-        ),
-    }
+    ris::render::retire::claim_ended(seat, item, sent.map(drop).map_err(|e| e.to_string()))
 }
 
 /// `ris item retire-request`: a seat asks the person to retire an item
@@ -271,14 +266,9 @@ pub(crate) fn retire_request(
         .expect("a request cites its seat, and a refusal sends it a message");
     let state = l.state.items[&item].state.name();
     let text = if refuse {
-        format!(
-            "refused {seat}'s request to retire {item}, and sent it the reason; {item} is {state}"
-        )
+        ris::render::retire::refused(&seat, item, state)
     } else {
-        format!(
-            "asked the person to retire {item}; it is set aside until they answer \
-             (`ris item retire {item}`, or `ris item retire-request {item} --refuse`)"
-        )
+        ris::render::retire::asked(item)
     };
     Ok(Output::of(
         text,

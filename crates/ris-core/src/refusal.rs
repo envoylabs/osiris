@@ -463,8 +463,9 @@ impl Refusal {
             }
             Self::NoRetireRequest(item) => format!("see what holds it: `ris show {item}`"),
             Self::RetireRefuseIsForThePerson(item) => format!(
-                "leave it to the person, who retires {item} or refuses the request \
-                 (`ris item retire-request {item} --refuse`)"
+                "leave it to the person, who retires {item} \
+                 (`ris item retire {item} --reason \"<why>\"`) or refuses the request \
+                 (`ris item retire-request {item} --refuse --reason \"<why>\"`)"
             ),
             Self::RetireNeedsReason => "say why with --reason \"<why>\"".into(),
             Self::NothingToRetire => "give the items: `ris item retire I-n [I-m ...]`".into(),

@@ -1,7 +1,10 @@
 //! What is said of the open requests to retire an item, stated once:
 //! the list `ris status`, `ris summary` and the Decisions view give the
 //! person, apart from the decisions and counted apart, each with its
-//! item, the seat that asked and its reason.
+//! item, the seat that asked and its reason; and what `ris item retire`
+//! and `ris item retire-request` print of what they did.
+
+use ris_core::ids::{AgentName, ItemId};
 
 use crate::project::Loaded;
 use crate::schema::OpenRetireRequest;
@@ -47,3 +50,41 @@ pub fn lines(requests: &[OpenRetireRequest]) -> String {
 pub const ANSWERS: &str = "`ris item retire <item> --reason \"...\"` retires it; \
      `ris item retire-request <item> --refuse --reason \"...\"` returns it to ready \
      and tells the seat";
+
+/// The commands that answer a request to retire `item`: `ANSWERS` with
+/// the item put in.
+fn answers_for(item: ItemId) -> String {
+    ANSWERS.replace("<item>", &item.to_string())
+}
+
+/// What `ris item retire-request` prints once a seat has asked: that
+/// `item` waits on the person, and the commands that answer.
+pub fn asked(item: ItemId) -> String {
+    format!(
+        "asked the person to retire {item}; it is set aside until they answer ({})",
+        answers_for(item)
+    )
+}
+
+/// What `ris item retire-request --refuse` prints: whose request was
+/// refused, and the `state` the item is in after it.
+pub fn refused(seat: &AgentName, item: ItemId, state: &str) -> String {
+    format!("refused {seat}'s request to retire {item}, and sent it the reason; {item} is {state}")
+}
+
+/// What `ris item retire` prints of `seat`, whose claim of `item` the
+/// retire ended: that the handoff saying so was `sent`, or why it was
+/// not, with the command that sends one.
+pub fn claim_ended(seat: &AgentName, item: ItemId, sent: Result<(), String>) -> String {
+    match sent {
+        Ok(()) => format!("  {seat} held {item}: told by a handoff that its claim ended"),
+        Err(why) => format!(
+            "  {seat} held {item}, and the handoff telling it so was not sent ({why})\n  next: \
+             `ris send {seat} --kind handoff --about {item} \"...\"`"
+        ),
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/retire.rs"]
+mod tests;
