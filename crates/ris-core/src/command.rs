@@ -2710,9 +2710,7 @@ fn retire(
     if *actor != Actor::Person {
         return Err(Refusal::RetireIsForThePerson);
     }
-    if reason.as_str().trim().is_empty() {
-        return Err(Refusal::RetireNeedsReason);
-    }
+    require_reason(reason)?;
     // Each item once, in the order given.
     let named: Vec<ItemId> = items.iter().copied().unique().collect();
     if named.is_empty() {
@@ -2757,10 +2755,8 @@ fn retire_request(
     require_active_seat(state, by)?;
     item_move(state, item, kind)?;
     require_claimant(state, item, actor)?;
-    if reason.as_str().trim().is_empty() {
-        return Err(Refusal::RetireNeedsReason);
-    }
-    if blockers(state, item).contains(&Blocker::RetireRequest) {
+    require_reason(reason)?;
+    if require_item(state, item)?.retire_request.is_some() {
         return Err(Refusal::RetireAlreadyRequested(item));
     }
     Ok(vec![
@@ -2790,9 +2786,7 @@ fn retire_refuse(
         return Err(Refusal::NoRetireRequest(item));
     };
     item_move(state, item, kind)?;
-    if reason.as_str().trim().is_empty() {
-        return Err(Refusal::RetireNeedsReason);
-    }
+    require_reason(reason)?;
     let message = state.next_message_id();
     let held = blockers(state, item)
         .iter()
@@ -2812,6 +2806,15 @@ fn retire_refuse(
     .into_iter()
     .chain(ready)
     .collect())
+}
+
+/// A retire, a request to retire and its refusal each give a reason:
+/// one with nothing but space in it is refused.
+fn require_reason(reason: &Text) -> Result<(), Refusal> {
+    if reason.as_str().trim().is_empty() {
+        return Err(Refusal::RetireNeedsReason);
+    }
+    Ok(())
 }
 
 /// The items still in the work, other than those `named`, that depend
