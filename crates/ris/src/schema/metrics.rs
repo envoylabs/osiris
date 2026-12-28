@@ -9,6 +9,10 @@ use serde::Serialize;
 
 use super::{ItemTokens, KindReview, RaisedByReview};
 
+#[cfg(test)]
+#[path = "tests/metrics.rs"]
+mod tests;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(untagged)]
 pub enum Measure<T> {
@@ -20,6 +24,20 @@ impl<T> Measure<T> {
     pub fn unknown(reason: &str) -> Self {
         Self::Unknown {
             unknown: reason.to_owned(),
+        }
+    }
+
+    /// The known value given by `f`, or the same reason it is not known.
+    pub fn map<U>(self, f: impl FnOnce(T) -> U) -> Measure<U> {
+        self.and_then(|value| Measure::Known(f(value)))
+    }
+
+    /// The measure `f` gives from the known value, or the same reason it
+    /// is not known.
+    pub fn and_then<U>(self, f: impl FnOnce(T) -> Measure<U>) -> Measure<U> {
+        match self {
+            Self::Known(value) => f(value),
+            Self::Unknown { unknown } => Measure::Unknown { unknown },
         }
     }
 }

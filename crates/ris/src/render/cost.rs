@@ -93,10 +93,7 @@ pub(super) fn of(l: &Loaded, phase: PhaseId, merged: usize, running_ms: u64) -> 
     let spend_per_thousand_lines_nano_usd = per_thousand_lines(&spend, &lines.0);
     Cost {
         merged,
-        spend_per_merged_nano_usd: match &spend {
-            Measure::Known(n) => per_merged(*n, merged),
-            unknown => unknown.clone(),
-        },
+        spend_per_merged_nano_usd: spend.clone().and_then(|n| per_merged(n, merged)),
         spend_nano_usd: spend,
         spend_runs: covered(spends.len(), runs.len()),
         runs_per_merged: match merged {

@@ -101,28 +101,26 @@ fn as_the_text_gives(data: &PhaseMetrics) -> PhaseMetrics {
     let wtw = &data.where_time_went;
     PhaseMetrics {
         growth: Growth {
-            merged_per_opened_with: to_a_hundredth(&data.growth.merged_per_opened_with),
-            reworks_per_merged: to_a_hundredth(&data.growth.reworks_per_merged),
+            merged_per_opened_with: data
+                .growth
+                .merged_per_opened_with
+                .clone()
+                .map(crate::seats_running::hundredths),
+            reworks_per_merged: data
+                .growth
+                .reworks_per_merged
+                .clone()
+                .map(crate::seats_running::hundredths),
             ..data.growth.clone()
         },
         where_time_went: WhereTimeWent {
-            line: match &wtw.line {
-                Measure::Known(line) => Measure::Known(LineUse {
-                    busy_share: crate::seats_running::hundredths(line.busy_share),
-                    ..line.clone()
-                }),
-                unknown => unknown.clone(),
-            },
+            line: wtw.line.clone().map(|line| LineUse {
+                busy_share: crate::seats_running::hundredths(line.busy_share),
+                ..line
+            }),
             ..wtw.clone()
         },
         ..data.clone()
-    }
-}
-
-fn to_a_hundredth(ratio: &Measure<f64>) -> Measure<f64> {
-    match ratio {
-        Measure::Known(n) => Measure::Known(crate::seats_running::hundredths(*n)),
-        unknown => unknown.clone(),
     }
 }
 
@@ -741,13 +739,7 @@ fn phase_of_items(
         largest_prompt: sizes(prompts),
         by_seat: by_seat(&runs, &reports)
             .into_iter()
-            .map(|(seat, usage)| {
-                let usage = match usage {
-                    Measure::Known(t) => Measure::Known(t.into()),
-                    Measure::Unknown { unknown } => Measure::Unknown { unknown },
-                };
-                (seat, usage)
-            })
+            .map(|(seat, usage)| (seat, usage.map(Into::into)))
             .collect(),
         by_model: by_model(l, &runs, &reports)
             .into_iter()
