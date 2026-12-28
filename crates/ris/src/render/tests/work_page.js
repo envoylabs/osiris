@@ -49,17 +49,28 @@ function __expand(path) {
 // with `type` fired there (a `click`, a `mousemove`). False where they
 // write the word nowhere.
 function __pointWord(ids, word, type) {
-  return __pointIn(ids.map(function (id) { return document.getElementById(id); }), word, type);
+  return __pointIn(__byIds(ids), word, type);
+}
+
+// The elements whose ids are `ids`, in turn.
+function __byIds(ids) {
+  return ids.map(function (id) { return document.getElementById(id); });
+}
+
+// The elements a reader points at among the elements `els` and what is
+// drawn in each, in turn: those that hold only text.
+function __textHolders(els) {
+  return [].concat.apply([], els.map(function (el) {
+    return [el].concat(el.all());
+  })).filter(function (e) { return e.childNodes.length === 0; });
 }
 
 // The pointer on the word `word` where the elements `els` (each with
 // what is drawn in it, in turn) first write it, at the word's middle,
 // with `type` fired there. False where they write the word nowhere.
 function __pointIn(els, word, type) {
-  var leaves = [].concat.apply([], els.map(function (el) {
-    return [el].concat(el.all());
-  })).filter(function (e) {
-    return e.childNodes.length === 0 && e.textContent.indexOf(word) >= 0;
+  var leaves = __textHolders(els).filter(function (e) {
+    return e.textContent.indexOf(word) >= 0;
   });
   if (leaves.length === 0) { return false; }
   __pointAt(leaves[0], leaves[0].textContent.indexOf(word) + Math.floor(word.length / 2), type);
@@ -73,12 +84,8 @@ function __pointIn(els, word, type) {
 // element writes: `{ text, on_word, on_other }`, or null where no
 // element writes both.
 function __hover(ids, word, other) {
-  var leaves = [].concat.apply([], ids.map(function (id) {
-    var el = document.getElementById(id);
-    return [el].concat(el.all());
-  })).filter(function (e) {
-    return e.childNodes.length === 0 && e.textContent.indexOf(word) >= 0 &&
-      e.textContent.indexOf(other) >= 0;
+  var leaves = __textHolders(__byIds(ids)).filter(function (e) {
+    return e.textContent.indexOf(word) >= 0 && e.textContent.indexOf(other) >= 0;
   });
   if (leaves.length === 0) { return null; }
   var leaf = leaves[0];
@@ -97,10 +104,7 @@ function __hover(ids, word, other) {
 // it as it is): `{ on_word, after_leaving }`, or null where no other
 // element writes `other`.
 function __leave(ids, word, other) {
-  var leaves = [].concat.apply([], ids.map(function (id) {
-    var el = document.getElementById(id);
-    return [el].concat(el.all());
-  })).filter(function (e) { return e.childNodes.length === 0; });
+  var leaves = __textHolders(__byIds(ids));
   var first = leaves.filter(function (e) { return e.textContent.indexOf(word) >= 0; })[0];
   var next = leaves.filter(function (e) {
     return e !== first && e.textContent.indexOf(other) >= 0;
