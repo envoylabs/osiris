@@ -190,9 +190,17 @@ pub(crate) const UPDATE_GOLDEN: &str = "UPDATE_GOLDEN";
 /// The test below as `cargo test` takes it for this test program: the
 /// module `integration.rs` declares this file as, then the function's
 /// name. Stated here as text, and not read from the compiler, because
-/// neither `module_path!` nor `std::any::type_name` has a format the
-/// standard library specifies. `write_tools.rs` holds it to the
-/// function in this file, and `tools/write-golden.sh` to it.
+/// the standard library specifies the format of neither `module_path!`
+/// nor `std::any::type_name`. Its source for the pinned toolchain,
+/// 1.98.1, read 2026-12-28, says of `module_path!`, in
+/// `library/core/src/macros/mod.rs`: "The current module path can be
+/// thought of as the hierarchy of modules leading back up to the crate
+/// root. The first component of the path returned is the name of the
+/// crate currently being compiled.", and gives no separator; and of
+/// `type_name`, in `library/core/src/any.rs`: "The exact contents and
+/// format of the string returned are not specified". The Rust
+/// reference was not read for this. `write_tools.rs` holds the text to
+/// the function in this file, and `tools/write-golden.sh` to it.
 pub(crate) const GOLDEN_TEST: &str = "scripted_phase::scripted_phase_matches_the_golden_transcript";
 
 #[test]
