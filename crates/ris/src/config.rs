@@ -99,6 +99,12 @@ pub struct Config {
     /// remote. Off unless set.
     #[serde(default)]
     pub push: PushConfig,
+    /// `[prices."<model>"]`: what a million tokens of each kind cost on
+    /// a model, in US dollars, by the model as a run's usage report
+    /// gives it. The person's to fill in: ris has no price of its own,
+    /// and with no table works none out (`crate::prices`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub prices: crate::prices::Prices,
 }
 
 /// What ris reads to learn that a phase's work was pushed: nothing
@@ -523,6 +529,7 @@ impl Default for Config {
             spot_check: SpotCheckConfig::default(),
             reviews: default_reviews(),
             push: PushConfig::default(),
+            prices: BTreeMap::new(),
         }
     }
 }
@@ -1042,6 +1049,19 @@ pass_on_after = \"off\"
 record = \"off\"
 # remote = \"origin\"
 # branch = \"main\"
+
+# What a million tokens of each kind cost on a model, in US dollars, so
+# that `ris metrics` can split a phase's spend by kind of token. ris has
+# no price of its own: with no table, or for a model the table leaves
+# out, it says the split is not known. One table for each model, by the
+# model as `ris metrics` lists it, with all four kinds. The numbers
+# below are an example and no model's prices: uncomment and put in what
+# your provider charges.
+# [prices.\"model-name\"]
+# input = 1.00
+# output = 5.00
+# cache_read = 0.10
+# cache_write = 1.25
 
 # The person's ris, rebuilt from the last merged commit (which passed
 # every check) and installed on your PATH, by `ris install` and on your

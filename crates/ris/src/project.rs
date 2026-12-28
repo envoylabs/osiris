@@ -415,6 +415,9 @@ pub struct Loaded {
     /// gives them (`Config::reviews`): all three unless
     /// [`Loaded::wanting`] gives others.
     pub reviews: Vec<ris_core::primitives::ReviewKind>,
+    /// The prices of tokens the project's configuration gives
+    /// (`Config::prices`): none unless [`Loaded::priced`] gives some.
+    pub prices: crate::prices::Prices,
     pub state: State,
     pub log: Vec<Event>,
     by_seq: BTreeMap<u64, usize>,
@@ -436,12 +439,19 @@ impl Loaded {
             spot_scope: scope,
             spot_check_due,
             reviews: crate::config::default_reviews(),
+            prices: crate::prices::Prices::new(),
         }
     }
 
     /// The same log and state, for a project that asks for `reviews`.
     pub fn wanting(self, reviews: Vec<ris_core::primitives::ReviewKind>) -> Self {
         Self { reviews, ..self }
+    }
+
+    /// The same log and state, for a project whose configuration gives
+    /// `prices` for its models' tokens.
+    pub fn priced(self, prices: crate::prices::Prices) -> Self {
+        Self { prices, ..self }
     }
 
     /// The log as it stood when event `seq` was its last, folded again;
@@ -451,7 +461,9 @@ impl Loaded {
         let end = self.by_seq.get(&seq).map_or(self.log.len(), |i| i + 1);
         let log = self.log[..end].to_vec();
         let state = State::fold(&log).map_err(StoreError::Inconsistent)?;
-        Ok(Self::new(log, state, scope).wanting(self.reviews.clone()))
+        Ok(Self::new(log, state, scope)
+            .wanting(self.reviews.clone())
+            .priced(self.prices.clone()))
     }
 
     /// The event at `seq`, if the log has it.
@@ -836,7 +848,8 @@ impl Project {
         ris_core::event::verify(&log).map_err(StoreError::Corrupt)?;
         let state = State::fold(&log).map_err(StoreError::Inconsistent)?;
         Ok(Loaded::new(log, state, self.config.spot_check.scope)
-            .wanting(self.config.reviews.clone()))
+            .wanting(self.config.reviews.clone())
+            .priced(self.config.prices.clone()))
     }
 
     /// Apply a standalone command and return the state and events it produced.
@@ -926,10 +939,17 @@ pub(crate) fn with_own(
     events: &[Event],
     scope: crate::config::SpotScope,
 ) -> Result<Loaded, CliError> {
-    let Loaded { log, reviews, .. } = before;
+    let Loaded {
+        log,
+        reviews,
+        prices,
+        ..
+    } = before;
     let log: Vec<Event> = log.into_iter().chain(events.iter().cloned()).collect();
     let state = State::fold(&log).map_err(StoreError::Inconsistent)?;
-    Ok(Loaded::new(log, state, scope).wanting(reviews))
+    Ok(Loaded::new(log, state, scope)
+        .wanting(reviews)
+        .priced(prices))
 }
 
 /// Who is acting in the project at `root`, configured by `config`:

@@ -1352,6 +1352,19 @@ fields under them. In `cost`:
   reporting run's and the lines only the counted merges', so where
   `line_merges` leaves merges out the figure is higher than the phase's
   whole change would give.
+- `spend_by_kind` is how the cost of the phase's tokens divides between
+  the kinds of token, at the prices the project's configuration gives
+  under `[prices."<model>"]`, over the runs of `token_runs`:
+  `priced_nano_usd`, what those runs' tokens cost, each model's at its
+  own prices, and `input`, `output`, `cache_read` and `cache_write`,
+  each kind's share of it, a fraction to a thousandth. The shares are of
+  `priced_nano_usd` and not of `spend_nano_usd`, which is what the tools
+  reported, and the two need not agree: ris holds no price of its own,
+  and a tool may charge by rules the four prices do not state. It is
+  unknown where the configuration gives no price, where a model that
+  used tokens has none, the reason listing each such model, where no
+  run reported every kind, or where the tokens cost nothing at the
+  prices given. A model that used no token needs no price.
 
 ## The schema
 

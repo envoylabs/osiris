@@ -5,6 +5,7 @@ use serde_json::json;
 
 use super::super::tests::{added, claimed, loaded, loaded_with_text};
 use super::super::{phase, phase_metrics};
+use crate::prices::{KindPrices, Price};
 use crate::project::Loaded;
 use crate::schema::metrics::Measure;
 
@@ -159,6 +160,9 @@ fn a_phase_opens_with_what_it_cost_and_the_phase_before_beside_it() {
         "  spend by seat: finch 80%, rook 20%; P-1: finch 100%",
         "  tokens that are cache reads: 80.0%, over 2 run(s), and 1 more reported no count of \
          every kind; P-1: 80.0%, over 1 run(s)",
+        "  cost of the tokens by kind: not known (the configuration gives no price under \
+         [prices]), over 2 run(s), and 1 more reported no count of every kind; P-1: not known \
+         (the configuration gives no price under [prices]), over 1 run(s)",
         "  runs ended on a usage limit: 2 (finch 1, rook 1), over 2 stop(s), and 1 more did not \
          record how its run ended; P-1: 0, over 1 stop(s)",
     ];
@@ -201,6 +205,9 @@ fn a_phase_s_cost_is_counted_from_its_runs_reports_and_stops() {
             "lines_merged": 2000,
             "line_merges": {"merges": 1, "left_out": 1},
             "spend_per_thousand_lines_nano_usd": 5_000_000_000u64,
+            // The log is loaded with no prices, as a configuration with
+            // no table gives it.
+            "spend_by_kind": {"unknown": "the configuration gives no price under [prices]"},
         })
     );
     // The phase before is the one with the next lower number, and its
@@ -337,6 +344,155 @@ fn a_phase_with_no_run_says_its_cache_reads_are_not_known() {
     assert_eq!(
         phase_metrics(&l, PhaseId(1)).cost.cache_read_share,
         Measure::unknown("no run of the phase reported its tokens of every kind")
+    );
+}
+
+/// The prices of one model: a million tokens of input, output, cache
+/// read and cache write, in whole dollars.
+fn prices_of(
+    model: &str,
+    [input, output, cache_read, cache_write]: [u32; 4],
+) -> (String, KindPrices) {
+    let price = |usd: u32| Price::try_from(f64::from(usd)).unwrap();
+    let prices = KindPrices {
+        input: price(input),
+        output: price(output),
+        cache_read: price(cache_read),
+        cache_write: price(cache_write),
+    };
+    (model.to_owned(), prices)
+}
+
+/// One phase whose run used two models, a million tokens at a time. On
+/// alpha: 1 of input, 2 of output, 10 of cache read and 1 of cache
+/// write. On beta: 2 of input, 1 of output and none of the cache. A
+/// second run, on gamma, has no closing count of its output and is left
+/// out.
+fn two_models() -> Loaded {
+    const M: u64 = 1_000_000;
+    let plain = |s: Structure| (s, TextPart::new());
+    loaded_with_text(vec![
+        plain(Structure::PhaseOpened { phase: PhaseId(1) }),
+        started("finch"),
+        used(
+            "finch",
+            2,
+            &[
+                ("alpha", Some(1), [M, M], Some(2 * M), 10 * M),
+                ("beta", Some(1), [2 * M, 0], Some(M), 0),
+            ],
+        ),
+        started("rook"),
+        used("rook", 4, &[("gamma", None, [M, 0], None, 0)]),
+    ])
+}
+
+/// With a price for each kind on both models, the phase gives each
+/// kind's share of what its tokens cost at those prices, and says that
+/// the cost is the priced one and not the spend reported, which here is
+/// 2 dollars against 26 priced.
+#[test]
+fn a_phase_with_every_model_priced_splits_its_tokens_cost_by_kind() {
+    // alpha: input 1 x $1, output 2 x $5, cache read 10 x $1, cache
+    // write 1 x $2. beta: input 2 x $1, output 1 x $1, and its cache
+    // prices meet no token.
+    let l = two_models().priced(
+        [
+            prices_of("alpha", [1, 5, 1, 2]),
+            prices_of("beta", [1, 1, 9, 9]),
+        ]
+        .into(),
+    );
+    // Input 1 + 2 = 3, output 10 + 1 = 11, cache read 10, cache write 2:
+    // 26 dollars.
+    let cost = phase_metrics(&l, PhaseId(1)).cost;
+    assert_eq!(
+        serde_json::to_value(&cost.spend_by_kind).unwrap(),
+        json!({
+            "priced_nano_usd": 26_000_000_000u64,
+            "input": 0.115,
+            "output": 0.423,
+            "cache_read": 0.385,
+            "cache_write": 0.077,
+        })
+    );
+    assert_eq!(cost.spend_nano_usd, Measure::Known(2_000_000_000));
+    assert_eq!(
+        phase(&l, PhaseId(1)).json["opening"][9],
+        "  cost of the tokens by kind: input 11.5%, output 42.3%, cache read 38.5%, cache write \
+         7.7% of $26.00 priced by [prices], not of the spend reported, over 1 run(s), and 1 more \
+         reported no count of every kind"
+    );
+}
+
+/// A model that used tokens and has no price makes the split not known,
+/// and the reason lists each such model once; the model of a run left
+/// out for want of a count is not among them.
+#[test]
+fn a_phase_with_a_model_that_has_no_price_says_which_model_lacks_one() {
+    let l = two_models().priced([prices_of("alpha", [1, 5, 1, 2])].into());
+    let unknown = "[prices] in the configuration gives no price for beta";
+    assert_eq!(
+        phase_metrics(&l, PhaseId(1)).cost.spend_by_kind,
+        Measure::unknown(unknown)
+    );
+    assert_eq!(
+        phase(&l, PhaseId(1)).json["opening"][9],
+        format!(
+            "  cost of the tokens by kind: not known ({unknown}), over 1 run(s), and 1 more \
+             reported no count of every kind"
+        )
+    );
+}
+
+/// A configuration with no table of prices gives no split and says so,
+/// and a phase with no run says that first.
+#[test]
+fn a_configuration_with_no_prices_says_the_split_is_not_known() {
+    assert_eq!(
+        phase_metrics(&two_models(), PhaseId(1)).cost.spend_by_kind,
+        Measure::unknown("the configuration gives no price under [prices]")
+    );
+    let no_run = loaded(vec![Structure::PhaseOpened { phase: PhaseId(1) }])
+        .priced([prices_of("alpha", [1, 5, 1, 2])].into());
+    assert_eq!(
+        phase_metrics(&no_run, PhaseId(1)).cost.spend_by_kind,
+        Measure::unknown("no run of the phase reported its tokens of every kind")
+    );
+}
+
+/// A model that used no token needs no price, and tokens that cost
+/// nothing at the prices given have no shares.
+#[test]
+fn a_model_that_used_nothing_needs_no_price_and_a_cost_of_nothing_has_no_shares() {
+    let plain = |s: Structure| (s, TextPart::new());
+    let l = loaded_with_text(vec![
+        plain(Structure::PhaseOpened { phase: PhaseId(1) }),
+        started("finch"),
+        used(
+            "finch",
+            2,
+            &[
+                ("alpha", Some(1), [100, 0], Some(100), 0),
+                ("beta", Some(0), [0, 0], Some(0), 0),
+            ],
+        ),
+    ]);
+    let priced = l.priced([prices_of("alpha", [3, 1, 0, 0])].into());
+    assert_eq!(
+        serde_json::to_value(&phase_metrics(&priced, PhaseId(1)).cost.spend_by_kind).unwrap(),
+        json!({
+            "priced_nano_usd": 400_000,
+            "input": 0.75,
+            "output": 0.25,
+            "cache_read": 0.0,
+            "cache_write": 0.0,
+        })
+    );
+    let free = priced.priced([prices_of("alpha", [0, 0, 0, 0])].into());
+    assert_eq!(
+        phase_metrics(&free, PhaseId(1)).cost.spend_by_kind,
+        Measure::unknown("the tokens cost nothing at the prices under [prices]")
     );
 }
 

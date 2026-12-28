@@ -1,10 +1,13 @@
 //! What a phase cost, in the few figures its measurements open with:
 //! its spend, the spend, the runs and the writing seats' agent time for
 //! each merge, the spend for each thousand lines merged, whose spend it
-//! was by model and by seat, how much of its tokens were cache reads, and
-//! how many of its runs ended on a usage limit. Each is worked out from
-//! the events the log records for the phase's runs: a run's usage report,
-//! its stop, and the merges made beside them, with the lines each changed.
+//! was by model and by seat, how much of its tokens were cache reads, how
+//! the cost of its tokens divides between the kinds of token, and how
+//! many of its runs ended on a usage limit. Each is worked out from the
+//! events the log records for the phase's runs: a run's usage report, its
+//! stop, and the merges made beside them, with the lines each changed.
+//! The division by kind also takes the prices the project's configuration
+//! gives (`Loaded::prices`), since the log holds no price.
 
 use std::collections::BTreeMap;
 
@@ -14,8 +17,11 @@ use ris_core::ids::{AgentName, PhaseId};
 use ris_core::primitives::{MergedLines, RunUsage};
 
 use super::{reported, runs_of, usage_reports};
+use crate::prices::{Kinds, Prices};
 use crate::project::{Loaded, during};
-use crate::schema::metrics::{Cost, CostBefore, Covered, CoveredMerges, Measure, ModelShare};
+use crate::schema::metrics::{
+    Cost, CostBefore, Covered, CoveredMerges, KindSpend, Measure, ModelShare,
+};
 
 #[cfg(test)]
 #[path = "tests/cost.rs"]
@@ -23,6 +29,17 @@ mod tests;
 
 /// Why a figure for each merged item is not known.
 const NONE_MERGED: &str = "nothing merged while the phase was open";
+
+/// Why a figure over the tokens of every kind is not known.
+const NO_COUNT: &str = "no run of the phase reported its tokens of every kind";
+
+/// What stands for a model a run's usage report does not give, where the
+/// models with no price are listed.
+const NO_MODEL: &str = "a model its run did not record";
+
+/// The tokens of each kind a run used on one model, with the model as
+/// the run's usage report gives it.
+type Used<'a> = (Option<&'a str>, Kinds);
 
 /// Each run's usage report, by the run, as [`usage_reports`] gives them.
 type Reports<'a> = BTreeMap<u64, (u64, &'a RunUsage)>;
@@ -52,10 +69,14 @@ pub(super) fn of(l: &Loaded, phase: PhaseId, merged: usize, running_ms: u64) -> 
     } else {
         Measure::Known(total)
     };
-    let tokens: Vec<(u64, u64)> = runs
+    let tokens: Vec<Vec<Used>> = runs
         .keys()
-        .filter_map(|run| tokens_of(&reports, run))
+        .filter_map(|run| tokens_of(l, &reports, run))
         .collect();
+    let used: Vec<Used> = tokens.iter().flatten().copied().collect();
+    let all: Kinds = used
+        .iter()
+        .fold(Kinds::default(), |sum, (_, kinds)| sum.plus(*kinds));
     let stops = stops(&during);
     let lines = lines_merged(&during);
     let spend_per_thousand_lines_nano_usd = per_thousand_lines(&spend, &lines.0);
@@ -91,10 +112,11 @@ pub(super) fn of(l: &Loaded, phase: PhaseId, merged: usize, running_ms: u64) -> 
                 .map(|(seat, models)| ((*seat).clone(), models.iter().map(|(_, n)| n).sum())),
             total,
         ),
-        cache_read_share: match tokens.iter().map(|(_, all)| all).sum::<u64>() {
-            0 => Measure::unknown("no run of the phase reported its tokens of every kind"),
-            all => Measure::Known(share(tokens.iter().map(|(reads, _)| reads).sum(), all)),
+        cache_read_share: match all.total() {
+            0 => Measure::unknown(NO_COUNT),
+            total => Measure::Known(share(all.cache_read, total)),
         },
+        spend_by_kind: spend_by_kind(&l.prices, &used),
         token_runs: covered(tokens.len(), runs.len()),
         ended_on_limit: stops
             .iter()
@@ -170,25 +192,62 @@ fn spend_of<'a>(l: &'a Loaded, reports: &Reports<'_>, run: &u64) -> Option<Spent
         .collect()
 }
 
-/// The cache reads of `run` and its tokens of every kind, cache reads
-/// among them, summed over its models: none for a run with no report, or
-/// with a model whose output has no closing count.
-fn tokens_of(reports: &Reports<'_>, run: &u64) -> Option<(u64, u64)> {
-    let (_, usage) = reported(reports, run)?;
-    let of_models: Vec<(u64, u64)> = usage
+/// The tokens of each kind `run` used on each of its models, with the
+/// model as its usage report gives it: none for a run with no report, or
+/// with a model whose output has no closing count, so that a run's
+/// tokens are whole or left out.
+fn tokens_of<'a>(l: &'a Loaded, reports: &Reports<'_>, run: &u64) -> Option<Vec<Used<'a>>> {
+    let (seq, usage) = reported(reports, run)?;
+    usage
         .models
         .iter()
-        .map(|t| {
-            Some((
-                t.cache_read,
-                t.input + t.output? + t.cache_read + t.cache_write,
-            ))
+        .enumerate()
+        .map(|(n, tokens)| {
+            let kinds = Kinds {
+                input: tokens.input,
+                output: tokens.output?,
+                cache_read: tokens.cache_read,
+                cache_write: tokens.cache_write,
+            };
+            Some((super::super::used_model(l, *seq, n), kinds))
         })
-        .collect::<Option<_>>()?;
-    Some((
-        of_models.iter().map(|(reads, _)| reads).sum(),
-        of_models.iter().map(|(_, all)| all).sum(),
-    ))
+        .collect()
+}
+
+/// How what the tokens `used` cost at `prices` divides between the kinds
+/// of token, each model's tokens at its own prices. Not known where
+/// nothing was used, where there are no prices, where a model that used
+/// tokens has none, which the reason lists, or where the whole costs
+/// nothing. A model that used no token needs no price.
+fn spend_by_kind(prices: &Prices, used: &[Used]) -> Measure<KindSpend> {
+    let used: Vec<&Used> = used.iter().filter(|(_, kinds)| kinds.total() > 0).collect();
+    let lacking: Vec<&str> = used
+        .iter()
+        .filter(|(model, _)| model.is_none_or(|model| !prices.contains_key(model)))
+        .map(|(model, _)| model.unwrap_or(NO_MODEL))
+        .unique()
+        .sorted()
+        .collect();
+    let cost = used
+        .iter()
+        .filter_map(|(model, kinds)| Some(prices.get((*model)?)?.of(*kinds)))
+        .fold(Kinds::default(), Kinds::plus);
+    match (used.len(), prices.len(), lacking.len(), cost.total()) {
+        (0, ..) => Measure::unknown(NO_COUNT),
+        (_, 0, ..) => Measure::unknown("the configuration gives no price under [prices]"),
+        (_, _, 1.., _) => Measure::unknown(&format!(
+            "[prices] in the configuration gives no price for {}",
+            lacking.join(", ")
+        )),
+        (.., 0) => Measure::unknown("the tokens cost nothing at the prices under [prices]"),
+        (.., total) => Measure::Known(KindSpend {
+            priced_nano_usd: total,
+            input: share(cost.input, total),
+            output: share(cost.output, total),
+            cache_read: share(cost.cache_read, total),
+            cache_write: share(cost.cache_write, total),
+        }),
+    }
 }
 
 /// Each stop among `during`, with its seat and whether its run ended on
@@ -236,7 +295,7 @@ pub(super) fn opening(phase: PhaseId, cost: &Cost, before: Option<&CostBefore>) 
         Some(b) => format!("what {phase} cost, with {} beside it:", b.phase),
         None => format!("what {phase} cost; no phase came before it:"),
     };
-    let figures: [Figure; 9] = [
+    let figures: [Figure; 10] = [
         ("spend", spend),
         ("spend for each merged item", |c| {
             known(&c.spend_per_merged_nano_usd, |n| usd(*n))
@@ -265,6 +324,7 @@ pub(super) fn opening(phase: PhaseId, cost: &Cost, before: Option<&CostBefore>) 
                 .map(|(seat, share)| format!("{seat} {}", percent(*share, 0))))
         }),
         ("tokens that are cache reads", cache_reads),
+        ("cost of the tokens by kind", by_kind),
         ("runs ended on a usage limit", ended_on_limit),
     ];
     std::iter::once(head)
@@ -359,6 +419,26 @@ fn cache_reads(c: &Cost) -> String {
     format!(
         "{}, {}",
         known(&c.cache_read_share, |share| percent(*share, 1)),
+        over_runs(c.token_runs, "run(s)", "reported no count of every kind")
+    )
+}
+
+/// How what the phase's tokens cost at the configuration's prices
+/// divides between the kinds of token, what that cost is, and the runs
+/// it is over. It says that the cost is the priced one and not the spend
+/// reported, since the two need not agree.
+fn by_kind(c: &Cost) -> String {
+    format!(
+        "{}, {}",
+        known(&c.spend_by_kind, |k| format!(
+            "input {}, output {}, cache read {}, cache write {} of {} priced by [prices], not of \
+             the spend reported",
+            percent(k.input, 1),
+            percent(k.output, 1),
+            percent(k.cache_read, 1),
+            percent(k.cache_write, 1),
+            usd(k.priced_nano_usd)
+        )),
         over_runs(c.token_runs, "run(s)", "reported no count of every kind")
     )
 }

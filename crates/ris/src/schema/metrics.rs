@@ -180,6 +180,31 @@ pub struct Cost {
     /// merges that record them, so where `line_merges` leaves merges out
     /// the figure is higher than the phase's whole change would give.
     pub spend_per_thousand_lines_nano_usd: Measure<u64>,
+    /// How the cost of the phase's tokens divides between the kinds of
+    /// token, at the prices the project's configuration gives
+    /// (`[prices."<model>"]`), over the runs of `token_runs`. It is a
+    /// share of what those tokens cost at those prices and not of
+    /// `spend_nano_usd`, the spend the tools reported, and the two need
+    /// not agree. Not known where the configuration gives no price, where
+    /// a model that used tokens has none (the reason lists each such
+    /// model), where no run reported every kind, or where the tokens cost
+    /// nothing at the prices given.
+    pub spend_by_kind: Measure<KindSpend>,
+}
+
+/// What a phase's tokens cost at the configuration's prices, and each
+/// kind of token's share of it.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+pub struct KindSpend {
+    /// The tokens of every kind, each model's at its own prices, in
+    /// billionths of a US dollar: what the shares are shares of.
+    pub priced_nano_usd: u64,
+    /// The input tokens' share, a fraction to a thousandth, as the three
+    /// beside it.
+    pub input: f64,
+    pub output: f64,
+    pub cache_read: f64,
+    pub cache_write: f64,
 }
 
 /// How many of a phase's runs a figure is over, and how many it leaves

@@ -1037,8 +1037,9 @@ that of the phase before beside it: its spend, the spend, the runs and
 the writing seats' agent time for each merged item (the runs count
 every seat's, the agent time only the lead's and the builders'), the
 spend for each thousand lines merged, whose spend it was by model and
-by seat, the share of its tokens that were cache reads, and how many of
-its runs ended on a usage limit, by seat. A figure that some runs or
+by seat, the share of its tokens that were cache reads, how the cost of
+its tokens divides between the kinds of token at the prices you give
+(below), and how many of its runs ended on a usage limit, by seat. A figure that some runs or
 merges do not record is given for the rest, with how many it leaves
 out; a merge made before `ris` recorded the lines a merge changed
 records none; a run
@@ -1060,6 +1061,38 @@ seconds, a spend in dollars, and the exact number in the cell's
 tooltip. What `ris` cannot measure reads "not known", with why. The
 page's address keeps the phase shown, and a redraw keeps it and where
 you scrolled to.
+
+One of the opening figures needs prices from you: how the cost of the
+phase's tokens divides between the kinds of token (input, output, cache
+read and cache write). A run's usage report gives its tokens of each
+kind and one spend for each model, so the log holds no price for a
+kind, and ris has none of its own. Give them in `.osiris/config.toml`,
+one table for each model, by the model as `spend by model` lists it, in
+US dollars for a million tokens, all four kinds:
+
+```toml
+[prices."model-name"]
+input = 1.00
+output = 5.00
+cache_read = 0.10
+cache_write = 1.25
+```
+
+The numbers above are an example and no model's prices; put in what
+your provider charges. The line then reads `cost of the tokens by
+kind: input 11.5%, output 42.3%, cache read 38.5%, cache write 7.7% of
+$26.00 priced by [prices], not of the spend reported`: the shares are
+of what the tokens cost at your prices, which need not be the spend the
+tool reported. With no table, or where a model that used tokens has no
+table, the line says that the figure is not known and which model lacks
+a price; a table that leaves a kind out is refused as the configuration
+is read. A provider may charge a cache write by how long it is kept,
+and the usage report gives one count of cache writes, so one price
+stands for all of them. For Anthropic's models, the prompt caching
+reference bundled with the agent tool (cached 2026-11-03, section
+Economics, read 2026-12-21, not checked against the live page) says
+"Cache reads cost ~0.1x base input price" and gives a cache write as
+"~1.25x", with the one-hour duration at 2x.
 
 How many seats to run is read from two tables there, which `ris metrics
 P-n` gives as `by seats running` and `waiting to merge`. The first has a

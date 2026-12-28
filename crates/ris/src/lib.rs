@@ -46,6 +46,7 @@ pub mod onmain;
 pub mod parent_dir;
 pub mod pass_on;
 pub mod preflight;
+pub mod prices;
 pub mod process;
 pub mod progress;
 pub mod project;

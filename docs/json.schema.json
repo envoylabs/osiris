@@ -1827,6 +1827,10 @@
           "$ref": "#/$defs/Measure2",
           "description": "The phase's runs, every one, for each of `merged`, to a\nhundredth; not known where nothing merged."
         },
+        "spend_by_kind": {
+          "$ref": "#/$defs/Measure3",
+          "description": "How the cost of the phase's tokens divides between the kinds of\ntoken, at the prices the project's configuration gives\n(`[prices.\"<model>\"]`), over the runs of `token_runs`. It is a\nshare of what those tokens cost at those prices and not of\n`spend_nano_usd`, the spend the tools reported, and the two need\nnot agree. Not known where the configuration gives no price, where\na model that used tokens has none (the reason lists each such\nmodel), where no run reported every kind, or where the tokens cost\nnothing at the prices given."
+        },
         "spend_by_model": {
           "description": "Each model's share of `spend_nano_usd`, the largest first: a\nfraction to a thousandth. Empty where no spend is known.",
           "items": {
@@ -1882,7 +1886,8 @@
         "stops",
         "lines_merged",
         "line_merges",
-        "spend_per_thousand_lines_nano_usd"
+        "spend_per_thousand_lines_nano_usd",
+        "spend_by_kind"
       ],
       "type": "object"
     },
@@ -3923,6 +3928,42 @@
       ],
       "type": "object"
     },
+    "KindSpend": {
+      "description": "What a phase's tokens cost at the configuration's prices, and each\nkind of token's share of it.",
+      "properties": {
+        "cache_read": {
+          "format": "double",
+          "type": "number"
+        },
+        "cache_write": {
+          "format": "double",
+          "type": "number"
+        },
+        "input": {
+          "description": "The input tokens' share, a fraction to a thousandth, as the three\nbeside it.",
+          "format": "double",
+          "type": "number"
+        },
+        "output": {
+          "format": "double",
+          "type": "number"
+        },
+        "priced_nano_usd": {
+          "description": "The tokens of every kind, each model's at its own prices, in\nbillionths of a US dollar: what the shares are shares of.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "priced_nano_usd",
+        "input",
+        "output",
+        "cache_read",
+        "cache_write"
+      ],
+      "type": "object"
+    },
     "LastChange": {
       "description": "The commit that last changed a place, and the item whose work it is.",
       "properties": {
@@ -4899,7 +4940,7 @@
     "Measure3": {
       "anyOf": [
         {
-          "$ref": "#/$defs/TokenTotals"
+          "$ref": "#/$defs/KindSpend"
         },
         {
           "properties": {
@@ -4915,6 +4956,24 @@
       ]
     },
     "Measure4": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TokenTotals"
+        },
+        {
+          "properties": {
+            "unknown": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "unknown"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Measure5": {
       "anyOf": [
         {
           "format": "uint",
@@ -4934,7 +4993,7 @@
         }
       ]
     },
-    "Measure5": {
+    "Measure6": {
       "anyOf": [
         {
           "items": {
@@ -4955,7 +5014,7 @@
         }
       ]
     },
-    "Measure6": {
+    "Measure7": {
       "anyOf": [
         {
           "$ref": "#/$defs/LineUse"
@@ -5711,7 +5770,7 @@
         },
         "by_seat": {
           "additionalProperties": {
-            "$ref": "#/$defs/Measure3"
+            "$ref": "#/$defs/Measure4"
           },
           "type": "object"
         },
@@ -12762,7 +12821,7 @@
           "description": "From a merge's asking to the start of its turn, one for each\nturn."
         },
         "checks": {
-          "$ref": "#/$defs/Measure5",
+          "$ref": "#/$defs/Measure6",
           "description": "The time of each check at each stage, over the phase's items."
         },
         "claimed_to_handed_over": {
@@ -12792,7 +12851,7 @@
           "type": "integer"
         },
         "line": {
-          "$ref": "#/$defs/Measure6",
+          "$ref": "#/$defs/Measure7",
           "description": "How much of the phase's building window a turn was running in."
         },
         "turn": {
@@ -12817,7 +12876,7 @@
           "type": "integer"
         },
         "turns_rechecked": {
-          "$ref": "#/$defs/Measure4",
+          "$ref": "#/$defs/Measure5",
           "description": "The turns in which a check ran on the rebased tree."
         },
         "turns_refused": {

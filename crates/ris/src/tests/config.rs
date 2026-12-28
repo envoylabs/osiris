@@ -122,6 +122,60 @@ fn recording_a_push_is_off_unless_set_and_names_its_branch_whole() {
     assert!(Config::parse("[push]\nrecord = \"on\"\n").is_err());
 }
 
+/// A project has no prices unless its configuration gives some, the
+/// template included; a model's table gives all four kinds, in US
+/// dollars for a million tokens, whole or with a fraction, and a model
+/// whose name holds a full stop is written in quotes.
+#[test]
+fn prices_are_none_unless_given_and_a_model_s_are_given_whole() {
+    assert!(Config::parse("").unwrap().prices.is_empty());
+    assert!(Config::parse(Config::TEMPLATE).unwrap().prices.is_empty());
+    let example = Config::TEMPLATE
+        .replace("# [prices.", "[prices.")
+        .replace("# input = ", "input = ")
+        .replace("# output = ", "output = ")
+        .replace("# cache_read = ", "cache_read = ")
+        .replace("# cache_write = ", "cache_write = ");
+    let example = Config::parse(&example).unwrap();
+    assert_eq!(
+        example.prices.keys().collect::<Vec<_>>(),
+        ["model-name"],
+        "the template's example is a table as it stands"
+    );
+    let given = Config::parse(
+        "[prices.\"model-4.5\"]\ninput = 3\noutput = 15.0\ncache_read = 0.3\ncache_write = 3.75\n",
+    )
+    .unwrap();
+    let prices = given.prices["model-4.5"];
+    let million = crate::prices::Kinds {
+        input: 1_000_000,
+        output: 1_000_000,
+        cache_read: 1_000_000,
+        cache_write: 1_000_000,
+    };
+    let cost = crate::prices::Kinds {
+        input: 3_000_000_000,
+        output: 15_000_000_000,
+        cache_read: 300_000_000,
+        cache_write: 3_750_000_000,
+    };
+    assert_eq!(prices.of(million), cost);
+    // Written back, the table reads as it was given.
+    let again = Config::parse(&toml::to_string(&given).unwrap()).unwrap();
+    assert_eq!(again.prices, given.prices);
+    let short = Config::parse("[prices.m]\ninput = 3\noutput = 15\ncache_read = 0.3\n");
+    assert!(short.unwrap_err().contains("cache_write"));
+    let below =
+        Config::parse("[prices.m]\ninput = -3\noutput = 15\ncache_read = 0\ncache_write = 0\n");
+    assert!(below.unwrap_err().contains("nought or more"));
+    assert!(
+        Config::parse(
+            "[prices.m]\ninput = 3\noutput = 15\ncache_read = 0\ncache_write = 0\nreasoning = 1\n"
+        )
+        .is_err()
+    );
+}
+
 /// Passing an item on is off unless set; the key takes `off` or a whole
 /// number of minutes or hours, and any other word is refused as the
 /// configuration is read, saying what it takes.
