@@ -192,6 +192,14 @@ impl ItemState {
         }
     }
 
+    /// The seat that holds the item, where it is claimed.
+    pub fn claimant(&self) -> Option<&AgentName> {
+        match self {
+            Self::Claimed { agent } => Some(agent),
+            _ => None,
+        }
+    }
+
     /// Whether the item was taken out of the work without landing:
     /// superseded or retired.
     pub fn is_withdrawn(&self) -> bool {

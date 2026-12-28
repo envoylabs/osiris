@@ -5,7 +5,6 @@
 //! is decided here has no effect.
 
 use ris_core::ids::{AgentName, ItemId};
-use ris_core::primitives::ItemState;
 use ris_core::state::State;
 
 /// Each of `items` that a seat had claimed in `before`, the state as
@@ -14,9 +13,9 @@ use ris_core::state::State;
 pub fn claims_ended(before: &State, items: &[ItemId]) -> Vec<(ItemId, AgentName)> {
     items
         .iter()
-        .filter_map(|item| match &before.items.get(item)?.state {
-            ItemState::Claimed { agent } => Some((*item, agent.clone())),
-            _ => None,
+        .filter_map(|item| {
+            let agent = before.items.get(item)?.state.claimant()?;
+            Some((*item, agent.clone()))
         })
         .collect()
 }

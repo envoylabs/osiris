@@ -175,10 +175,7 @@ fn item_json(l: &Loaded, i: &Item) -> schema::Item {
         checks: i.checks.clone(),
         depends_on: i.depends_on.clone(),
         audited_by: i.audited_by.clone(),
-        agent: match &i.state {
-            ItemState::Claimed { agent } => Some(agent.clone()),
-            _ => None,
-        },
+        agent: i.state.claimant().cloned(),
         blocked_on: match &i.state {
             ItemState::Blocked { on } => Some(on.clone()),
             _ => None,

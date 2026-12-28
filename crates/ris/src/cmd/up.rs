@@ -12,7 +12,7 @@ use ris::render::Output;
 use ris::schema;
 use ris_core::command::Command;
 use ris_core::ids::{Actor, AgentName, ItemId, PhaseId};
-use ris_core::primitives::{ItemState, MessageKind, StopAt};
+use ris_core::primitives::{ItemState, StopAt};
 
 use super::action::{self, close_checked};
 use super::git::{git, git_identity_missing, rules_changed};
@@ -1065,14 +1065,7 @@ fn hand_back_conflict(
         .load_after(appended)
         .map(|l| item.filter(|i| l.state.items.contains_key(i)))
         .and_then(|about| {
-            let handoff = Command::MessageSend {
-                from: Actor::Person,
-                to: AgentName(seat.clone()),
-                kind: MessageKind::Handoff,
-                about,
-                body: p.text("body", &body)?,
-            };
-            p.run_after(appended, &handoff)
+            super::message::hand_off(p, appended, &AgentName(seat.clone()), about, &body)
         });
     match sent {
         Ok((_, _, appended)) => (format!("{line}; told in its inbox"), appended),

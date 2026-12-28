@@ -13,7 +13,7 @@ use ris::schema;
 use ris_core::command::{Checkpointed, Command, ModelName, RunUsed};
 use ris_core::event::Structure;
 use ris_core::ids::{Actor, AgentName, CommitHash, ItemId};
-use ris_core::primitives::{ConfigCommand, MessageKind};
+use ris_core::primitives::ConfigCommand;
 
 use super::agent_only;
 use super::git::git;
@@ -414,7 +414,7 @@ pub(crate) fn fault(
 /// Every agent name the log has seen: claimants, authors, auditors,
 /// deciders and message parties. A name in the log is never reused.
 pub(crate) fn names_in_log(state: &ris_core::state::State) -> Vec<String> {
-    use ris_core::primitives::{DecisionState, ItemState};
+    use ris_core::primitives::DecisionState;
     let deciders = state.decisions.values().flat_map(|d| {
         let taken_by = match &d.state {
             DecisionState::Taken { by, .. } => Some(by),
@@ -429,11 +429,10 @@ pub(crate) fn names_in_log(state: &ris_core::state::State) -> Vec<String> {
             Actor::Person => None,
         });
     let of_items = state.items.values().flat_map(|i| {
-        let claimant = match &i.state {
-            ItemState::Claimed { agent } => Some(agent),
-            _ => None,
-        };
-        i.author.iter().chain(&i.audited_by).chain(claimant)
+        i.author
+            .iter()
+            .chain(&i.audited_by)
+            .chain(i.state.claimant())
     });
     let names: BTreeSet<&String> = actors
         .chain(state.messages.iter().map(|m| &m.to.0))
@@ -1116,18 +1115,7 @@ fn passed_on(
         };
         let put = ris::pass_on::put_back(ran.dir, &phase);
         let body = ris::pass_on::handoff(item, &ris::checkpoint::branch(item), &phase, &put);
-        let told = p.text("body", &body).and_then(|body| {
-            p.run_after(
-                &passed,
-                &Command::MessageSend {
-                    from: Actor::Person,
-                    to: seat.clone(),
-                    kind: MessageKind::Handoff,
-                    about: Some(item),
-                    body,
-                },
-            )
-        });
+        let told = super::message::hand_off(p, &passed, seat, Some(item), &body);
         ((), told.map_or(passed, |(_, _, told)| told))
     });
     appended

@@ -2938,7 +2938,7 @@ fn message_send(
 
 /// Only the agent holding a claimed item may act on it as its author.
 fn require_claimant(state: &State, item: ItemId, actor: &Actor) -> Result<(), Refusal> {
-    if let ItemState::Claimed { agent } = &state.items[&item].state
+    if let Some(agent) = state.items[&item].state.claimant()
         && *actor != Actor::Agent(agent.clone())
     {
         return Err(Refusal::NotTheClaimant {

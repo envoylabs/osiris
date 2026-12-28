@@ -3,13 +3,12 @@
 //! release`.
 
 use itertools::Itertools;
-use ris::project::{CliError, Project};
+use ris::project::{Appended, CliError, Project};
 use ris::render::Output;
 use ris::schema;
 use ris_core::command::{Command, Rework, Tag};
 use ris_core::event::Structure;
 use ris_core::ids::{Actor, AgentName, ItemId, PhaseId};
-use ris_core::primitives::{ItemState, MessageKind};
 use ris_core::{Event, State, StoreError};
 
 use super::agent_only;
@@ -132,10 +131,7 @@ pub(crate) fn depend(
         added,
         depends_on: i.depends_on.clone(),
         waiting_on: l.state.unlanded_dependencies(i),
-        holder: match &i.state {
-            ItemState::Claimed { agent } => Some(agent.clone()),
-            _ => None,
-        },
+        holder: i.state.claimant().cloned(),
     };
     Ok(Output::of(
         ris::render::depend::recorded(&recorded),
@@ -216,17 +212,13 @@ fn state_before(l: &ris::project::Loaded, events: &[Event]) -> Result<State, Cli
 /// what `ris item retire` prints of it, or of its failure
 /// (`ris::render::retire::claim_ended`).
 fn tell_retired(p: &Project, item: ItemId, seat: &AgentName, landing: Option<&str>) -> String {
-    let sent = p
-        .text("body", &ris::retired::handoff(item, landing))
-        .and_then(|body| {
-            p.run(&Command::MessageSend {
-                from: Actor::Person,
-                to: seat.clone(),
-                kind: MessageKind::Handoff,
-                about: Some(item),
-                body,
-            })
-        });
+    let sent = super::message::hand_off(
+        p,
+        &Appended::none(),
+        seat,
+        Some(item),
+        &ris::retired::handoff(item, landing),
+    );
     ris::render::retire::claim_ended(seat, item, sent.map(drop).map_err(|e| e.to_string()))
 }
 

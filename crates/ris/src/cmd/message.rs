@@ -147,6 +147,28 @@ pub(crate) fn send(
     ))
 }
 
+/// Send `seat`, from the person, a handoff about `about` that says
+/// `body`, in a process that has appended `appended`
+/// (`Project::run_after`'s result). The message ris itself writes
+/// to a seat on the person's behalf: a claim a retire ended, work passed
+/// on at a usage limit, a worktree `ris up` could not rebase.
+pub(crate) fn hand_off(
+    p: &Project,
+    appended: &Appended,
+    seat: &AgentName,
+    about: Option<ItemId>,
+    body: &str,
+) -> Result<(Loaded, Vec<ris_core::Event>, Appended), CliError> {
+    let handoff = Command::MessageSend {
+        from: Actor::Person,
+        to: seat.clone(),
+        kind: MessageKind::Handoff,
+        about,
+        body: p.text("body", body)?,
+    };
+    p.run_after(appended, &handoff)
+}
+
 #[cfg(test)]
 #[path = "tests/message.rs"]
 mod tests;

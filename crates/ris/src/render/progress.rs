@@ -114,9 +114,8 @@ fn embed(doc: &serde_json::Value) -> String {
 /// the summary shows it, the seat on it and what it waits on.
 fn progress_item(l: &Loaded, i: &Item) -> schema::ProgressItem {
     let seat = match &i.state {
-        ItemState::Claimed { agent } => Some(agent.clone()),
         ItemState::Done { .. } | ItemState::Merged { .. } => i.author.clone(),
-        _ => None,
+        state => state.claimant().cloned(),
     };
     schema::ProgressItem {
         id: i.id,
