@@ -4,7 +4,7 @@ mod command_inputs;
 mod retire_request;
 use super::*;
 use crate::clock::AT;
-use crate::fact::{Checked, Missing};
+use crate::fact::{Check, Checked, Missing, Stored};
 use crate::ids::PhaseId;
 use crate::primitives::PhaseState;
 use crate::text::Policy;
@@ -731,9 +731,18 @@ fn a_fact_whose_check_cites_what_is_not_there_is_refused() {
     assert_eq!(
         refused(Check::Evidence {
             start: "abcdef01".into(),
-            matches: 0,
+            stored: Stored::None,
         }),
         not_found(Missing::NoEvidence {
+            start: "abcdef01".into()
+        })
+    );
+    assert_eq!(
+        refused(Check::Evidence {
+            start: "abcdef01".into(),
+            stored: Stored::Changed,
+        }),
+        not_found(Missing::ChangedEvidence {
             start: "abcdef01".into()
         })
     );
@@ -748,11 +757,34 @@ fn a_fact_whose_check_cites_what_is_not_there_is_refused() {
         },
         Check::Evidence {
             start: "abcdef01".into(),
-            matches: 1,
+            stored: Stored::One,
         },
     ] {
         assert!(refused(found.clone()).is_ok(), "{found:?}");
     }
+}
+
+/// A fact not found is numbered by its place in the list as given, an
+/// unchecked fact before it counted, whatever order a caller lists them.
+#[test]
+fn a_fact_not_found_is_numbered_by_its_place_in_the_list() {
+    let h = item_in(ItemStateKind::Blocked);
+    let unchecked = Fact {
+        fact: t("the old flag is still read"),
+        how: t("its reader is in a crate that will not build here"),
+        check: Check::Unchecked,
+    };
+    assert_eq!(
+        h.answer(&case_with(Facts::Listed(vec![
+            unchecked,
+            fact_checked(Check::Item(ItemId(9))),
+        ]))),
+        Err(Refusal::FactNotFound {
+            decision: DecisionId(1),
+            fact: 2,
+            missing: Missing::NoId { id: "I-9".into() },
+        })
+    );
 }
 
 fn send_back(by: Actor, why: &str) -> Command {

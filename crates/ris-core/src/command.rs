@@ -9,7 +9,7 @@ use itertools::Itertools;
 
 use crate::event::key::{self, Side};
 use crate::event::{Event, Salt, Structure, TextPart};
-use crate::fact::{self, Check, Fact, Facts};
+use crate::fact::{self, Fact, Facts};
 use crate::ids::{
     ActionId, Actor, AgentName, CheckId, CommitHash, DecisionId, EvidenceId, Hash, ItemId,
     MessageId, PhaseId, named_in,
@@ -2172,8 +2172,10 @@ fn listed_facts<'a>(
     if *by != Actor::Person && matches!(facts, Facts::Listed(l) if l.is_empty()) {
         return Err(Refusal::NoFactsListed(decision));
     }
-    let checked = listed.iter().filter(|f| f.check != Check::Unchecked);
-    match checked
+    // Numbered by place in the list as given, unchecked facts included:
+    // `missing` finds nothing to look up in one.
+    match listed
+        .iter()
         .enumerate()
         .find_map(|(n, f)| fact::missing(state, &f.check).map(|m| (n, m)))
     {

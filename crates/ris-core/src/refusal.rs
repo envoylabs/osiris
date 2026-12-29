@@ -106,8 +106,8 @@ pub enum Refusal {
     /// checked or not, and does not say why it rests on none; or it says
     /// it rests on none and gives no reason.
     NoFactsListed(DecisionId),
-    /// What the check of a case's `fact`th `--fact`, from 1, cites is
-    /// not where it says.
+    /// What the check of the `fact`th fact a case lists, from 1, cites
+    /// is not where it says.
     FactNotFound {
         decision: DecisionId,
         fact: usize,

@@ -457,6 +457,30 @@ fn a_fact_is_typed_with_its_check_and_the_place_it_cites_is_looked_up() {
     );
 }
 
+/// Where the branch merges land on cannot be worked out (here the
+/// project is in no git repository), a fact citing a place fails with
+/// that error, and is not refused as citing a file that is not there;
+/// a fact that cites no place is not held to the branch.
+#[test]
+fn a_place_on_a_branch_that_cannot_be_found_fails_with_that_error() {
+    let p = own::project("decision-facts-no-branch");
+    open(&p, "measure");
+    raise_typed(&p, "Does the merge wait for the person?").unwrap();
+
+    match own::error(explain_typed(
+        &p,
+        &["the note says so | notes.txt:1"],
+        &[],
+        None,
+    )) {
+        // git's own words differ with its version and language, so the
+        // test holds only that this is not the refusal for a fact.
+        CliError::Other(why) => assert!(!why.contains("none ris reads"), "{why}"),
+        other => panic!("expected git's error, got {other:?}"),
+    }
+    explain_typed(&p, &["the decision asks it | D-1"], &[], None).unwrap();
+}
+
 #[test]
 fn the_lines_of_a_file_count_a_last_line_with_no_newline() {
     assert_eq!(super::lines_in(b""), 0);

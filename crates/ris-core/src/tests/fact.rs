@@ -3,11 +3,37 @@ use super::*;
 /// A repository whose one file, `src/a.rs`, has three lines, and a
 /// store whose one piece of evidence begins `abcdef01`.
 fn read(how: &str) -> Option<Check> {
-    check(
+    check::<()>(
         how,
-        |path| (path == "src/a.rs").then_some(3),
-        |start| usize::from("abcdef0123".starts_with(start)),
+        |path| Ok((path == "src/a.rs").then_some(3)),
+        |start| {
+            Ok(match "abcdef0123".starts_with(start) {
+                true => Stored::One,
+                false => Stored::None,
+            })
+        },
     )
+    .unwrap()
+}
+
+/// A lookup that fails is the check's error, not a thing found missing.
+#[test]
+fn a_lookup_that_fails_is_the_checks_error() {
+    let failing = |how: &str| {
+        check(
+            how,
+            |_| Err("git failed"),
+            |_| Err("the store cannot be read"),
+        )
+    };
+    assert_eq!(failing("src/a.rs:1"), Err("git failed"));
+    assert_eq!(failing("E-abcdef01"), Err("the store cannot be read"));
+    assert_eq!(
+        failing("I-7"),
+        Ok(Some(Check::Item(ItemId(7)))),
+        "a check that looks nothing up does not fail"
+    );
+    assert_eq!(failing("read the code"), Ok(None));
 }
 
 #[test]
@@ -37,7 +63,7 @@ fn a_check_is_read_from_each_of_its_forms() {
         read("E-ABCDEF01"),
         Some(Check::Evidence {
             start: "abcdef01".into(),
-            matches: 1
+            stored: Stored::One
         })
     );
     assert_eq!(read("ran cargo test -p ris | tail"), Some(Check::Ran));
@@ -105,16 +131,28 @@ fn what_a_check_cites_is_found_or_missing() {
             start: "00000000".into()
         })
     );
-    let two = Check::Evidence {
-        start: "abcdef01".into(),
-        matches: 2,
+    let evidence = |stored: Stored| {
+        super::missing(
+            &state,
+            &Check::Evidence {
+                start: "abcdef01".into(),
+                stored,
+            },
+        )
     };
     assert_eq!(
-        super::missing(&state, &two),
+        evidence(Stored::Many(2)),
         Some(Missing::ManyEvidence {
             start: "abcdef01".into(),
             matches: 2
         })
+    );
+    assert_eq!(
+        evidence(Stored::Changed),
+        Some(Missing::ChangedEvidence {
+            start: "abcdef01".into()
+        }),
+        "evidence changed since it was stored bears nothing out"
     );
     assert_eq!(missing("ran ls"), None);
     assert_eq!(super::missing(&state, &Check::Unchecked), None);

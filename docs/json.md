@@ -835,12 +835,17 @@ is `plugins and MCP servers: not listed in this tool's output`.
   on none, its text part then carrying `no_facts`; both keys are left
   out when empty or false. Each `--fact`'s check is looked up, and the
   case refused with `{"fact_not_found": {"decision", "fact", "missing"}}`
-  where what it cites is not there: `fact` is the `--fact`'s place
-  among them, from 1, and `missing` one of `{"kind": "no_file",
+  where what it cites is not there: `fact` is the fact's place in the
+  case's list, from 1, which for the `--fact`s is their place among
+  them since they come first, and `missing` one of `{"kind": "no_file",
   "path"}`, `{"kind": "past_end", "path", "line", "lines"}`, `{"kind":
   "no_event", "event", "last"}`, `{"kind": "no_id", "id"}`,
-  `{"kind": "no_evidence", "start"}` and `{"kind": "many_evidence",
-  "start", "matches"}`. A case a seat attaches with no `--fact`, no
+  `{"kind": "no_evidence", "start"}`, `{"kind": "many_evidence",
+  "start", "matches"}` and `{"kind": "changed_evidence", "start"}`, the
+  one piece that begins so having content that no longer has its id. A
+  lookup that fails (the branch merges land on not found, git failing,
+  the evidence store unreadable) is no refusal of the fact: the command
+  fails with that error. A case a seat attaches with no `--fact`, no
   `--unchecked` and no `--no-facts`, or with `--no-facts` and an empty
   reason, is refused with `{"no_facts_listed": "D-n"}`; the person's
   own case may list none.

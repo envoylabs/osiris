@@ -9,7 +9,7 @@ use ris_core::Refusal;
 use ris_core::command::{Choice, Command, Verdict};
 use ris_core::event::Structure;
 use ris_core::event::key::{self, Side};
-use ris_core::fact::{Check, Fact, Facts};
+use ris_core::fact::{Check, Fact, Facts, Stored};
 use ris_core::ids::{Actor, DecisionId, ItemId};
 use ris_core::primitives::{DecisionClass, FollowUp};
 use ris_core::standard::{Fault, ReaderPoint};
@@ -79,30 +79,24 @@ fn case(p: &Project, c: &DecisionCase) -> Result<Case, CliError> {
 
 /// The facts a case gives, as typed: each `--fact`, its check looked up
 /// where the log does not hold what it cites, then each `--unchecked`;
-/// or `--no-facts` and why.
+/// or `--no-facts` and why. A lookup that fails (the branch merges land
+/// on not found, git failing, the evidence store unreadable) fails the
+/// command with its own error, so a refusal for what is not there is
+/// made only from what was looked up.
 fn facts(p: &Project, c: &DecisionCase) -> Result<Facts, CliError> {
     if let Some(why) = &c.no_facts {
         return Ok(Facts::NoneBecause(p.text(key::NO_FACTS, why)?));
     }
-    let branch = match c.facts.is_empty() {
-        true => None,
-        false => ris::status::landing_branch(p, &p.load()?).ok(),
-    };
+    // Worked out at the first `path:line`, and only where one is cited.
+    let tip = std::cell::LazyCell::new(|| landing_tip(p));
     let lines = |path: &str| {
-        let branch = branch.as_deref()?;
-        let blob = format!("{branch}:{path}");
-        ris::git::git_bytes(&p.root, &["cat-file", "blob", &blob])
-            .ok()
-            .map(|bytes| lines_in(&bytes))
+        let tip = tip.as_ref().map_err(|e| CliError::Other(e.to_string()))?;
+        file_lines(&p.root, tip, path).map_err(CliError::Other)
     };
-    let matches = |start: &str| match p.evidence.find(start) {
-        Ok(ris::evidence::Found::One(..) | ris::evidence::Found::Changed(_)) => 1,
-        Ok(ris::evidence::Found::Many(n)) => n,
-        Ok(ris::evidence::Found::None) | Err(_) => 0,
-    };
+    let stored = |start: &str| stored_evidence(p, start);
     let checked = c.facts.iter().map(|raw| {
         let (fact, how) = fact_parts(raw, "fact", "check")?;
-        let check = ris_core::fact::check(how, lines, matches).ok_or_else(|| {
+        let check = ris_core::fact::check(how, lines, stored)?.ok_or_else(|| {
             CliError::Other(format!(
                 "the check in --fact \"{raw}\" is none ris reads: give `path:line`, \
                  `event <n>`, an id such as `I-7` or `E-` and eight characters of its hash, \
@@ -143,6 +137,45 @@ fn fact_parts<'a>(raw: &'a str, flag: &str, second: &str) -> Result<(&'a str, &'
                  \"the item asks for a new flag | I-7\""
             ))
         })
+}
+
+/// The commit at the tip of the branch merges land on, where a fact's
+/// `path:line` is looked up.
+fn landing_tip(p: &Project) -> Result<String, CliError> {
+    let branch = ris::status::landing_branch(p, &p.load()?)?;
+    ris::git::branch_tip(&p.root, &branch).map_err(|e| {
+        CliError::Other(format!(
+            "the branch merges land on, {branch}, where a --fact's place is looked up, \
+             cannot be read: {e}"
+        ))
+    })
+}
+
+/// How many lines the file at `path` has in the commit `tip`, or `None`
+/// where the commit holds no file there; git's error where git fails.
+fn file_lines(root: &std::path::Path, tip: &str, path: &str) -> Result<Option<usize>, String> {
+    let listed = ris::git::git_bytes(root, &["ls-tree", "-z", tip, "--", path])?;
+    let is_file = ris::git::records(&listed).iter().any(|record| {
+        record
+            .split_once('\t')
+            .is_some_and(|(meta, name)| name == path && meta.split(' ').nth(1) == Some("blob"))
+    });
+    if !is_file {
+        return Ok(None);
+    }
+    let blob = format!("{tip}:{path}");
+    ris::git::git_bytes(root, &["cat-file", "blob", &blob]).map(|bytes| Some(lines_in(&bytes)))
+}
+
+/// What the evidence store holds whose id begins with `start`.
+fn stored_evidence(p: &Project, start: &str) -> Result<Stored, CliError> {
+    use ris::evidence::Found;
+    Ok(match p.evidence.find(start).map_err(CliError::Io)? {
+        Found::None => Stored::None,
+        Found::One(..) => Stored::One,
+        Found::Changed(_) => Stored::Changed,
+        Found::Many(n) => Stored::Many(n),
+    })
 }
 
 /// How many lines `bytes` holds: a last line with no newline after it

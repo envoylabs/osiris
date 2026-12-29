@@ -36,13 +36,27 @@ pub enum Check {
     Decision(DecisionId),
     Message(MessageId),
     /// A piece of evidence, `E-` and at least [`EVIDENCE_START`] hex
-    /// characters of its hash, with how many stored pieces begin so.
+    /// characters of its hash, with what the store holds that begins so.
     Evidence {
         start: String,
-        matches: usize,
+        stored: Stored,
     },
     /// A command that was run, `ran <command>`.
     Ran,
+}
+
+/// What the evidence store holds whose id begins with a given start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stored {
+    /// No piece.
+    None,
+    /// One piece, whose content has its id.
+    One,
+    /// One piece, whose content no longer has its id: it was changed
+    /// after it was stored, so it bears nothing out.
+    Changed,
+    /// More than one piece: this many.
+    Many(usize),
 }
 
 /// One fact of a case: what it says, and the `how` it was checked as
@@ -84,30 +98,33 @@ impl Check {
 /// What a check cites, read from its text: `ran <command>`, `event <n>`,
 /// an id in its display form (`I-7`, `D-4`, `M-12`, `E-` and hex), or
 /// `path:line` with a path relative to the repository. `lines` gives the
-/// lines of a file and `matches` the stored evidence beginning with a
-/// start of a hash: the shell's lookups. `None` where the text is none
-/// of the forms.
-pub fn check(
+/// lines of a file, `None` where there is no such file, and `stored` what
+/// the store holds beginning with a start of a hash: the shell's lookups,
+/// each of which may fail, and a lookup that fails is the result's
+/// error. `Ok(None)` where the text is none of the forms.
+pub fn check<E>(
     how: &str,
-    lines: impl Fn(&str) -> Option<usize>,
-    matches: impl Fn(&str) -> usize,
-) -> Option<Check> {
+    lines: impl Fn(&str) -> Result<Option<usize>, E>,
+    stored: impl Fn(&str) -> Result<Stored, E>,
+) -> Result<Option<Check>, E> {
     let how = how.trim();
     if let Some(command) = how.strip_prefix("ran ") {
-        return (!command.trim().is_empty()).then_some(Check::Ran);
+        return Ok((!command.trim().is_empty()).then_some(Check::Ran));
     }
     if let Some(n) = how.strip_prefix("event ") {
-        return digits(n.trim()).map(Check::Event);
+        return Ok(digits(n.trim()).map(Check::Event));
     }
     if let Some(start) = how.strip_prefix("E-") {
         let start = start.to_ascii_lowercase();
         let hex = start.len() >= EVIDENCE_START && start.bytes().all(|b| b.is_ascii_hexdigit());
-        return hex.then(|| Check::Evidence {
-            matches: matches(&start),
-            start,
-        });
+        return hex
+            .then(|| stored(&start).map(|stored| Check::Evidence { start, stored }))
+            .transpose();
     }
-    id(how).or_else(|| place(how, lines))
+    match id(how) {
+        Some(id) => Ok(Some(id)),
+        None => place(how, lines),
+    }
 }
 
 /// An item, decision or message id in its display form alone: the forms
@@ -124,18 +141,30 @@ fn id(how: &str) -> Option<Check> {
 }
 
 /// `path:line`, a relative path with no space and a line from 1.
-fn place(how: &str, lines: impl Fn(&str) -> Option<usize>) -> Option<Check> {
+fn place<E>(
+    how: &str,
+    lines: impl Fn(&str) -> Result<Option<usize>, E>,
+) -> Result<Option<Check>, E> {
+    cited_place(how)
+        .map(|(path, line)| {
+            lines(path).map(|lines| Check::Place {
+                path: path.to_owned(),
+                line,
+                lines,
+            })
+        })
+        .transpose()
+}
+
+/// The path and line `how` cites as `path:line`, where it is one.
+fn cited_place(how: &str) -> Option<(&str, u32)> {
     let (path, line) = how.rsplit_once(':')?;
     let line = u32::try_from(digits(line)?).ok().filter(|l| *l > 0)?;
     let relative = !path.is_empty()
         && !path.starts_with('/')
         && !path.contains(char::is_whitespace)
         && !path.split('/').any(|part| part == "..");
-    relative.then(|| Check::Place {
-        lines: lines(path),
-        path: path.to_owned(),
-        line,
-    })
+    relative.then_some((path, line))
 }
 
 /// A whole number written in digits alone.
@@ -166,6 +195,8 @@ pub enum Missing {
     NoEvidence { start: String },
     /// More than one does.
     ManyEvidence { start: String, matches: usize },
+    /// One does, and its content no longer has its id.
+    ChangedEvidence { start: String },
 }
 
 /// What `check` cites that `state` and the shell's lookups do not hold,
@@ -194,13 +225,15 @@ pub fn missing(state: &State, check: &Check) -> Option<Missing> {
         Check::Decision(d) if !state.decisions.contains_key(d) => no_id(d.to_string()),
         Check::Message(m) if !state.messages.iter().any(|x| x.id == *m) => no_id(m.to_string()),
         Check::Item(_) | Check::Decision(_) | Check::Message(_) => None,
-        Check::Evidence { start, matches: 0 } => Some(Missing::NoEvidence {
-            start: start.clone(),
-        }),
-        Check::Evidence { start, matches } => (*matches > 1).then(|| Missing::ManyEvidence {
-            start: start.clone(),
-            matches: *matches,
-        }),
+        Check::Evidence { start, stored } => {
+            let start = start.clone();
+            match *stored {
+                Stored::One => None,
+                Stored::None => Some(Missing::NoEvidence { start }),
+                Stored::Changed => Some(Missing::ChangedEvidence { start }),
+                Stored::Many(matches) => Some(Missing::ManyEvidence { start, matches }),
+            }
+        }
     }
 }
 
@@ -221,6 +254,9 @@ pub fn said(missing: &Missing) -> String {
         Missing::NoEvidence { start } => format!("E-{start}, which no stored evidence begins with"),
         Missing::ManyEvidence { start, matches } => {
             format!("E-{start}, which {matches} pieces of evidence begin with")
+        }
+        Missing::ChangedEvidence { start } => {
+            format!("E-{start}, whose content no longer has its id")
         }
     }
 }
