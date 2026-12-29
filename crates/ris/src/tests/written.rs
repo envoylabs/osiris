@@ -465,13 +465,27 @@ fn written(l: Loaded, command: &Command, kept: impl Fn(Event) -> Event) -> Loade
 /// `l`'s log, loaded for a project whose configuration asks for
 /// `reviews` and is otherwise `l`'s.
 pub(crate) fn wanting(l: Loaded, reviews: Vec<ReviewKind>) -> Loaded {
-    Loaded::configured(l.log, l.state, l.spot_scope, reviews, l.prices)
+    Loaded::configured(
+        l.log,
+        l.state,
+        l.spot_scope,
+        reviews,
+        l.prices,
+        l.merged_files,
+    )
 }
 
 /// `l`'s log, loaded for a project whose configuration gives `prices`
 /// for its models' tokens and is otherwise `l`'s.
 pub(crate) fn priced(l: Loaded, prices: crate::prices::Prices) -> Loaded {
-    Loaded::configured(l.log, l.state, l.spot_scope, l.reviews, prices)
+    Loaded::configured(
+        l.log,
+        l.state,
+        l.spot_scope,
+        l.reviews,
+        prices,
+        l.merged_files,
+    )
 }
 
 /// `ris item phase` as the person.

@@ -294,6 +294,25 @@ is `plugins and MCP servers: not listed in this tool's output`.
   refused with `{"not_in_open_phase": {"item", "phase"}}`, `phase`
   being `null` when the item has none, and an agent's bring-in with
   `{"bring_in_is_for_the_person": "I-n"}`.
+- `cited_changed`, the code an item cites that has changed since the
+  item was written: a list, in path order, of each file the item's
+  goal cites by its path that a merge recorded after the item's
+  `item_added` event changed, each with `path` and `by`, the items
+  merged at the commits that changed it, in the order merged. A word
+  of the goal is a cited file where it is the path of a file one of
+  those commits changed, with the brackets, quotes and punctuation
+  around it and a line after a colon (`src/main.rs:12`) left off; a
+  directory is not a file. The list is empty where no cited file
+  changed. `ris show I-n` and each item of `ris report` carry it,
+  left out for an item that is merged, superseded or retired; `ris
+  claim I-n` (the brief), `ris item phase` and `ris item bring-in`
+  carry it for their item. It is left out wherever git could not be
+  asked for the commits' files, and a commit git no longer holds
+  counts for nothing. Where the list is not empty the text of `ris
+  show`, the brief, `ris item phase` and `ris item bring-in` has one
+  line for it, `cited code changed since this item was written:
+  <path> by <items>; read it before building`. It reports and refuses
+  nothing.
 - `ris item depend I-n --on I-m [--on I-k ...]`, anyone's, for a
   dependency found after the item was added: `item`; `added`, the
   items given that it did not depend on already, each once, in the

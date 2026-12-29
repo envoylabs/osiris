@@ -784,6 +784,16 @@
           },
           "type": "array"
         },
+        "cited_changed": {
+          "description": "The files the item's goal cites that merged work has changed\nsince it was added, to read before building; empty when none\nhas, and absent where git could not be asked.",
+          "items": {
+            "$ref": "#/$defs/CitedChange"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "decisions": {
           "items": {
             "$ref": "#/$defs/BriefDecision"
@@ -962,6 +972,16 @@
     "BroughtIn": {
       "description": "`ris item bring-in`.",
       "properties": {
+        "cited_changed": {
+          "description": "The files its goal cites that merged work has changed since it\nwas added; absent where git could not be asked.",
+          "items": {
+            "$ref": "#/$defs/CitedChange"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "item": {
           "$ref": "#/$defs/ItemId"
         },
@@ -1469,6 +1489,27 @@
       },
       "required": [
         "checks"
+      ],
+      "type": "object"
+    },
+    "CitedChange": {
+      "description": "A file an item's goal cites, changed by merges recorded after the\nitem was added.",
+      "properties": {
+        "by": {
+          "description": "The items whose merged commits changed it, in the order merged.",
+          "items": {
+            "$ref": "#/$defs/ItemId"
+          },
+          "type": "array"
+        },
+        "path": {
+          "description": "The file, relative to the repository root, as the goal cites it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "by"
       ],
       "type": "object"
     },
@@ -3459,6 +3500,16 @@
           },
           "type": "array"
         },
+        "cited_changed": {
+          "description": "The files its goal cites that merged work has changed since it\nwas added, in path order; empty when none has. In `ris show I-n`\nand `ris report` only, and absent there for an item that is\nmerged, superseded or retired, and where git could not be asked.",
+          "items": {
+            "$ref": "#/$defs/CitedChange"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "commit": {
           "anyOf": [
             {
@@ -3806,6 +3857,16 @@
     "ItemTagged": {
       "description": "`ris item phase`.",
       "properties": {
+        "cited_changed": {
+          "description": "The files its goal cites that merged work has changed since it\nwas added; absent where git could not be asked.",
+          "items": {
+            "$ref": "#/$defs/CitedChange"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "item": {
           "$ref": "#/$defs/ItemId"
         },

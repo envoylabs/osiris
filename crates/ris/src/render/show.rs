@@ -208,8 +208,13 @@ fn show_item(l: &Loaded, i: &Item, reader: &Actor, styling: Styling) -> Output {
         tokens: None,
         ..whole
     };
-    let s: String = [head, checks, added_by]
-        .into_iter()
+    let cited = crate::cited::changed_since(l, i)
+        .as_deref()
+        .and_then(super::cited_line)
+        .map(|line| format!("  {line}\n"));
+    let s: String = std::iter::once(head)
+        .chain(cited)
+        .chain([checks, added_by])
         .chain(depends)
         .chain(carries)
         .chain(reworks)

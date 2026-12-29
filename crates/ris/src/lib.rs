@@ -11,6 +11,7 @@ pub mod check_clock;
 pub mod checkout;
 pub mod checkpoint;
 pub mod checks;
+pub mod cited;
 pub mod colour;
 pub mod config;
 pub mod connect;

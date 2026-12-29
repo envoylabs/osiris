@@ -62,6 +62,15 @@ ris decision follow-ups         # taken decisions waiting for their work; read b
   what to build. `ris inbox` shows what is current for you; `--all`
   shows every message you were ever sent.
 
+- A brief with the line `cited code changed since this item was
+  written` lists files the item's goal cites that merged work has
+  changed since the item was added, each with the items that changed
+  it. Read those files as they are now before you build: the item was
+  written against code that has moved. Where the work it asks for is
+  already done, ask for the retire (`ris item retire-request`, below).
+  `ris show I-7` prints the same line, and so do `ris item phase` and
+  `ris item bring-in`, for whoever plans the item.
+
 - An item lands as one commit, carrying exactly one `Item:` trailer and
   exactly one `Agent:` trailer giving your seat, unless the project has
   turned trailers off (`ris done` says which). `ris done` refuses a

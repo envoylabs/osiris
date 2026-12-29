@@ -348,6 +348,7 @@ fn read_with(l: &Loaded, scope: SpotScope, reviews: &[ReviewKind]) -> Loaded {
         scope,
         reviews.to_vec(),
         again.prices,
+        again.merged_files,
     )
 }
 

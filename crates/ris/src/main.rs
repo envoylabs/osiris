@@ -1682,7 +1682,7 @@ fn run_as(cli: &Cli, p: Project, actor: &Actor, styling: Styling) -> Result<Outp
         Cmd::Action { action } => person_action(p, actor, action),
         Cmd::Summary { all } => cmd::view::summary(p, actor, *all, styling),
         Cmd::Ui { view, .. } => cmd::ui::ui(p, actor, window_view(view)),
-        Cmd::Report => Ok(render::report(&p.load()?, styling)),
+        Cmd::Report => cmd::view::report(p, styling),
         Cmd::Map {
             phase,
             html,

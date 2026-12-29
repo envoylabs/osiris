@@ -102,7 +102,34 @@ pub(crate) fn tag(
         }
         None => format!("{item} has no phase (the backlog)"),
     };
-    Ok(Output::of(text, &schema::ItemTagged { item, phase }))
+    let (cited_line, cited_changed) = cited_changed(p, l, item);
+    Ok(Output::of(
+        std::iter::once(text).chain(cited_line).join("\n"),
+        &schema::ItemTagged {
+            item,
+            phase,
+            cited_changed,
+        },
+    ))
+}
+
+/// The files `item`'s goal cites that merged work has changed since it
+/// was written, as git in the project gives them now
+/// (`ris::cited::changed_since`), with the line that says so where there
+/// are any: what a command that plans the item prints after its own
+/// line.
+fn cited_changed(
+    p: &Project,
+    l: ris::project::Loaded,
+    item: ItemId,
+) -> (Option<String>, Option<Vec<schema::CitedChange>>) {
+    let l = ris::cited::looked_up(l, &p.root);
+    let changed = ris::cited::changed_since(&l, &l.state.items[&item]);
+    let line = changed
+        .as_deref()
+        .and_then(ris::render::cited_line)
+        .map(|line| format!("  {line}"));
+    (line, changed)
 }
 
 /// `ris item depend`: record that an item waits on others, found after
@@ -280,9 +307,16 @@ pub(crate) fn bring_in(p: &Project, actor: &Actor, item: ItemId) -> Result<Outpu
         actor: actor.clone(),
     })?;
     let phase = l.state.open_phase().expect("bring-in needs one").id;
+    let (cited_line, cited_changed) = cited_changed(p, l, item);
     Ok(Output::of(
-        format!("{item} brought into {phase}"),
-        &schema::BroughtIn { item, phase },
+        std::iter::once(format!("{item} brought into {phase}"))
+            .chain(cited_line)
+            .join("\n"),
+        &schema::BroughtIn {
+            item,
+            phase,
+            cited_changed,
+        },
     ))
 }
 
@@ -336,6 +370,7 @@ pub(crate) fn claim(p: &Project, actor: &Actor, item: ItemId) -> Result<Output, 
         item,
         agent: agent.clone(),
     })?;
+    let l = ris::cited::looked_up(l, &p.root);
     let role = p
         .config
         .agents

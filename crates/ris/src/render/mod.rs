@@ -205,7 +205,24 @@ fn item_json(l: &Loaded, i: &Item) -> schema::Item {
         metrics: None,
         checkpoint: None,
         passed_on: None,
+        cited_changed: crate::cited::changed_since(l, i),
     }
+}
+
+/// The line that says which of the files an item's goal cites merged
+/// work has changed since the item was written (`changed`, from
+/// `crate::cited::changed_since`), and by which items; `None` where
+/// none has. It has no indent and no line end: each view gives its own.
+pub fn cited_line(changed: &[schema::CitedChange]) -> Option<String> {
+    (!changed.is_empty()).then(|| {
+        format!(
+            "cited code changed since this item was written: {}; read it before building",
+            changed
+                .iter()
+                .map(|c| format!("{} by {}", c.path, c.by.iter().join(" and ")))
+                .join(", ")
+        )
+    })
 }
 
 /// `heading` and then `lines`; nothing where there are no lines.

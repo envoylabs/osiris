@@ -114,6 +114,22 @@ pub struct Item {
     /// `ris show I-n` only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub passed_on: Option<PassedOn>,
+    /// The files its goal cites that merged work has changed since it
+    /// was added, in path order; empty when none has. In `ris show I-n`
+    /// and `ris report` only, and absent there for an item that is
+    /// merged, superseded or retired, and where git could not be asked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cited_changed: Option<Vec<CitedChange>>,
+}
+
+/// A file an item's goal cites, changed by merges recorded after the
+/// item was added.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct CitedChange {
+    /// The file, relative to the repository root, as the goal cites it.
+    pub path: String,
+    /// The items whose merged commits changed it, in the order merged.
+    pub by: Vec<ItemId>,
 }
 
 /// A checkpoint: the work a seat left unfinished on an item when its run
@@ -1065,6 +1081,11 @@ pub struct Brief {
     /// Where the work stood when ris passed the item on from a seat
     /// stopped on a usage limit; null when it was not passed on.
     pub passed_on: Option<PassedOn>,
+    /// The files the item's goal cites that merged work has changed
+    /// since it was added, to read before building; empty when none
+    /// has, and absent where git could not be asked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cited_changed: Option<Vec<CitedChange>>,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -1166,6 +1187,10 @@ pub struct ItemTagged {
     pub item: ItemId,
     /// The phase it is now tagged for; null when it has none.
     pub phase: Option<PhaseId>,
+    /// The files its goal cites that merged work has changed since it
+    /// was added; absent where git could not be asked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cited_changed: Option<Vec<CitedChange>>,
 }
 
 /// `ris item depend`.
@@ -1236,6 +1261,10 @@ pub struct BroughtIn {
     pub item: ItemId,
     /// The open phase it is now in.
     pub phase: PhaseId,
+    /// The files its goal cites that merged work has changed since it
+    /// was added; absent where git could not be asked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cited_changed: Option<Vec<CitedChange>>,
 }
 
 /// `ris done`.

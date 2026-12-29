@@ -46,8 +46,18 @@ pub(crate) fn show(
     // stored piece has. The stored output is printed as it is.
     match ris::evidence::named_start(id) {
         Some(hex) => show_evidence(p, &hex),
-        None => render::show(&p.load()?, id, actor, styling).map_err(CliError::Other),
+        None => {
+            let l = ris::cited::looked_up(p.load()?, &p.root);
+            render::show(&l, id, actor, styling).map_err(CliError::Other)
+        }
     }
+}
+
+/// `ris report`: the phase as the person reads it, each item with the
+/// cited code that changed since it was written.
+pub(crate) fn report(p: &Project, styling: Styling) -> Result<Output, CliError> {
+    let l = ris::cited::looked_up(p.load()?, &p.root);
+    Ok(render::report(&l, styling))
 }
 
 /// `ris show E-<hex>`: one piece of evidence, by full hash or a unique

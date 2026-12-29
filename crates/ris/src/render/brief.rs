@@ -84,9 +84,16 @@ pub fn brief(
         let earlier = super::earlier_to_take(l, item, reader);
         super::passed_on_lines(p, earlier, i, super::Note::Brief)
     });
+    // The cited code merged work has changed since the item was written,
+    // to read before building.
+    let cited_changed = crate::cited::changed_since(l, i);
+    let cited_line = cited_changed
+        .as_deref()
+        .and_then(super::cited_line)
+        .map_or_else(String::new, |line| format!("  {line}\n"));
     let head = format!(
         "{rules_line}project: {} {phase_goal}\n         you are {role}\n\
-         item:    {item} {goal}\n{}{checkpoint_line}{passed_on_lines}",
+         item:    {item} {goal}\n{cited_line}{}{checkpoint_line}{passed_on_lines}",
         phase.id,
         super::checks_line(i)
     );
@@ -224,6 +231,7 @@ pub fn brief(
         messages_left_out: about.len() - listed.len(),
         checkpoint,
         passed_on,
+        cited_changed,
     };
     (text.trim_end().to_owned(), data)
 }
