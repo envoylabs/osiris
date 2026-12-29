@@ -130,9 +130,15 @@ pub enum Structure {
     /// is who added it: the person or a seat, and for an item the
     /// harness adds in the course of a command (the docs item of a phase
     /// opening, an item an import or a finding adds), whoever ran that
-    /// command. Each is left out of the stored form when absent, so that
-    /// an event written before it existed keeps its hash; `by` is absent
-    /// only on such events, which do not record who added the item.
+    /// command. `findings` are the findings the item is for: the
+    /// messages its goal cites that were sent as findings, none where it
+    /// cites them only as what it was read against or as an example.
+    /// `further` says it was added as a further item for a finding that
+    /// another item was already for. Each is left out of the stored form
+    /// when absent, empty or false, so that an event written before it
+    /// existed keeps its hash; `by` is absent only on such events, which
+    /// do not record who added the item, and an item added by such an
+    /// event is for no finding.
     ItemAdded {
         item: ItemId,
         phase: Option<PhaseId>,
@@ -142,6 +148,10 @@ pub enum Structure {
         reworks: Option<ItemId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         by: Option<Actor>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        findings: Vec<MessageId>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        further: bool,
     },
     /// An item's phase tag changed: to the open phase, to a later phase
     /// by number (one not opened yet, which has the item when it

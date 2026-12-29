@@ -66,6 +66,8 @@ impl State {
                 depends_on,
                 reworks,
                 by,
+                findings,
+                further: _,
             } => self.item_added(Item {
                 id: *item,
                 phase: *phase,
@@ -80,6 +82,7 @@ impl State {
                 carries: Vec::new(),
                 reworks: *reworks,
                 added_by: by.clone(),
+                findings: findings.clone(),
                 retire_request: None,
             }),
             // The phase may be one not opened yet: a tag is a plan.

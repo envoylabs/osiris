@@ -1,5 +1,5 @@
 use super::*;
-use crate::ids::{Actor, AgentName, CheckId, DecisionId, ItemId, PhaseId};
+use crate::ids::{Actor, AgentName, CheckId, DecisionId, ItemId, MessageId, PhaseId};
 use crate::primitives::DecisionClass;
 
 /// Events of several kinds, as this build writes them: with ids, an
@@ -15,6 +15,8 @@ fn written() -> Vec<serde_json::Value> {
             depends_on: vec![ItemId(2)],
             reworks: None,
             by: Some(Actor::Agent(AgentName("heron".into()))),
+            findings: vec![MessageId(3)],
+            further: true,
         },
         Structure::DecisionRaised {
             decision: DecisionId(1),

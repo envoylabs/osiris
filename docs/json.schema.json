@@ -8223,6 +8223,31 @@
         },
         {
           "additionalProperties": false,
+          "description": "A new item's goal cites `message`, a finding that `item`, neither\nretired nor superseded, is already for, and the add does not say\nit is meant as a further item for it.",
+          "properties": {
+            "finding_has_item": {
+              "properties": {
+                "item": {
+                  "$ref": "#/$defs/ItemId"
+                },
+                "message": {
+                  "$ref": "#/$defs/MessageId"
+                }
+              },
+              "required": [
+                "message",
+                "item"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "finding_has_item"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "Only a taken substantive decision has a follow-up; this one is\nopen, or mechanical.",
           "properties": {
             "no_follow_up": {
@@ -10436,7 +10461,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "`phase` is the phase open when the item was added, or null when\nnone was: the item then has no phase, which is the backlog.\n`reworks` is the merged item whose work this one corrects, where\nit cites one; it holds nothing back, as `depends_on` does. `by`\nis who added it: the person or a seat, and for an item the\nharness adds in the course of a command (the docs item of a phase\nopening, an item an import or a finding adds), whoever ran that\ncommand. Each is left out of the stored form when absent, so that\nan event written before it existed keeps its hash; `by` is absent\nonly on such events, which do not record who added the item.",
+          "description": "`phase` is the phase open when the item was added, or null when\nnone was: the item then has no phase, which is the backlog.\n`reworks` is the merged item whose work this one corrects, where\nit cites one; it holds nothing back, as `depends_on` does. `by`\nis who added it: the person or a seat, and for an item the\nharness adds in the course of a command (the docs item of a phase\nopening, an item an import or a finding adds), whoever ran that\ncommand. `findings` are the findings the item is for: the\nmessages its goal cites that were sent as findings, none where it\ncites them only as what it was read against or as an example.\n`further` says it was added as a further item for a finding that\nanother item was already for. Each is left out of the stored form\nwhen absent, empty or false, so that an event written before it\nexisted keeps its hash; `by` is absent only on such events, which\ndo not record who added the item, and an item added by such an\nevent is for no finding.",
           "properties": {
             "by": {
               "anyOf": [
@@ -10463,6 +10488,15 @@
             "event": {
               "const": "item_added",
               "type": "string"
+            },
+            "findings": {
+              "items": {
+                "$ref": "#/$defs/MessageId"
+              },
+              "type": "array"
+            },
+            "further": {
+              "type": "boolean"
             },
             "item": {
               "$ref": "#/$defs/ItemId"

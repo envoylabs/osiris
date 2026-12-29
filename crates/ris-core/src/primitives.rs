@@ -109,6 +109,10 @@ pub struct Item {
     /// added it was written before it recorded that.
     #[serde(default)]
     pub added_by: Option<Actor>,
+    /// The findings it is for, as the event that added it records them,
+    /// in the order its goal cites them.
+    #[serde(default)]
+    pub findings: Vec<MessageId>,
     /// The open request to retire it, while one stands: made by a seat
     /// that found nothing left to build, and closed when the person
     /// retires the item or refuses the request.

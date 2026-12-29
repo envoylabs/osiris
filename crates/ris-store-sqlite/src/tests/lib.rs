@@ -43,6 +43,7 @@ fn scripted(store: &SqliteStore) {
             depends_on: vec![],
             carries: vec![],
             reworks: ris_core::command::Rework::Unstated,
+            further: false,
             by: ris_core::ids::Actor::Person,
         },
         Command::Claim {
@@ -115,6 +116,7 @@ fn concurrent_claimers_from_separate_connections_get_one_winner() {
                 depends_on: vec![],
                 carries: vec![],
                 reworks: ris_core::command::Rework::Unstated,
+                further: false,
                 by: ris_core::ids::Actor::Person,
             },
         )
@@ -537,6 +539,7 @@ fn append_path_has_headroom() {
                 depends_on: vec![],
                 carries: vec![],
                 reworks: ris_core::command::Rework::Unstated,
+                further: false,
                 by: ris_core::ids::Actor::Person,
             }
         };

@@ -1725,3 +1725,12 @@ the seat's to give. A spot check's finding (`ris audit --pick N --place
 N --finding "..."`) is not refused for the findings its text cites: it
 reworks the item `--about` gives where that item has merged, and
 otherwise is added with no link.
+
+A finding has one item. The findings an item's goal cites are the
+findings it is for, recorded when it is added, unless it is added with
+`--no-rework`, which cites them only as examples. Where the goal cites
+a finding that another item, neither retired nor superseded, is
+already for, the add is refused, citing that item: read it, and add
+the new one only where it asks for something that one does not, with
+`--further`. An item added before ris recorded the findings an item is
+for is for none, so it refuses no later add.

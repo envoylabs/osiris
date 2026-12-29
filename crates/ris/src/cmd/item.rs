@@ -44,6 +44,7 @@ pub(crate) fn add(p: &Project, actor: &Actor, a: &ItemAdd) -> Result<Output, Cli
             (None, true) => Rework::Disclaimed,
             (None, false) => Rework::Unstated,
         },
+        further: a.further,
         by: actor.clone(),
     })?;
     let id = *l.state.items.last().expect("just added").0;

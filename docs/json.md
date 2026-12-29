@@ -85,6 +85,16 @@ is `plugins and MCP servers: not listed in this tool's output`.
   `--reworks` nor `--no-rework`, is refused with
   `{"finding_not_reworked": {"message": "M-n", "item": "I-n"}}`;
   `--no-rework` writes no link.
+- The findings an item is for are `findings` on its `item_added`
+  event, the ids of the messages its goal cites that were sent with
+  `--kind finding`, in the order first cited; it is left out when
+  empty, and is empty for an item added with `--no-rework`, for a spot
+  check's or a leap's finding, and for every item added before ris
+  recorded it. `ris item add` whose goal cites a finding that an item,
+  neither retired nor superseded, is already for is refused with
+  `{"finding_has_item": {"message": "M-n", "item": "I-n"}}`, unless it
+  gives `--further`, which writes `"further": true` on the event (left
+  out when false), so that such items can be counted.
 - `ris item changed <path>:<line>`: `path`, `line`, `commit`, the
   commit `git blame` gives for the line in the current checkout (null
   where it is not committed yet), and `item`, the item the log records
@@ -355,7 +365,9 @@ is `plugins and MCP servers: not listed in this tool's output`.
   --reworks` citing an item that has not merged, and
   `{"finding_not_reworked": {"message", "item"}}` for `ris item add`
   citing a finding about merged work with neither `--reworks` nor
-  `--no-rework`. A retirement closes the item's open request to
+  `--no-rework`, and `{"finding_has_item": {"message", "item"}}` for
+  `ris item add` citing a finding another item is already for, with
+  neither `--further` nor `--no-rework`. A retirement closes the item's open request to
   retire it, if it has one.
 - `ris item retire-request I-n --reason "<why>"`, a writing seat's or
   an auditor's (an advisor is refused it by its role): a request that

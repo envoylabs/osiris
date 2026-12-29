@@ -60,6 +60,7 @@ fn log() -> Vec<ris_core::Event> {
         depends_on: vec![],
         carries: vec![],
         reworks: Rework::Unstated,
+        further: false,
         by: ris_core::ids::Actor::Person,
     }));
     commands

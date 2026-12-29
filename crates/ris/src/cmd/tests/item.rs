@@ -461,6 +461,7 @@ fn add_saying(goal: &str, reworks: Option<ItemId>, no_rework: bool) -> crate::It
         carries: Vec::new(),
         reworks,
         no_rework,
+        further: false,
         phase: None,
     }
 }

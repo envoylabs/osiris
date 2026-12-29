@@ -1016,9 +1016,17 @@ struct ItemAdd {
     #[arg(long)]
     reworks: Option<ItemId>,
     /// The goal cites a finding about an item that has merged, and this
-    /// item does not correct that item's work.
+    /// item does not correct that item's work. The item is then for none
+    /// of the findings its goal cites: it cites them only as examples or
+    /// as what it was read against.
     #[arg(long, conflicts_with = "reworks")]
     no_rework: bool,
+    /// The goal cites a finding that another item is already for, and
+    /// this one is meant as a further item for it, asking for what that
+    /// one does not. An add citing such a finding is refused without
+    /// this or --no-rework.
+    #[arg(long, conflicts_with = "no_rework")]
+    further: bool,
     /// The phase to tag it for: the open one, a later one by its
     /// number (the person's and the advisor's to name), or `none` for
     /// the backlog. Without this, the open phase; none when no phase

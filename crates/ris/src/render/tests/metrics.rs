@@ -19,6 +19,8 @@ fn adding(id: u32, phase: u32, reworks: Option<ItemId>, by: Option<Actor>) -> St
         checks: vec![],
         depends_on: vec![],
         by,
+        findings: vec![],
+        further: false,
     }
 }
 
@@ -120,6 +122,8 @@ fn a_phase_counts_its_added_items_by_who_added_them() {
             depends_on: vec![],
             reworks: None,
             by: heron(),
+            findings: vec![],
+            further: false,
         },
     ]);
     let out = phase(&l, p);

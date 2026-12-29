@@ -155,6 +155,10 @@ pub enum Command {
         carries: Vec<DecisionId>,
         /// What the item says of the merged work it corrects.
         reworks: Rework,
+        /// It is meant as a further item for a finding its goal cites
+        /// that another item is already for; without it such an add is
+        /// refused.
+        further: bool,
         /// Who adds it: the person or a seat, or whoever ran the command
         /// that adds it in its course.
         by: Actor,
@@ -960,6 +964,7 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             tag,
             carries,
             reworks,
+            further,
             by,
         } => item_add(
             state,
@@ -970,6 +975,11 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
                 depends_on,
                 carries,
                 reworks: *reworks,
+                findings: match (reworks, further) {
+                    (Rework::Disclaimed, _) => Findings::Cited,
+                    (_, true) => Findings::Further,
+                    (_, false) => Findings::For,
+                },
             },
             tag,
         ),
@@ -1707,12 +1717,27 @@ fn require_dependency(state: &State, on: ItemId) -> Result<(), Refusal> {
 }
 
 /// What a new item is linked to: its checks, the items it waits on,
-/// the decisions it carries out and the merged work it corrects.
+/// the decisions it carries out, the merged work it corrects and what
+/// it is to the findings its goal cites.
 struct Links<'a> {
     checks: &'a [CheckId],
     depends_on: &'a [ItemId],
     carries: &'a [DecisionId],
     reworks: Rework,
+    findings: Findings,
+}
+
+/// What a new item is to the findings its goal cites.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Findings {
+    /// It is for them: refused where another item already is for one.
+    For,
+    /// It is for them, and meant as a further item for any that another
+    /// item is already for.
+    Further,
+    /// It cites them only as what it was read against or as an example,
+    /// and is for none of them.
+    Cited,
 }
 
 /// The events that add an item with `goal` and `links`, tagged as `tag`
@@ -1729,6 +1754,7 @@ fn item_add(
         depends_on,
         carries,
         reworks,
+        findings,
     } = links;
     for d in carries {
         if !state.decisions.contains_key(d) {
@@ -1756,6 +1782,15 @@ fn item_add(
     {
         return Err(Refusal::FindingNotReworked { message, item });
     }
+    let found = match findings {
+        Findings::Cited => Vec::new(),
+        Findings::For | Findings::Further => findings_cited(state, goal),
+    };
+    if findings == Findings::For
+        && let Some((message, item)) = finding_with_item(state, &found)
+    {
+        return Err(Refusal::FindingHasItem { message, item });
+    }
     let item = state.next_item_id();
     // Added where the log stands, in the open phase or in none, which is
     // what a phase's tally counts by; a tag for anywhere else is its own
@@ -1767,6 +1802,8 @@ fn item_add(
         depends_on: depends_on.to_vec(),
         reworks: reworks.item(),
         by: Some(by.clone()),
+        findings: found,
+        further: findings == Findings::Further,
     })
     .with("goal", goal);
     let scoped = (to != open).then(|| {
@@ -1793,11 +1830,45 @@ fn item_add(
 /// what the log holds for each, and by none of the goal's other words.
 fn finding_about_merged(state: &State, goal: &Text) -> Option<(MessageId, ItemId)> {
     named_in::<MessageId>(goal.as_str()).find_map(|id| {
-        let message = state.messages.iter().find(|m| m.id == id)?;
-        let about = message
-            .about
-            .filter(|_| message.kind == MessageKind::Finding)?;
+        let about = finding(state, id)?.about?;
         matches!(state.items.get(&about)?.state, ItemState::Merged { .. }).then_some((id, about))
+    })
+}
+
+/// The message `id`, where the log holds it as sent with `--kind
+/// finding`.
+fn finding(state: &State, id: MessageId) -> Option<&crate::primitives::Message> {
+    state
+        .messages
+        .iter()
+        .find(|m| m.id == id && m.kind == MessageKind::Finding)
+}
+
+/// The findings `goal` cites, each once, in the order it first cites
+/// them: the ids it cites of messages the log holds as findings.
+fn findings_cited(state: &State, goal: &Text) -> Vec<MessageId> {
+    named_in::<MessageId>(goal.as_str())
+        .unique()
+        .filter(|id| finding(state, *id).is_some())
+        .collect()
+}
+
+/// The first of `findings` that an item already is for, with that
+/// item: one that is neither retired nor superseded, which the work
+/// has set aside.
+fn finding_with_item(state: &State, findings: &[MessageId]) -> Option<(MessageId, ItemId)> {
+    findings.iter().find_map(|m| {
+        state
+            .items
+            .values()
+            .find(|i| {
+                i.findings.contains(m)
+                    && !matches!(
+                        i.state,
+                        ItemState::Retired { .. } | ItemState::Superseded { .. }
+                    )
+            })
+            .map(|i| (*m, i.id))
     })
 }
 
@@ -2604,8 +2675,9 @@ fn check_leap(state: &State, by: &Actor, phase: PhaseId, draw: u64) -> Result<()
 /// of `phase` goes into that phase, and one about none to the backlog.
 /// It reworks the item `about` cites where that item has merged, and
 /// nothing else: a finding its text cites is what it was read against,
-/// not work it corrects, and neither `ris audit` nor `ris leap` has a
-/// --reworks or --no-rework to say otherwise.
+/// not work it corrects nor a finding it is for, and neither `ris
+/// audit` nor `ris leap` has a --reworks, --no-rework or --further to
+/// say otherwise.
 fn finding_item(
     state: &State,
     by: &Actor,
@@ -2635,6 +2707,7 @@ fn finding_item(
         reworks: about
             .filter(|id| matches!(state.items[id].state, ItemState::Merged { .. }))
             .map_or(Rework::Disclaimed, Rework::Of),
+        findings: Findings::Cited,
     };
     Ok(item_add(state, by, goal, links, &tag)?
         .into_iter()

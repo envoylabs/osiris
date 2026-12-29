@@ -45,6 +45,7 @@ pub(crate) fn added_by(goal: &str, by: Actor) -> Command {
         depends_on: vec![],
         carries: vec![],
         reworks: ris_core::command::Rework::Unstated,
+        further: false,
         by,
     }
 }
@@ -59,6 +60,7 @@ pub(crate) fn depending(goal: &str, tag: Tag, on: &[u32]) -> Command {
         depends_on: on.iter().copied().map(ItemId).collect(),
         carries: vec![],
         reworks: ris_core::command::Rework::Unstated,
+        further: false,
         by: Actor::Person,
     }
 }
@@ -76,6 +78,7 @@ pub(crate) fn checked(goal: &str, checks: &[&str]) -> Command {
         depends_on: vec![],
         carries: vec![],
         reworks: ris_core::command::Rework::Unstated,
+        further: false,
         by: Actor::Person,
     }
 }
@@ -89,6 +92,7 @@ pub(crate) fn carrying(goal: &str, decision: u32) -> Command {
         depends_on: vec![],
         carries: vec![DecisionId(decision)],
         reworks: ris_core::command::Rework::Unstated,
+        further: false,
         by: Actor::Person,
     }
 }
@@ -172,6 +176,7 @@ pub(crate) fn reworking(goal: &str, of: u32) -> Command {
         depends_on: vec![],
         carries: vec![],
         reworks: ris_core::command::Rework::Of(ItemId(of)),
+        further: false,
         by: Actor::Person,
     }
 }

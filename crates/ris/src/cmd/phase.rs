@@ -178,6 +178,7 @@ fn add_docs_item(
             tag: ris_core::command::Tag::Open,
             carries: Vec::new(),
             reworks: ris_core::command::Rework::Unstated,
+            further: false,
             by: actor.clone(),
         },
     )?;

@@ -248,6 +248,13 @@ pub enum Refusal {
         message: MessageId,
         item: ItemId,
     },
+    /// A new item's goal cites `message`, a finding that `item`, neither
+    /// retired nor superseded, is already for, and the add does not say
+    /// it is meant as a further item for it.
+    FindingHasItem {
+        message: MessageId,
+        item: ItemId,
+    },
     /// Only a taken substantive decision has a follow-up; this one is
     /// open, or mechanical.
     NoFollowUp(DecisionId),
@@ -508,6 +515,11 @@ impl Refusal {
                 "give `--reworks {item}` where the item corrects {item}'s work, or \
                  `--no-rework` where it cites {message} and does not"
             ),
+            Self::FindingHasItem { message, item } => format!(
+                "read {item} (`ris show {item}`), and add this item only where it asks for \
+                 something {item} does not, with `--further`; where it cites {message} only \
+                 as an example, give `--no-rework`"
+            ),
             Self::DependsOnRetired(item) => {
                 format!(
                     "leave {item} out of what the item depends on; `ris show {item}` says why \
@@ -754,6 +766,9 @@ impl Refusal {
                 "the goal cites {message}, a finding about {item}, which has merged, \
                  and does not say whether the item corrects {item}'s work"
             ),
+            Self::FindingHasItem { message, item } => {
+                format!("the goal cites {message}, a finding {item} is already for")
+            }
             Self::NoFollowUp(d) => {
                 format!("{d} is not a taken substantive decision, so has no follow-up")
             }

@@ -93,6 +93,7 @@ fn with_phase_and_item() -> Harness {
             depends_on: vec![],
             carries: vec![],
             reworks: Rework::Unstated,
+            further: false,
             by: Actor::Person,
         })
 }
@@ -108,6 +109,7 @@ fn item_in(kind: ItemStateKind) -> Harness {
         depends_on: vec![],
         carries: vec![],
         reworks: Rework::Unstated,
+        further: false,
         by: Actor::Person,
     });
     let claimed = || {
@@ -360,6 +362,7 @@ fn backlog_item() -> Harness {
             depends_on: vec![],
             carries: vec![],
             reworks: Rework::Unstated,
+            further: false,
             by: Actor::Person,
         })
 }
@@ -1153,6 +1156,7 @@ fn a_supersede_that_closes_a_cycle_through_the_dependencies_is_refused() {
         depends_on: vec![ItemId(on)],
         carries: vec![],
         reworks: Rework::Unstated,
+        further: false,
         by: Actor::Person,
     };
     let state = item_in(ItemStateKind::Ready)
@@ -1186,6 +1190,7 @@ fn a_superseded_item_is_not_claimed_or_replaced_again_and_replaces_nothing() {
             depends_on: vec![],
             carries: vec![],
             reworks: Rework::Unstated,
+            further: false,
             by: Actor::Person,
         })
         .expect("a third item is added")
@@ -1238,6 +1243,7 @@ fn a_dependency_on_a_superseded_item_waits_on_its_replacement() {
         depends_on: vec![ItemId(1)],
         carries: vec![],
         reworks: Rework::Unstated,
+        further: false,
         by: Actor::Person,
     });
     let h = h.must(supersede(ItemId(1), ItemId(2), Actor::Person));
@@ -1373,6 +1379,7 @@ fn a_dependency_that_closes_a_cycle_is_refused() {
         depends_on: vec![ItemId(on)],
         carries: vec![],
         reworks: Rework::Unstated,
+        further: false,
         by: Actor::Person,
     };
     let h = item_in(ItemStateKind::Ready)
@@ -1518,6 +1525,7 @@ fn an_item_waited_on_through_a_replacement_is_retired_only_with_its_waiter() {
         depends_on: vec![ItemId(1)],
         carries: vec![],
         reworks: Rework::Unstated,
+        further: false,
         by: Actor::Person,
     });
     let h = h.must(supersede(ItemId(1), ItemId(2), Actor::Person));
@@ -1540,6 +1548,7 @@ fn an_item_waited_on_through_a_replacement_is_retired_only_with_its_waiter() {
                 depends_on: vec![dep],
                 carries: vec![],
                 reworks: Rework::Unstated,
+                further: false,
                 by: Actor::Person,
             }),
             Err(Refusal::DependsOnRetired(dep))
@@ -1563,6 +1572,7 @@ fn an_item_waited_on_directly_is_retired_only_with_its_waiter() {
             depends_on: vec![ItemId(1)],
             carries: vec![],
             reworks: Rework::Unstated,
+            further: false,
             by: Actor::Person,
         })
         .unwrap();
@@ -1658,6 +1668,7 @@ fn every_refusal_of_a_retire_says_what_to_do_next() {
         depends_on: vec![ItemId(1)],
         carries: vec![],
         reworks: Rework::Unstated,
+        further: false,
         by: Actor::Person,
     });
     let merging = item_in(ItemStateKind::Done).must(Command::MergeAsked {
@@ -1820,6 +1831,7 @@ fn random_step(h: Harness, rng: Rng) -> (Harness, Rng) {
                 depends_on,
                 carries: vec![],
                 reworks: Rework::Unstated,
+                further: false,
                 by: Actor::Person,
             });
             (added, rng)
@@ -1991,6 +2003,7 @@ fn unlinked_item() -> Command {
         depends_on: vec![],
         carries: vec![],
         reworks: Rework::Unstated,
+        further: false,
         by: Actor::Person,
     }
 }
@@ -2624,6 +2637,7 @@ fn a_run_start_names_the_items_its_seat_holds() {
                 depends_on: vec![],
                 carries: vec![],
                 reworks: Rework::Unstated,
+                further: false,
                 by: Actor::Person,
             })
         });
@@ -2919,6 +2933,7 @@ fn rework_of(reworked: ItemId) -> Command {
         depends_on: vec![],
         carries: vec![],
         reworks: Rework::Of(reworked),
+        further: false,
         by: Actor::Person,
     }
 }
@@ -2982,6 +2997,13 @@ fn findings_sent() -> Harness {
 
 /// An item with `goal`, saying `reworks` of the work it corrects.
 fn add_saying(goal: &str, reworks: Rework) -> Command {
+    add_for(goal, reworks, false)
+}
+
+/// An item with `goal`, saying `reworks` of the work it corrects, and
+/// with `further` whether it is meant as a further item for a finding
+/// another item is already for.
+fn add_for(goal: &str, reworks: Rework, further: bool) -> Command {
     Command::ItemAdd {
         tag: crate::command::Tag::Open,
         goal: t(goal),
@@ -2989,8 +3011,102 @@ fn add_saying(goal: &str, reworks: Rework) -> Command {
         depends_on: vec![],
         carries: vec![],
         reworks,
+        further,
         by: Actor::Person,
     }
+}
+
+/// The event that added the last item of `h`.
+fn last_added(h: &Harness) -> &Structure {
+    &h.log.last().expect("an item was added").structure
+}
+
+/// A second item for a finding that an item is already for is refused,
+/// citing that item; with `further` it is added and its event says so.
+#[test]
+fn a_second_item_for_a_finding_is_refused_unless_meant_as_a_further_one() {
+    let h = findings_sent().must(add_saying("Fix what M-3 found.", Rework::Unstated));
+    let first = *h.state.items.last().unwrap().0;
+    assert_eq!(h.state.items[&first].findings, vec![MessageId(3)]);
+    // M-2 is a question, so it is no finding the item is for.
+    assert_eq!(
+        h.answer(&add_saying("M-2 and M-3 again", Rework::Unstated)),
+        Err(Refusal::FindingHasItem {
+            message: MessageId(3),
+            item: first
+        })
+    );
+    let h = h.must(add_for("M-3, the part not done", Rework::Unstated, true));
+    assert!(matches!(
+        last_added(&h),
+        Structure::ItemAdded {
+            further: true,
+            findings,
+            ..
+        } if *findings == vec![MessageId(3)]
+    ));
+    assert_eq!(State::fold(&h.log).unwrap(), h.state);
+}
+
+/// An item retired, or superseded, is set aside by the work: the
+/// finding it was for may have a new item.
+#[test]
+fn a_finding_whose_only_item_is_retired_or_superseded_takes_another() {
+    let h = findings_sent().must(add_saying("Fix what M-3 found.", Rework::Unstated));
+    let first = *h.state.items.last().unwrap().0;
+    let retired = h.must(Command::Retire {
+        items: vec![first],
+        reason: t("not needed"),
+        actor: Actor::Person,
+    });
+    let h2 = retired.must(add_saying("Fix what M-3 found.", Rework::Unstated));
+    let second = *h2.state.items.last().unwrap().0;
+    assert_eq!(h2.state.items[&second].findings, vec![MessageId(3)]);
+    // A third, while the second stands, is refused for the second.
+    assert_eq!(
+        h2.answer(&add_saying("M-3", Rework::Unstated)),
+        Err(Refusal::FindingHasItem {
+            message: MessageId(3),
+            item: second
+        })
+    );
+    let replacement = h.must(add_for("Do M-3 another way", Rework::Unstated, true));
+    let by = *replacement.state.items.last().unwrap().0;
+    let superseded = replacement.must(Command::Supersede {
+        item: first,
+        by,
+        actor: Actor::Person,
+    });
+    assert_eq!(
+        superseded.answer(&add_saying("M-3 once more", Rework::Unstated)),
+        Err(Refusal::FindingHasItem {
+            message: MessageId(3),
+            item: by
+        })
+    );
+}
+
+/// An item given --no-rework cites its findings only as examples: it is
+/// added though another item is for one, and is for none of them, so it
+/// refuses no later item.
+#[test]
+fn an_item_that_disclaims_a_rework_is_for_none_of_the_findings_it_cites() {
+    let h = findings_sent().must(add_saying("Test what M-1 found.", Rework::Disclaimed));
+    let example = *h.state.items.last().unwrap().0;
+    assert_eq!(h.state.items[&example].findings, vec![]);
+    assert!(matches!(
+        last_added(&h),
+        Structure::ItemAdded {
+            further: false,
+            findings,
+            ..
+        } if findings.is_empty()
+    ));
+    let h = h.must(add_saying("Fix what M-1 found.", Rework::Of(ItemId(1))));
+    let fixing = *h.state.items.last().unwrap().0;
+    assert_eq!(h.state.items[&fixing].findings, vec![MessageId(1)]);
+    let h = h.must(add_saying("M-1 seen as an example", Rework::Disclaimed));
+    assert_eq!(h.state.items.last().unwrap().1.findings, vec![]);
 }
 
 #[test]
@@ -3249,6 +3365,8 @@ fn an_item_added_before_reworks_existed_loads_and_is_stored_as_written() {
         depends_on: vec![],
         reworks: Some(ItemId(1)),
         by: Some(Actor::Agent(agent("heron"))),
+        findings: vec![],
+        further: false,
     };
     let stored = serde_json::to_value(&with).unwrap();
     assert_eq!(stored["reworks"], "I-1");
@@ -3270,6 +3388,7 @@ fn an_item_records_who_added_it() {
         depends_on: vec![],
         carries: vec![],
         reworks: Rework::Unstated,
+        further: false,
         by: Actor::Agent(agent("heron")),
     });
     let added_by: Vec<Option<Actor>> = h.state.items.values().map(|i| i.added_by.clone()).collect();
@@ -3353,6 +3472,7 @@ fn dependencies_must_merge_before_a_claim() {
         depends_on: vec![ItemId(1)],
         carries: vec![],
         reworks: Rework::Unstated,
+        further: false,
         by: Actor::Person,
     });
     assert_eq!(h.state.ready().count(), 1);
@@ -3491,6 +3611,7 @@ fn add(tag: Tag) -> Command {
         depends_on: vec![],
         carries: vec![],
         reworks: Rework::Unstated,
+        further: false,
         by: Actor::Person,
     }
 }
@@ -4007,6 +4128,7 @@ fn an_item_added_for_a_decision_carries_it_and_is_shown_under_it() {
         depends_on: vec![],
         carries: vec![DecisionId(1), DecisionId(1)],
         reworks: Rework::Unstated,
+        further: false,
         by: Actor::Person,
     });
     assert_eq!(h.state.items[&ItemId(3)].carries, vec![DecisionId(1)]);
@@ -4019,6 +4141,7 @@ fn an_item_added_for_a_decision_carries_it_and_is_shown_under_it() {
             depends_on: vec![],
             carries: vec![DecisionId(9)],
             reworks: Rework::Unstated,
+            further: false,
             by: Actor::Person,
         }),
         Err(Refusal::UnknownDecision(DecisionId(9)))

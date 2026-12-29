@@ -123,6 +123,7 @@ fn write_log(p: &Project) {
                 depends_on: vec![],
                 carries: vec![],
                 reworks: Rework::Unstated,
+                further: false,
                 by: ris_core::ids::Actor::Person,
             },
         );
