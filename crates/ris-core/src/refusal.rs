@@ -102,6 +102,17 @@ pub enum Refusal {
     /// An explanation needs a summary, a reason for the recommendation,
     /// and at least one pro or con for every option.
     ThinExplanation(DecisionId),
+    /// A case a seat writes for the person lists no fact it rests on,
+    /// checked or not, and does not say why it rests on none; or it says
+    /// it rests on none and gives no reason.
+    NoFactsListed(DecisionId),
+    /// What the check of a case's `fact`th `--fact`, from 1, cites is
+    /// not where it says.
+    FactNotFound {
+        decision: DecisionId,
+        fact: usize,
+        missing: crate::fact::Missing,
+    },
     /// A decision a seat writes for the person fails points of the
     /// standard that a program checks ([`crate::standard`]).
     NotAsADecisionIsWritten {
@@ -372,6 +383,17 @@ impl Refusal {
             Self::ThinExplanation(_) => {
                 "give --summary, --reason, and a --pro or --con for every option".into()
             }
+            Self::NoFactsListed(_) => {
+                "give each fact the case rests on with --fact \"the fact | how it was checked\", \
+                 one you could not check with --unchecked \"the fact | why not\", or, where it \
+                 rests on none, --no-facts \"why\""
+                    .into()
+            }
+            Self::FactNotFound { .. } => {
+                "check the fact where it is recorded and cite that, or give it with --unchecked \
+                 \"the fact | why not\""
+                    .into()
+            }
             Self::NotAsADecisionIsWritten { .. } => format!(
                 "write it as `ris skill {}` says, and give the command again",
                 standard::SKILL
@@ -591,6 +613,17 @@ impl Refusal {
             }
             Self::ThinExplanation(d) => format!(
                 "{d}'s explanation leaves an option without a pro or a con, or has no summary or reason"
+            ),
+            Self::NoFactsListed(d) => format!(
+                "{d}'s case lists no fact it rests on, and gives no reason for resting on none"
+            ),
+            Self::FactNotFound {
+                decision,
+                fact,
+                missing,
+            } => format!(
+                "--fact {fact} of {decision}'s case cites {}",
+                crate::fact::said(missing)
             ),
             Self::NotAsADecisionIsWritten { faults } => format!(
                 "the decision is not written as one put to the person is: {}",

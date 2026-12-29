@@ -9,6 +9,7 @@ use itertools::Itertools;
 
 use crate::event::key::{self, Side};
 use crate::event::{Event, Salt, Structure, TextPart};
+use crate::fact::{self, Check, Fact, Facts};
 use crate::ids::{
     ActionId, Actor, AgentName, CheckId, CommitHash, DecisionId, EvidenceId, Hash, ItemId,
     MessageId, PhaseId, named_in,
@@ -205,7 +206,8 @@ pub enum Command {
     },
     /// The full case for an open decision, for the person to read
     /// before deciding: what it is about, pros and cons per option as
-    /// `(option, text)`, and why the recommendation holds.
+    /// `(option, text)`, why the recommendation holds, and the facts it
+    /// rests on.
     Explain {
         decision: DecisionId,
         by: Actor,
@@ -213,6 +215,7 @@ pub enum Command {
         pros: Vec<(usize, Text)>,
         cons: Vec<(usize, Text)>,
         why: Text,
+        facts: Facts,
     },
     /// The person sending an open decision back to its raiser as
     /// unclear, with `why`, what they found unclear.
@@ -234,6 +237,7 @@ pub enum Command {
         pros: Vec<(usize, Text)>,
         cons: Vec<(usize, Text)>,
         why: Text,
+        facts: Facts,
     },
     /// An auditor's reading of an open decision another seat wrote for
     /// the person, with its case, against the points of the standard
@@ -1010,6 +1014,7 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             pros,
             cons,
             why,
+            facts,
         } => explain(
             state,
             kind,
@@ -1020,6 +1025,7 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
                 pros,
                 cons,
                 why,
+                facts,
             },
         ),
 
@@ -1046,6 +1052,7 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             pros,
             cons,
             why,
+            facts,
         } => rewrite(
             state,
             kind,
@@ -1061,6 +1068,7 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
                 pros,
                 cons,
                 why,
+                facts,
             },
         ),
 
@@ -1990,6 +1998,7 @@ struct Case<'a> {
     pros: &'a [(usize, Text)],
     cons: &'a [(usize, Text)],
     why: &'a Text,
+    facts: &'a Facts,
 }
 
 fn explain(
@@ -2004,13 +2013,15 @@ fn explain(
     if *by != Actor::Person && *by != d.by {
         return Err(Refusal::NotTheRaiser(decision));
     }
-    Ok(vec![case_effect(decision, by, d.options, &case)?])
+    Ok(vec![case_effect(state, decision, by, d.options, &case)?])
 }
 
 /// The `DecisionExplained` that gives `decision`, with `options`
-/// options, the case `case`; refused where a point cites no option, or
-/// the case is thin.
+/// options, the case `case`; refused where a point cites no option, the
+/// case is thin, or its facts are not as one written for the person
+/// lists them ([`listed_facts`]).
 fn case_effect(
+    state: &State,
     decision: DecisionId,
     by: &Actor,
     options: usize,
@@ -2041,6 +2052,7 @@ fn case_effect(
     if empty || standard::unpointed(&points).next().is_some() {
         return Err(Refusal::ThinExplanation(decision));
     }
+    let facts = listed_facts(state, decision, by, case.facts)?;
     let points = [(Side::Pro, case.pros), (Side::Con, case.cons)]
         .into_iter()
         .flat_map(|(side, list)| {
@@ -2056,10 +2068,51 @@ fn case_effect(
         by: by.clone(),
         pros: pro_counts,
         cons: con_counts,
+        facts: facts.iter().map(|f| f.check.checked()).collect(),
+        no_facts: matches!(case.facts, Facts::NoneBecause(_)),
     })
     .with("summary", case.summary)
     .with("why", case.why);
+    let explained = match case.facts {
+        Facts::NoneBecause(why) => explained.with(key::NO_FACTS, why),
+        Facts::Listed(_) => explained,
+    };
+    let explained = facts.iter().enumerate().fold(explained, |e, (k, f)| {
+        e.with(&key::fact(k), &f.fact)
+            .with(&key::fact_how(k), &f.how)
+    });
     Ok(points.fold(explained, |e, (field, text)| e.with(&field, text)))
+}
+
+/// The facts a case lists, each found where its check cites it. A case
+/// a seat writes for the person lists at least one, checked or not, or
+/// says why it rests on none; the person's own is held to neither.
+fn listed_facts<'a>(
+    state: &State,
+    decision: DecisionId,
+    by: &Actor,
+    facts: &'a Facts,
+) -> Result<&'a [Fact], Refusal> {
+    let listed: &[Fact] = match facts {
+        Facts::Listed(listed) => listed,
+        Facts::NoneBecause(why) if !why.as_str().trim().is_empty() => &[],
+        Facts::NoneBecause(_) => return Err(Refusal::NoFactsListed(decision)),
+    };
+    if *by != Actor::Person && matches!(facts, Facts::Listed(l) if l.is_empty()) {
+        return Err(Refusal::NoFactsListed(decision));
+    }
+    let checked = listed.iter().filter(|f| f.check != Check::Unchecked);
+    match checked
+        .enumerate()
+        .find_map(|(n, f)| fact::missing(state, &f.check).map(|m| (n, m)))
+    {
+        Some((n, missing)) => Err(Refusal::FactNotFound {
+            decision,
+            fact: n + 1,
+            missing,
+        }),
+        None => Ok(listed),
+    }
 }
 
 /// `decision`'s wording as written again: the fields of
@@ -2164,7 +2217,7 @@ fn rewrite(
     shaped(wording.options, wording.recommended)?;
     written_for_the_person(by, wording_faults(wording.question, wording.options))?;
     let options = wording.options.len();
-    let explained = case_effect(decision, by, options, &case)?;
+    let explained = case_effect(state, decision, by, options, &case)?;
     let rewritten = worded(
         Effect::new(Structure::DecisionRewritten {
             decision,

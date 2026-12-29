@@ -383,6 +383,10 @@ pub struct Explanation {
     pub by: Actor,
     pub pros: Vec<usize>,
     pub cons: Vec<usize>,
+    /// Whether each fact the case lists was checked.
+    pub facts: Vec<crate::fact::Checked>,
+    /// The case lists no fact, and its text part says why.
+    pub no_facts: bool,
 }
 
 /// How closely a file's change should be read: where to look first.

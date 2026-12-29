@@ -394,12 +394,16 @@ impl State {
                 by,
                 pros,
                 cons,
+                facts,
+                no_facts,
             } => self.with_decision(seq, *decision, |d| Decision {
                 explained: Some(crate::primitives::Explanation {
                     at: seq,
                     by: by.clone(),
                     pros: pros.clone(),
                     cons: cons.clone(),
+                    facts: facts.clone(),
+                    no_facts: *no_facts,
                 }),
                 ..d.clone()
             })?,

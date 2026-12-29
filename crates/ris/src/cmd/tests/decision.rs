@@ -7,6 +7,7 @@ use ris::project::{CliError, Project};
 use ris::render::Output;
 use ris::style::Styling;
 use ris_core::command::Command;
+use ris_core::fact::Facts;
 use ris_core::ids::{Actor, AgentName, DecisionId, ItemId};
 use ris_core::primitives::DecisionClass;
 
@@ -73,6 +74,7 @@ fn the_person_walks_the_queue_one_decision_at_a_time() {
             pros: vec![(0, p.text("option.0.pro", "nothing to install").unwrap())],
             cons: vec![(1, p.text("option.1.con", "a native build").unwrap())],
             why: p.text("why", "One file to back up").unwrap(),
+            facts: Facts::NoneBecause(p.text("no_facts", "it asks a preference").unwrap()),
         },
     );
 
@@ -346,6 +348,123 @@ fn a_point_names_its_option_by_number() {
     }
 }
 
+/// heron's `ris decision explain D-1` with the facts as typed.
+fn explain_typed(
+    p: &Project,
+    facts: &[&str],
+    unchecked: &[&str],
+    no_facts: Option<&str>,
+) -> Result<Output, CliError> {
+    let owned = |list: &[&str]| list.iter().map(|s| (*s).to_owned()).collect();
+    super::explain(
+        p,
+        &own::seat("heron"),
+        &crate::DecisionExplain {
+            decision: DecisionId(1),
+            case: crate::DecisionCase {
+                summary: "Today the merge waits".to_owned(),
+                pros: vec!["0: nothing changes".to_owned()],
+                cons: vec!["1: a merge lands unseen".to_owned()],
+                reason: "It is what the person knows".to_owned(),
+                facts: owned(facts),
+                unchecked: owned(unchecked),
+                no_facts: no_facts.map(str::to_owned),
+            },
+        },
+    )
+}
+
+/// `--fact` and `--unchecked` are read as "<the fact> | <check>": a
+/// place is looked up on the branch merges land on, as git holds it
+/// and not as the worktree does; a check in none of the forms, or a
+/// fact typed without its bar, is refused in words; and the case lists
+/// the checked facts first.
+#[test]
+fn a_fact_is_typed_with_its_check_and_the_place_it_cites_is_looked_up() {
+    let p = own::project("decision-facts");
+    own::git_repo(&p);
+    std::fs::write(p.root.join("notes.txt"), "one\ntwo\n").unwrap();
+    own::commit(&p, &["notes.txt"], "two lines");
+    // A third line in the worktree, not committed, is not on the branch.
+    std::fs::write(p.root.join("notes.txt"), "one\ntwo\nthree\n").unwrap();
+    open(&p, "measure");
+    raise_typed(&p, "Does the merge wait for the person?").unwrap();
+
+    match own::error(explain_typed(
+        &p,
+        &["the note says so | notes.txt:3"],
+        &[],
+        None,
+    )) {
+        CliError::Refused(ris_core::Refusal::FactNotFound { fact, missing, .. }) => {
+            assert_eq!(
+                (fact, missing),
+                (
+                    1,
+                    ris_core::fact::Missing::PastEnd {
+                        path: "notes.txt".into(),
+                        line: 3,
+                        lines: 2
+                    }
+                )
+            );
+        }
+        other => panic!("expected the place refused, got {other:?}"),
+    }
+    let unread = own::refused(explain_typed(
+        &p,
+        &["the note says so | the notes"],
+        &[],
+        None,
+    ));
+    assert!(unread.contains("is none ris reads"), "{unread}");
+    let unbarred = own::refused(explain_typed(&p, &[], &["no bar here"], None));
+    assert!(
+        unbarred.starts_with("--unchecked takes \"<the fact> | <why not>\""),
+        "{unbarred}"
+    );
+
+    explain_typed(
+        &p,
+        &[
+            "the note says so | notes.txt:2",
+            "the decision asks it | D-1",
+        ],
+        &["no seat asked | the seats' sessions are not read"],
+        None,
+    )
+    .unwrap();
+    let l = p.load().unwrap();
+    let case = ris::render::case(&l, &l.state.decisions[&DecisionId(1)]);
+    let listed: Vec<(String, bool, String)> = case
+        .explanation
+        .unwrap()
+        .facts
+        .into_iter()
+        .map(|f| (f.fact, f.checked, f.how))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("the note says so".into(), true, "notes.txt:2".into()),
+            ("the decision asks it".into(), true, "D-1".into()),
+            (
+                "no seat asked".into(),
+                false,
+                "the seats' sessions are not read".into()
+            ),
+        ]
+    );
+}
+
+#[test]
+fn the_lines_of_a_file_count_a_last_line_with_no_newline() {
+    assert_eq!(super::lines_in(b""), 0);
+    assert_eq!(super::lines_in(b"one\n"), 1);
+    assert_eq!(super::lines_in(b"one\ntwo"), 2);
+    assert_eq!(super::lines_in(b"\n\n"), 2);
+}
+
 /// heron's `ris decision raise --substantive` about no item, with
 /// `question` and two plain options.
 fn raise_typed(p: &Project, question: &str) -> Result<Output, CliError> {
@@ -456,6 +575,7 @@ fn a_reading_is_recorded_and_a_failed_one_is_sent_to_the_raiser() {
         pros: vec![(0, p.text("option.0.pro", "nothing changes").unwrap())],
         cons: vec![(1, p.text("option.1.con", "a merge lands unseen").unwrap())],
         why: p.text("why", "It is what the person knows").unwrap(),
+        facts: Facts::NoneBecause(p.text("no_facts", "it asks a preference").unwrap()),
     };
     run(&p, &case);
 

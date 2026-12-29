@@ -4,6 +4,7 @@ mod command_inputs;
 mod retire_request;
 use super::*;
 use crate::clock::AT;
+use crate::fact::{Checked, Missing};
 use crate::ids::PhaseId;
 use crate::primitives::PhaseState;
 use crate::text::Policy;
@@ -494,6 +495,7 @@ fn an_open_decision_is_explained_by_its_raiser_or_the_person() {
             pros,
             cons,
             why: t("a is cheaper to reverse"),
+            facts: no_facts(),
         };
     let full = || (vec![(0, t("simple")), (0, t("fast"))], vec![(1, t("slow"))]);
     let (p, c) = full();
@@ -551,6 +553,205 @@ fn an_open_decision_is_explained_by_its_raiser_or_the_person() {
     ));
 }
 
+/// A case that says why it rests on no fact.
+fn no_facts() -> Facts {
+    Facts::NoneBecause(t("it rests on nothing but the question"))
+}
+
+/// A fact checked as `check`.
+fn fact_checked(check: Check) -> Fact {
+    Fact {
+        fact: t("the item asks for it"),
+        how: t("as cited"),
+        check,
+    }
+}
+
+/// heron's case for D-1 resting on `facts`.
+fn case_with(facts: Facts) -> Command {
+    let Command::Explain {
+        decision,
+        by,
+        summary,
+        pros,
+        cons,
+        why,
+        ..
+    } = case_of_d1()
+    else {
+        unreachable!("case_of_d1 gives an Explain")
+    };
+    Command::Explain {
+        decision,
+        by,
+        summary,
+        pros,
+        cons,
+        why,
+        facts,
+    }
+}
+
+#[test]
+fn a_case_a_seat_writes_lists_its_facts_or_says_why_none() {
+    // D-1 is heron's substantive decision on I-1, with two options.
+    let h = item_in(ItemStateKind::Blocked);
+    assert_eq!(
+        h.answer(&case_with(Facts::Listed(vec![]))),
+        Err(Refusal::NoFactsListed(DecisionId(1)))
+    );
+    assert_eq!(
+        h.answer(&case_with(Facts::NoneBecause(t("  ")))),
+        Err(Refusal::NoFactsListed(DecisionId(1))),
+        "resting on none needs a reason"
+    );
+    let Command::Explain {
+        decision,
+        summary,
+        pros,
+        cons,
+        why,
+        ..
+    } = case_with(Facts::Listed(vec![]))
+    else {
+        unreachable!("case_with gives an Explain")
+    };
+    let persons = Command::Explain {
+        decision,
+        by: Actor::Person,
+        summary,
+        pros,
+        cons,
+        why,
+        facts: Facts::Listed(vec![]),
+    };
+    assert!(
+        h.after(&persons).is_ok(),
+        "the person's own case is not held to it"
+    );
+    let none = h.must(case_with(no_facts()));
+    let e = none.state.decisions[&DecisionId(1)]
+        .explained
+        .clone()
+        .unwrap();
+    assert_eq!((e.facts, e.no_facts), (vec![], true));
+    let unchecked = Fact {
+        fact: t("the old flag is still read"),
+        how: t("its reader is in a crate that will not build here"),
+        check: Check::Unchecked,
+    };
+    let listed = h.must(case_with(Facts::Listed(vec![
+        fact_checked(Check::Item(ItemId(1))),
+        unchecked,
+    ])));
+    let e = listed.state.decisions[&DecisionId(1)]
+        .explained
+        .clone()
+        .unwrap();
+    assert_eq!(
+        (e.facts, e.no_facts),
+        (vec![Checked::Checked, Checked::Unchecked], false)
+    );
+    let event = listed.log.last().unwrap();
+    let text = event.text.as_ref().unwrap();
+    assert_eq!(
+        (
+            text.get(&key::fact(1)).map(Text::as_str),
+            text.get(&key::fact_how(1)).map(Text::as_str),
+        ),
+        (
+            Some("the old flag is still read"),
+            Some("its reader is in a crate that will not build here")
+        )
+    );
+}
+
+#[test]
+fn a_fact_whose_check_cites_what_is_not_there_is_refused() {
+    // D-1 is heron's on I-1; the log holds no I-9, D-9 or M-9.
+    let h = item_in(ItemStateKind::Blocked);
+    let refused = |check: Check| {
+        h.answer(&case_with(Facts::Listed(vec![
+            fact_checked(Check::Ran),
+            fact_checked(check),
+        ])))
+    };
+    let not_found = |missing: Missing| {
+        Err(Refusal::FactNotFound {
+            decision: DecisionId(1),
+            fact: 2,
+            missing,
+        })
+    };
+    assert_eq!(
+        refused(Check::Item(ItemId(9))),
+        not_found(Missing::NoId { id: "I-9".into() })
+    );
+    assert_eq!(
+        refused(Check::Decision(DecisionId(9))),
+        not_found(Missing::NoId { id: "D-9".into() })
+    );
+    assert_eq!(
+        refused(Check::Message(MessageId(9))),
+        not_found(Missing::NoId { id: "M-9".into() })
+    );
+    let last = h.state.len;
+    assert_eq!(
+        refused(Check::Event(last + 1)),
+        not_found(Missing::NoEvent {
+            event: last + 1,
+            last
+        })
+    );
+    assert_eq!(
+        refused(Check::Place {
+            path: "src/a.rs".into(),
+            line: 9,
+            lines: Some(3),
+        }),
+        not_found(Missing::PastEnd {
+            path: "src/a.rs".into(),
+            line: 9,
+            lines: 3
+        })
+    );
+    assert_eq!(
+        refused(Check::Place {
+            path: "src/b.rs".into(),
+            line: 1,
+            lines: None,
+        }),
+        not_found(Missing::NoFile {
+            path: "src/b.rs".into()
+        })
+    );
+    assert_eq!(
+        refused(Check::Evidence {
+            start: "abcdef01".into(),
+            matches: 0,
+        }),
+        not_found(Missing::NoEvidence {
+            start: "abcdef01".into()
+        })
+    );
+    for found in [
+        Check::Item(ItemId(1)),
+        Check::Decision(DecisionId(1)),
+        Check::Event(last),
+        Check::Place {
+            path: "src/a.rs".into(),
+            line: 3,
+            lines: Some(3),
+        },
+        Check::Evidence {
+            start: "abcdef01".into(),
+            matches: 1,
+        },
+    ] {
+        assert!(refused(found.clone()).is_ok(), "{found:?}");
+    }
+}
+
 fn send_back(by: Actor, why: &str) -> Command {
     Command::SendBack {
         decision: DecisionId(1),
@@ -589,6 +790,7 @@ fn rewrite_as(by: Actor, wording: Wording) -> Command {
         pros: wording.pros,
         cons: wording.cons,
         why: t("both keeps a reader of either"),
+        facts: no_facts(),
     }
 }
 
@@ -4177,6 +4379,7 @@ fn a_case_a_seat_attaches_says_what_happens_today() {
         pros: vec![(0, t("simple"))],
         cons: vec![(1, t("slow"))],
         why: t("a is cheaper to reverse"),
+        facts: no_facts(),
     };
     let heron = Actor::Agent(agent("heron"));
     assert_eq!(
@@ -4206,6 +4409,7 @@ fn a_decision_written_again_is_held_to_how_one_is_written() {
         pros,
         cons,
         why,
+        facts,
         ..
     } = rewrite(heron)
     else {
@@ -4221,6 +4425,7 @@ fn a_decision_written_again_is_held_to_how_one_is_written() {
         pros,
         cons,
         why,
+        facts,
     };
     assert_eq!(
         sent_back.answer(&named),
@@ -4242,6 +4447,7 @@ fn case_of_d1() -> Command {
         pros: vec![(0, t("simple"))],
         cons: vec![(1, t("slow"))],
         why: t("a is cheaper to reverse"),
+        facts: no_facts(),
     }
 }
 

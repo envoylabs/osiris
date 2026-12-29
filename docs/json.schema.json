@@ -1190,6 +1190,28 @@
       ],
       "type": "object"
     },
+    "CaseFact": {
+      "description": "A fact a decision's case rests on.",
+      "properties": {
+        "checked": {
+          "description": "Whether it was checked.",
+          "type": "boolean"
+        },
+        "fact": {
+          "type": "string"
+        },
+        "how": {
+          "description": "How it was checked, as cited (`path:line`, `event <n>`, an id, or\n`ran <command>`); for one not checked, why not.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "fact",
+        "checked",
+        "how"
+      ],
+      "type": "object"
+    },
     "Category": {
       "description": "What the scan found.",
       "oneOf": [
@@ -1376,6 +1398,14 @@
         "median_ms"
       ],
       "type": "object"
+    },
+    "Checked": {
+      "description": "Whether a fact of a recorded case was checked: the shape of the\nevent's text part, which holds the fact and its `how`.",
+      "enum": [
+        "checked",
+        "unchecked"
+      ],
+      "type": "string"
     },
     "Checkpoint": {
       "description": "A checkpoint: the work a seat left unfinished on an item when its run\nended on its agent tool's usage limit, which ris committed to a branch\nnamed for the item. The commit is ris's and no item's: `ris merge`\ndoes not take it. The latest for an item stands until the item\nmerges, is retired or is superseded, when the branch is removed.",
@@ -2702,6 +2732,20 @@
         "by": {
           "$ref": "#/$defs/Actor"
         },
+        "facts": {
+          "description": "The facts the case rests on, those checked first; empty for a\ncase that lists none.",
+          "items": {
+            "$ref": "#/$defs/CaseFact"
+          },
+          "type": "array"
+        },
+        "no_facts": {
+          "description": "Why the case rests on no fact, where it says so.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "options": {
           "items": {
             "$ref": "#/$defs/ExplainedOption"
@@ -2720,7 +2764,8 @@
         "by",
         "summary",
         "options",
-        "why"
+        "why",
+        "facts"
       ],
       "type": "object"
     },
@@ -5383,6 +5428,139 @@
         }
       ]
     },
+    "Missing2": {
+      "description": "Why what a fact's check cites could not be found.",
+      "oneOf": [
+        {
+          "description": "No file at the path on the branch merges land on.",
+          "properties": {
+            "kind": {
+              "const": "no_file",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The file has fewer lines than the line cited.",
+          "properties": {
+            "kind": {
+              "const": "past_end",
+              "type": "string"
+            },
+            "line": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "lines": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "path",
+            "line",
+            "lines"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The log holds no event of the number; `last` is its last.",
+          "properties": {
+            "event": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "no_event",
+              "type": "string"
+            },
+            "last": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "event",
+            "last"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The log holds no record of the id.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "no_id",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "No stored piece of evidence begins with the hex given.",
+          "properties": {
+            "kind": {
+              "const": "no_evidence",
+              "type": "string"
+            },
+            "start": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "start"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "More than one does.",
+          "properties": {
+            "kind": {
+              "const": "many_evidence",
+              "type": "string"
+            },
+            "matches": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "start": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "start",
+            "matches"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "ModelShare": {
       "description": "One model's share of a phase's spend.",
       "properties": {
@@ -7351,6 +7529,50 @@
           },
           "required": [
             "thin_explanation"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A case a seat writes for the person lists no fact it rests on,\nchecked or not, and does not say why it rests on none; or it says\nit rests on none and gives no reason.",
+          "properties": {
+            "no_facts_listed": {
+              "$ref": "#/$defs/DecisionId"
+            }
+          },
+          "required": [
+            "no_facts_listed"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "What the check of a case's `fact`th `--fact`, from 1, cites is\nnot where it says.",
+          "properties": {
+            "fact_not_found": {
+              "properties": {
+                "decision": {
+                  "$ref": "#/$defs/DecisionId"
+                },
+                "fact": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "missing": {
+                  "$ref": "#/$defs/Missing2"
+                }
+              },
+              "required": [
+                "decision",
+                "fact",
+                "missing"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "fact_not_found"
           ],
           "type": "object"
         },
@@ -11826,7 +12048,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "The full case for an open decision. The text part carries\n`summary`, `why`, and `option.{n}.pro.{k}` and `option.{n}.con.{k}`\nfor the counts given here, one entry per option.",
+          "description": "The full case for an open decision. The text part carries\n`summary`, `why`, and `option.{n}.pro.{k}` and `option.{n}.con.{k}`\nfor the counts given here, one entry per option. It carries\n`fact.{k}` and `fact.{k}.how` for each of `facts`, which says\nwhether the fact was checked (`how` then cites the check) or not\n(`how` then says why); and with `no_facts`, `no_facts`, why the\ncase lists none. Both are left out when empty, as on events\nwritten before they existed, which keep their hash.",
           "properties": {
             "by": {
               "$ref": "#/$defs/Actor"
@@ -11845,6 +12067,15 @@
             "event": {
               "const": "decision_explained",
               "type": "string"
+            },
+            "facts": {
+              "items": {
+                "$ref": "#/$defs/Checked"
+              },
+              "type": "array"
+            },
+            "no_facts": {
+              "type": "boolean"
             },
             "pros": {
               "items": {

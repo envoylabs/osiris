@@ -101,7 +101,11 @@ impl ReaderPoint {
     /// The point, as the skill's checklist states it.
     pub fn said(self) -> &'static str {
         match self {
-            Self::FactsChecked => "Every fact in the case was checked, and the case says where.",
+            Self::FactsChecked => {
+                "Every fact in the case was checked, and the case says where: each is in the \
+                 list of facts under the summary, with a check that bears it out, and none is \
+                 marked not checked that its raiser could have checked."
+            }
             Self::AnsweredAlone => {
                 "The question can be answered by someone who has read nothing else."
             }

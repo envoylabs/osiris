@@ -7,6 +7,7 @@
 
 use ris_core::command::{Choice, Command, Tag, apply, seal};
 use ris_core::event::{Event, Salt};
+use ris_core::fact::{Check, Fact, Facts};
 use ris_core::ids::{ActionId, Actor, AgentName, DecisionId, EvidenceId, Hash, ItemId};
 use ris_core::primitives::{DecisionClass, MessageKind, ReviewKind};
 use ris_core::state::State;
@@ -237,7 +238,8 @@ pub(crate) fn raise(
 
 /// `ris decision explain D-<decision>` by `by`, for a decision of two
 /// options: a summary that says what happens today, a point for the
-/// first option and one against the second.
+/// first option and one against the second, and the facts it rests on,
+/// one checked against the decision itself and one not checked.
 pub(crate) fn explain(decision: u32, by: Actor) -> Command {
     Command::Explain {
         decision: DecisionId(decision),
@@ -246,7 +248,24 @@ pub(crate) fn explain(decision: u32, by: Actor) -> Command {
         pros: vec![(0, text("nothing changes for the person"))],
         cons: vec![(1, text("a merge may land unseen"))],
         why: text("the first is what the person knows"),
+        facts: facts(decision),
     }
+}
+
+/// The facts [`explain`] gives D-<decision>'s case.
+pub(crate) fn facts(decision: u32) -> Facts {
+    Facts::Listed(vec![
+        Fact {
+            fact: text("the decision asks whether the merge goes on"),
+            how: text(&DecisionId(decision).to_string()),
+            check: Check::Decision(DecisionId(decision)),
+        },
+        Fact {
+            fact: text("no seat has asked for it"),
+            how: text("the messages of other projects are not read here"),
+            check: Check::Unchecked,
+        },
+    ])
 }
 
 /// The person's `ris decision send-back D-<decision> --reason

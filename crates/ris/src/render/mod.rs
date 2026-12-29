@@ -50,6 +50,7 @@ use std::collections::BTreeMap;
 
 use itertools::Itertools;
 use ris_core::event::key::{self, Side};
+use ris_core::fact::Checked;
 use ris_core::ids::{Actor, AgentName, DecisionId, ItemId, PhaseId};
 use ris_core::primitives::{
     Action, ActionState, Blocker, Decision, DecisionClass, DecisionState, FollowUp, Item,
@@ -848,8 +849,12 @@ pub fn eli5_case(l: &Loaded, d: &Decision, styling: Styling) -> (String, schema:
         _ => String::new(),
     };
     let s = format!(
-        "{head}\n{}\n{options_text}\nwhy {}: {}\nexplained by {}\n{taken}",
-        explanation.summary, d.recommended, explanation.why, explanation.by
+        "{head}\n{}\n{}{options_text}\nwhy {}: {}\nexplained by {}\n{taken}",
+        explanation.summary,
+        fact_lines(explanation),
+        d.recommended,
+        explanation.why,
+        explanation.by
     );
     (s, case)
 }
@@ -875,7 +880,38 @@ pub fn case(l: &Loaded, d: &Decision) -> schema::Case {
                 })
                 .collect(),
             why: l.text(e.at, "why").to_owned(),
+            facts: e
+                .facts
+                .iter()
+                .enumerate()
+                .map(|(k, checked)| schema::CaseFact {
+                    fact: l.text(e.at, &key::fact(k)).to_owned(),
+                    checked: *checked == Checked::Checked,
+                    how: l.text(e.at, &key::fact_how(k)).to_owned(),
+                })
+                .collect(),
+            no_facts: e.no_facts.then(|| l.text(e.at, key::NO_FACTS).to_owned()),
         }),
+    }
+}
+
+/// The lines of `ris eli5` that list the facts a case rests on, under its
+/// summary: each checked one with its check, each one not checked marked
+/// so, with why; or why it rests on none. Nothing for a case written
+/// before facts were listed.
+fn fact_lines(e: &schema::Explanation) -> String {
+    let listed: String = e
+        .facts
+        .iter()
+        .map(|f| match f.checked {
+            true => format!("  - {} (checked: {})\n", f.fact, f.how),
+            false => format!("  - {} (not checked: {})\n", f.fact, f.how),
+        })
+        .collect();
+    match (&e.no_facts, listed.is_empty()) {
+        (Some(why), _) => format!("\nfacts it rests on: none listed; {why}\n"),
+        (None, true) => String::new(),
+        (None, false) => format!("\nfacts it rests on:\n{listed}"),
     }
 }
 

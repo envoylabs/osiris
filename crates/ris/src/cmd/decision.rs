@@ -9,6 +9,7 @@ use ris_core::Refusal;
 use ris_core::command::{Choice, Command, Verdict};
 use ris_core::event::Structure;
 use ris_core::event::key::{self, Side};
+use ris_core::fact::{Check, Fact, Facts};
 use ris_core::ids::{Actor, DecisionId, ItemId};
 use ris_core::primitives::{DecisionClass, FollowUp};
 use ris_core::standard::{Fault, ReaderPoint};
@@ -43,6 +44,7 @@ pub(crate) fn explain(p: &Project, actor: &Actor, e: &DecisionExplain) -> Result
         pros: case.pros,
         cons: case.cons,
         why: case.why,
+        facts: case.facts,
     })?;
     Ok(Output::of(
         format!(
@@ -62,6 +64,7 @@ struct Case {
     pros: Vec<(usize, Text)>,
     cons: Vec<(usize, Text)>,
     why: Text,
+    facts: Facts,
 }
 
 fn case(p: &Project, c: &DecisionCase) -> Result<Case, CliError> {
@@ -70,7 +73,83 @@ fn case(p: &Project, c: &DecisionCase) -> Result<Case, CliError> {
         pros: points(p, Side::Pro, &c.pros)?,
         cons: points(p, Side::Con, &c.cons)?,
         why: p.text("why", &c.reason)?,
+        facts: facts(p, c)?,
     })
+}
+
+/// The facts a case gives, as typed: each `--fact`, its check looked up
+/// where the log does not hold what it cites, then each `--unchecked`;
+/// or `--no-facts` and why.
+fn facts(p: &Project, c: &DecisionCase) -> Result<Facts, CliError> {
+    if let Some(why) = &c.no_facts {
+        return Ok(Facts::NoneBecause(p.text(key::NO_FACTS, why)?));
+    }
+    let branch = match c.facts.is_empty() {
+        true => None,
+        false => ris::status::landing_branch(p, &p.load()?).ok(),
+    };
+    let lines = |path: &str| {
+        let branch = branch.as_deref()?;
+        let blob = format!("{branch}:{path}");
+        ris::git::git_bytes(&p.root, &["cat-file", "blob", &blob])
+            .ok()
+            .map(|bytes| lines_in(&bytes))
+    };
+    let matches = |start: &str| match p.evidence.find(start) {
+        Ok(ris::evidence::Found::One(..) | ris::evidence::Found::Changed(_)) => 1,
+        Ok(ris::evidence::Found::Many(n)) => n,
+        Ok(ris::evidence::Found::None) | Err(_) => 0,
+    };
+    let checked = c.facts.iter().map(|raw| {
+        let (fact, how) = fact_parts(raw, "fact", "check")?;
+        let check = ris_core::fact::check(how, lines, matches).ok_or_else(|| {
+            CliError::Other(format!(
+                "the check in --fact \"{raw}\" is none ris reads: give `path:line`, \
+                 `event <n>`, an id such as `I-7` or `E-` and eight characters of its hash, \
+                 or `ran <command>`, or give the fact with --unchecked \"<the fact> | <why not>\""
+            ))
+        })?;
+        Ok((fact, how, check))
+    });
+    let unchecked = c.unchecked.iter().map(|raw| {
+        let (fact, why) = fact_parts(raw, "unchecked", "why not")?;
+        Ok((fact, why, Check::Unchecked))
+    });
+    let listed = checked
+        .chain(unchecked)
+        .collect::<Result<Vec<_>, CliError>>()?
+        .into_iter()
+        .enumerate()
+        .map(|(k, (fact, how, check))| {
+            Ok(Fact {
+                fact: p.text(&key::fact(k), fact)?,
+                how: p.text(&key::fact_how(k), how)?,
+                check,
+            })
+        })
+        .collect::<Result<Vec<_>, CliError>>()?;
+    Ok(Facts::Listed(listed))
+}
+
+/// A fact as typed to `--<flag>`, "<the fact> | <second>", split at its
+/// first bar, each part trimmed and neither empty.
+fn fact_parts<'a>(raw: &'a str, flag: &str, second: &str) -> Result<(&'a str, &'a str), CliError> {
+    raw.split_once('|')
+        .map(|(fact, rest)| (fact.trim(), rest.trim()))
+        .filter(|(fact, rest)| !fact.is_empty() && !rest.is_empty())
+        .ok_or_else(|| {
+            CliError::Other(format!(
+                "--{flag} takes \"<the fact> | <{second}>\", as in --{flag} \
+                 \"the item asks for a new flag | I-7\""
+            ))
+        })
+}
+
+/// How many lines `bytes` holds: a last line with no newline after it
+/// counts as one.
+pub(crate) fn lines_in(bytes: &[u8]) -> usize {
+    let ended = bytes.iter().filter(|b| **b == b'\n').count();
+    ended + usize::from(bytes.last().is_some_and(|b| *b != b'\n'))
 }
 
 /// A decision's question and options as typed, their text checked.
@@ -124,6 +203,7 @@ pub(crate) fn rewrite(p: &Project, actor: &Actor, r: &DecisionRewrite) -> Result
         pros: case.pros,
         cons: case.cons,
         why: case.why,
+        facts: case.facts,
     })?;
     Ok(Output::of(
         format!(

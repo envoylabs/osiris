@@ -1150,6 +1150,22 @@ struct DecisionCase {
     /// Why the recommended option is the recommendation.
     #[arg(long)]
     reason: String,
+    /// A fact the case rests on and how it was checked, as "<the fact> |
+    /// <check>", the check one of: a line of the code as `path:line`, on
+    /// the branch merges land on; `event <n>`, an event of the log; an
+    /// id (`I-7`, `D-4`, `M-12`, or `E-` and at least eight characters
+    /// of a hash); or `ran <command>`. ris looks up what the check cites
+    /// and refuses one it cannot find. Repeatable.
+    #[arg(long = "fact", value_name = "FACT | CHECK")]
+    facts: Vec<String>,
+    /// A fact the case rests on that could not be checked, as "<the
+    /// fact> | <why not>". `ris eli5` marks it. Repeatable.
+    #[arg(long = "unchecked", value_name = "FACT | WHY")]
+    unchecked: Vec<String>,
+    /// The case rests on no fact, and why. A case a seat writes gives
+    /// this, or at least one --fact or --unchecked.
+    #[arg(long = "no-facts", value_name = "WHY", conflicts_with_all = ["facts", "unchecked"])]
+    no_facts: Option<String>,
 }
 
 #[derive(Args)]

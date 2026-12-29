@@ -240,7 +240,8 @@ fn decisions() -> Value {
                 {"option": 0, "text": "this way", "pros": ["short"], "cons": []},
                 {"option": 1, "text": "that way", "pros": [], "cons": ["long"]}
             ],
-            "why": "It is short."
+            "why": "It is short.",
+            "facts": [{"fact": "the item asks for it", "checked": true, "how": "I-6"}]
         }),
     );
     let d2 = set(
@@ -1985,7 +1986,9 @@ fn decisions_with_waiting() -> Value {
                 {"option": 0, "text": "this way", "pros": ["short"], "cons": []},
                 {"option": 1, "text": "that way", "pros": ["lasts"], "cons": ["long"]}
             ],
-            "why": "It lasts."
+            "why": "It lasts.",
+            "facts": [],
+            "no_facts": "it asks a preference"
         }),
     );
     let with = set(

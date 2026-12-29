@@ -666,12 +666,21 @@ pub enum Structure {
     },
     /// The full case for an open decision. The text part carries
     /// `summary`, `why`, and `option.{n}.pro.{k}` and `option.{n}.con.{k}`
-    /// for the counts given here, one entry per option.
+    /// for the counts given here, one entry per option. It carries
+    /// `fact.{k}` and `fact.{k}.how` for each of `facts`, which says
+    /// whether the fact was checked (`how` then cites the check) or not
+    /// (`how` then says why); and with `no_facts`, `no_facts`, why the
+    /// case lists none. Both are left out when empty, as on events
+    /// written before they existed, which keep their hash.
     DecisionExplained {
         decision: DecisionId,
         by: Actor,
         pros: Vec<usize>,
         cons: Vec<usize>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        facts: Vec<crate::fact::Checked>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        no_facts: bool,
     },
     /// An auditor read an open decision, as worded and with the case it
     /// then had, against the points of the standard that only a reader

@@ -513,6 +513,7 @@ fn a_decision_sent_back_is_its_raisers_work_and_leaves_the_persons_queue() {
             pros: vec![(0, text(&p, "pro", "nothing changes"))],
             cons: vec![(1, text(&p, "con", "a reader changes"))],
             why: text(&p, "why", "a phase's log is read alone"),
+            facts: ris_core::fact::Facts::NoneBecause(text(&p, "no_facts", "it asks a preference")),
         },
     );
     let l = p.load().unwrap();

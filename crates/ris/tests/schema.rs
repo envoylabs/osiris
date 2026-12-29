@@ -275,6 +275,10 @@ fn every_command_s_real_output_fits_the_committed_schema() {
             "1: fast",
             "--reason",
             "Speed matters here",
+            "--fact",
+            "the decision asks it | D-2",
+            "--unchecked",
+            "a native build is slow | no build is run here",
         ],
     );
     // Read by the auditor, who fails it on one point of the checklist.
@@ -324,6 +328,8 @@ fn every_command_s_real_output_fits_the_committed_schema() {
             "1: fast",
             "--reason",
             "Speed matters here",
+            "--no-facts",
+            "it asks which the person prefers",
         ],
     );
     let taken = r.ok(

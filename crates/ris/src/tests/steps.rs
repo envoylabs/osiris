@@ -80,6 +80,7 @@ fn a_decision_sent_back_is_unsticking_and_answered_as_written_again() {
             pros: vec![(0, t("short")), (1, t("long"))],
             cons: vec![],
             why: t("short"),
+            facts: ris_core::fact::Facts::NoneBecause(t("it asks a preference")),
         },
         decide(1, Choice::Option(0)),
     ]);

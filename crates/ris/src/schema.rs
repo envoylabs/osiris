@@ -344,6 +344,23 @@ pub struct Explanation {
     pub options: Vec<ExplainedOption>,
     /// Why the recommendation is the recommendation.
     pub why: String,
+    /// The facts the case rests on, those checked first; empty for a
+    /// case that lists none.
+    pub facts: Vec<CaseFact>,
+    /// Why the case rests on no fact, where it says so.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_facts: Option<String>,
+}
+
+/// A fact a decision's case rests on.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct CaseFact {
+    pub fact: String,
+    /// Whether it was checked.
+    pub checked: bool,
+    /// How it was checked, as cited (`path:line`, `event <n>`, an id, or
+    /// `ran <command>`); for one not checked, why not.
+    pub how: String,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]

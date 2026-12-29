@@ -32,6 +32,17 @@ Before writing anything:
 - A fact you cannot check is not written as a fact. Where what would
   check it is out of your reach, that is a setup fault
   (`ris seat fault`), not a decision; build nothing on it.
+- Give each fact to `ris decision explain` (or `ris decision rewrite`)
+  with how you checked it: `--fact "the fact | check"`, once for each,
+  the check a line of the code as `path:line`, an event of the log as
+  `event <n>`, an id (`I-7`, `D-4`, `M-12`, or `E-` and at least eight
+  characters of its hash) or `ran <command>` for a command you ran.
+  `ris` looks up what each check cites, a line on the branch merges
+  land on, and refuses the case where it is not there. A fact the case
+  needs that you could not check goes in as `--unchecked "the fact |
+  why not"`, and `ris eli5` marks it for the person. A case that rests
+  on no fact says why, with `--no-facts "why"`. A case with none of the
+  three is refused.
 - Ask one thing. Where you find two questions, they are two decisions,
   each raised by itself.
 
@@ -123,7 +134,10 @@ no abbreviation that ends in a full stop.
 These pass a program and still fail the person; only a reader checks
 them:
 
-- Every fact in the case was checked, and the case says where.
+- Every fact in the case was checked, and the case says where: each is
+  in the list of facts under the summary, with a check that bears it
+  out, and none is marked not checked that its raiser could have
+  checked.
 - The question can be answered by someone who has read nothing else.
 - Each option says what the person will see happen, and which one is
   what happens today.

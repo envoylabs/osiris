@@ -4,6 +4,7 @@
 //! the shell's (`cmd::decision`).
 
 use ris_core::command::Command;
+use ris_core::fact::{Check, Fact, Facts};
 use ris_core::ids::{Actor, DecisionId};
 use ris_core::primitives::DecisionClass;
 
@@ -43,8 +44,74 @@ fn explained() -> Loaded {
             ]),
             cons: points(&[(0, "one writer at a time"), (1, "a native build")]),
             why: text("Nothing to install, and one file to back up"),
+            facts: Facts::Listed(vec![
+                Fact {
+                    fact: text("the log is one file today"),
+                    how: text("event 1"),
+                    check: Check::Event(1),
+                },
+                Fact {
+                    fact: text("rocksdb needs a native build"),
+                    how: text("its build is not run here"),
+                    check: Check::Unchecked,
+                },
+            ]),
         }],
     )
+}
+
+/// D-1 explained by heron as [`explained`] does, saying why it rests on
+/// no fact.
+fn explained_on_none() -> Loaded {
+    after(
+        raised(),
+        [Command::Explain {
+            decision: DecisionId(1),
+            by: agent("heron"),
+            summary: text("Where the log lives today"),
+            pros: vec![(0, text("one file"))],
+            cons: vec![(1, text("a native build"))],
+            why: text("one file to back up"),
+            facts: Facts::NoneBecause(text("it asks which the person prefers")),
+        }],
+    )
+}
+
+#[test]
+fn eli5_lists_the_facts_under_the_summary_and_marks_those_not_checked() {
+    let out = case(&explained());
+    let want = "Where the log lives today\n\
+                \n\
+                facts it rests on:\n  \
+                - the log is one file today (checked: event 1)\n  \
+                - rocksdb needs a native build (not checked: its build is not run here)\n\
+                \n\
+                0: sqlite";
+    assert!(out.text.contains(want), "{}", out.text);
+    assert_eq!(
+        out.json["explanation"]["facts"],
+        serde_json::json!([
+            {"fact": "the log is one file today", "checked": true, "how": "event 1"},
+            {"fact": "rocksdb needs a native build", "checked": false,
+             "how": "its build is not run here"},
+        ])
+    );
+    assert!(out.json["explanation"].get("no_facts").is_none());
+
+    let none = case(&explained_on_none());
+    assert!(
+        none.text.contains(
+            "Where the log lives today\n\nfacts it rests on: none listed; \
+             it asks which the person prefers\n\n0: sqlite"
+        ),
+        "{}",
+        none.text
+    );
+    assert_eq!(
+        none.json["explanation"]["no_facts"],
+        "it asks which the person prefers"
+    );
+    assert_eq!(none.json["explanation"]["facts"], serde_json::json!([]));
 }
 
 /// `ris eli5 D-1` in `l`.

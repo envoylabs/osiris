@@ -810,6 +810,28 @@ is `plugins and MCP servers: not listed in this tool's output`.
   that exits other than zero is the error `other`, whose message holds
   what it printed; an auditor or an advisor that specifies a tool not
   declared `reads_only` is the error `role_forbids`.
+- `ris eli5 D-n` gives `decision` and `explanation`, null before a case
+  is attached; an explanation carries `facts`, the facts the case rests
+  on as `ris decision explain` or `ris decision rewrite` gave them, the
+  checked ones first, each `{"fact", "checked", "how"}`, `how` being the
+  check as cited or, for one not checked, why not; and `no_facts`, why
+  the case rests on none, left out where it does not say so. A case
+  attached before facts were listed has `facts` empty and no
+  `no_facts`. The case's event, `decision_explained`, carries `facts`,
+  `checked` or `unchecked` for each, its text part `fact.<k>` and
+  `fact.<k>.how`, and `no_facts`, true where the case says why it rests
+  on none, its text part then carrying `no_facts`; both keys are left
+  out when empty or false. Each `--fact`'s check is looked up, and the
+  case refused with `{"fact_not_found": {"decision", "fact", "missing"}}`
+  where what it cites is not there: `fact` is the `--fact`'s place
+  among them, from 1, and `missing` one of `{"kind": "no_file",
+  "path"}`, `{"kind": "past_end", "path", "line", "lines"}`, `{"kind":
+  "no_event", "event", "last"}`, `{"kind": "no_id", "id"}`,
+  `{"kind": "no_evidence", "start"}` and `{"kind": "many_evidence",
+  "start", "matches"}`. A case a seat attaches with no `--fact`, no
+  `--unchecked` and no `--no-facts`, or with `--no-facts` and an empty
+  reason, is refused with `{"no_facts_listed": "D-n"}`; the person's
+  own case may list none.
 - `ris decide` with no decision: `queue`, the open substantive
   decisions oldest first, whatever phase raised them, each entry the
   `data` that `ris eli5 D-n` gives (`decision`, and `explanation` or
