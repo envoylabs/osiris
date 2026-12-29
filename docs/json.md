@@ -94,7 +94,9 @@ is `plugins and MCP servers: not listed in this tool's output`.
   neither retired nor superseded, is already for is refused with
   `{"finding_has_item": {"message": "M-n", "item": "I-n"}}`, unless it
   gives `--further`, which writes `"further": true` on the event (left
-  out when false), so that such items can be counted.
+  out when false), so that such items can be counted. Where no such
+  item is for a finding the goal cites, `--further` is not needed: the
+  add is applied and writes no `further`.
 - `ris item changed <path>:<line>`: `path`, `line`, `commit`, the
   commit `git blame` gives for the line in the current checkout (null
   where it is not committed yet), and `item`, the item the log records

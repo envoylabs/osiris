@@ -3080,6 +3080,32 @@ fn a_second_item_for_a_finding_is_refused_unless_meant_as_a_further_one() {
     assert_eq!(State::fold(&h.log).unwrap(), h.state);
 }
 
+/// An add given `further` where no other item is for a finding it cites,
+/// or where it cites no finding, needed no flag: it is applied, and its
+/// event records no further item.
+#[test]
+fn a_further_item_is_recorded_only_where_another_item_is_for_the_finding() {
+    let h = findings_sent();
+    let alone = h.must(add_for("Fix what M-3 found.", Rework::Unstated, true));
+    assert!(matches!(
+        last_added(&alone),
+        Structure::ItemAdded {
+            further: false,
+            findings,
+            ..
+        } if *findings == vec![MessageId(3)]
+    ));
+    let none = h.must(add_for("Tidy the docs.", Rework::Unstated, true));
+    assert!(matches!(
+        last_added(&none),
+        Structure::ItemAdded {
+            further: false,
+            findings,
+            ..
+        } if findings.is_empty()
+    ));
+}
+
 /// An item retired, or superseded, is set aside by the work: the
 /// finding it was for may have a new item.
 #[test]

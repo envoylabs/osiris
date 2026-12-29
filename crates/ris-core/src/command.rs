@@ -1733,7 +1733,8 @@ enum Findings {
     /// It is for them: refused where another item already is for one.
     For,
     /// It is for them, and meant as a further item for any that another
-    /// item is already for.
+    /// item is already for; it is recorded as one only where another item
+    /// is.
     Further,
     /// It cites them only as what it was read against or as an example,
     /// and is for none of them.
@@ -1786,8 +1787,12 @@ fn item_add(
         Findings::Cited => Vec::new(),
         Findings::For | Findings::Further => findings_cited(state, goal),
     };
+    // An item already for a cited finding refuses a plain add, and is
+    // what makes an add given --further a further item: without one the
+    // flag was not needed, and the event does not record it.
+    let has_item = finding_with_item(state, &found);
     if findings == Findings::For
-        && let Some((message, item)) = finding_with_item(state, &found)
+        && let Some((message, item)) = has_item
     {
         return Err(Refusal::FindingHasItem { message, item });
     }
@@ -1803,7 +1808,7 @@ fn item_add(
         reworks: reworks.item(),
         by: Some(by.clone()),
         findings: found,
-        further: findings == Findings::Further,
+        further: findings == Findings::Further && has_item.is_some(),
     })
     .with("goal", goal);
     let scoped = (to != open).then(|| {
