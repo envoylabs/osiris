@@ -63,7 +63,7 @@ pub struct ToolConfig {
     /// held to ([`Held`], [`differing`]), so a change to one runs through
     /// `ris tool` once it is reviewed and merged, and not before. `ris` does not
     /// read the command to find them: a file the command runs and this
-    /// line does not name is not checked.
+    /// line does not list is not checked.
     #[serde(default)]
     pub runs: Vec<String>,
 }
@@ -87,10 +87,14 @@ impl ToolsConfig {
 # # What the tool is for, in one line, as `ris tool` lists it.
 # about = \"says what the example does\"
 # # The files of the repository the command runs: a seat is refused the
-# # tool while its worktree holds one other than the branch merges land on.
+# # tool while one, where the seat runs it, differs from the branch the
+# # seat is held to (for a seat that writes, the one merges land on; for
+# # an auditor or an advisor, the one the main checkout is on). A file
+# # the command runs that is not listed here is not checked.
 # runs = [\"tools/example.sh\"]
 # # true only where the tool changes no file at all, a build directory
-# # included: only such a tool runs for an auditor or an advisor.
+# # included, and runs nothing that might (a tool that builds is not
+# # one): only such a tool runs for an auditor or an advisor.
 # reads_only = false
 ";
 
