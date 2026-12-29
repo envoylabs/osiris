@@ -751,6 +751,10 @@ impl Project {
         fs::create_dir_all(&dir)?;
         fs::write(dir.join(CONFIG_FILE), Config::TEMPLATE)?;
         fs::write(dir.join(CHECKS_FILE), ChecksConfig::TEMPLATE)?;
+        fs::write(
+            dir.join(crate::tools::FILE),
+            crate::tools::ToolsConfig::TEMPLATE,
+        )?;
         crate::rules_file::init(root, local)?;
         if local {
             if crate::git::is_repository(root) {

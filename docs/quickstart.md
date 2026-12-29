@@ -453,7 +453,10 @@ exits other than zero fails with what it printed. It runs as a child of
 the `ris` the seat ran, so inside the seat's sandbox. Every role may
 list the tools; a lead and a builder may run any, and an auditor and an
 advisor only one marked `reads_only`. Nothing is built in: a project
-with no tools file has no tools. Keep the command a program or a script
+with no tools file has no tools. `ris init` writes the file with a
+comment on what a tool is and one example entry, commented out, so a
+new project declares none until you take the comment marks off an
+entry. Keep the command a program or a script
 in the repository, so that it is reviewed and merged like any other
 change. The command runs the worktree's copy of what it runs, so `ris`
 refuses a seat the tool while a file listed in `runs` differs in its

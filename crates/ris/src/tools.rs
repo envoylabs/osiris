@@ -69,6 +69,31 @@ pub struct ToolConfig {
 }
 
 impl ToolsConfig {
+    /// The file `ris init` writes: what a tool is and who declares one,
+    /// and one example, commented out, so a new project declares none.
+    pub const TEMPLATE: &'static str = "\
+# Project tools: commands a seat runs with `ris tool <name> [arguments]`,
+# for work its allow list does not reach (timing a program, say).
+# Only the person declares a tool; a seat may not write this file, since
+# a seat that could declare a tool could run anything as one. Keep what a
+# tool runs in the repository as a program or a script, so that it is
+# reviewed and merged like any other change. With every entry commented
+# out, as below, the project has no tools.
+
+# [tools.example]
+# # The shell command, run in the caller's worktree with the arguments
+# # given after the tool's name.
+# command = \"sh tools/example.sh\"
+# # What the tool is for, in one line, as `ris tool` lists it.
+# about = \"says what the example does\"
+# # The files of the repository the command runs: a seat is refused the
+# # tool while its worktree holds one other than the branch merges land on.
+# runs = [\"tools/example.sh\"]
+# # true only where the tool changes no file at all, a build directory
+# # included: only such a tool runs for an auditor or an advisor.
+# reads_only = false
+";
+
     pub fn parse(text: &str) -> Result<Self, String> {
         toml::from_str(text).map_err(|e| format!("{FILE}: {e}"))
     }

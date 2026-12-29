@@ -44,6 +44,24 @@ fn init_preserves_and_renders_an_existing_project_source() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// `ris init` writes the starter tools file beside the checks file, in
+/// either layout, and the project it makes declares no tool, so `ris
+/// tool` lists none as for a project with no file.
+#[test]
+fn init_writes_the_starter_tools_file_declaring_no_tool() {
+    use ris::tools::{FILE, ToolsConfig};
+    for local in [false, true] {
+        let dir = own::dir(&format!("init-tools-{local}"));
+        init(&dir, local).unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.join(".osiris").join(FILE)).unwrap(),
+            ToolsConfig::TEMPLATE
+        );
+        assert_eq!(ToolsConfig::read(&dir).unwrap(), ToolsConfig::default());
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
+
 /// A seat's place holding its own worktree, as after a run ended in the
 /// middle of a rebase, or something that is no worktree of the
 /// repository, is refused, saying what to do and advising removing no

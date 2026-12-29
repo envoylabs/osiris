@@ -29,6 +29,37 @@ fn a_tool_is_a_command_and_a_line_and_reads_only_only_when_it_says_so() {
     assert_eq!(tools.tools["fix"].runs, ["tools/fix.sh"]);
 }
 
+/// The starter declares no tool, and its example, with one comment mark
+/// taken off each of its lines, is one tool with every line set.
+#[test]
+fn the_starter_declares_no_tool_and_its_example_is_one_tool() {
+    assert_eq!(
+        ToolsConfig::parse(ToolsConfig::TEMPLATE).unwrap(),
+        ToolsConfig::default()
+    );
+    let (_, example) = ToolsConfig::TEMPLATE
+        .split_once("\n# [tools.")
+        .expect("the starter holds an example");
+    let uncommented = format!("# [tools.{example}")
+        .lines()
+        .map(|line| line.strip_prefix("# ").unwrap_or(line))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let tools = ToolsConfig::parse(&uncommented).unwrap();
+    assert_eq!(
+        tools.tools.into_iter().collect::<Vec<_>>(),
+        [(
+            "example".to_owned(),
+            ToolConfig {
+                command: "sh tools/example.sh".to_owned(),
+                about: "says what the example does".to_owned(),
+                reads_only: false,
+                runs: vec!["tools/example.sh".to_owned()],
+            }
+        )]
+    );
+}
+
 #[test]
 fn a_file_a_tool_runs_differs_where_its_worktree_copy_is_not_the_landed_one() {
     let file = |path: &str, landed: Option<&str>, here: Option<&str>| RunFile {
