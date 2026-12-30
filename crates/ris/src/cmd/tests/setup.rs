@@ -62,6 +62,41 @@ fn init_writes_the_starter_tools_file_declaring_no_tool() {
     }
 }
 
+/// `ris init` writes the check of the project file in its directory and
+/// says which, and in a directory with no project file writes no check
+/// and says that.
+#[test]
+fn init_writes_the_check_that_fits_the_directory_and_says_which() {
+    use ris::config::ChecksConfig;
+    let checks = |dir: &std::path::Path| {
+        ChecksConfig::parse(&fs::read_to_string(dir.join(".osiris/checks.toml")).unwrap()).unwrap()
+    };
+
+    let go = own::dir("init-check-go");
+    fs::write(go.join("go.mod"), "module example\n").unwrap();
+    let out = init(&go, true).unwrap();
+    assert_eq!(checks(&go).checks["test"].command, "go test ./...");
+    assert!(
+        out.text.contains(
+            "check: wrote `test` in .osiris/checks.toml as `go test ./...`, since go.mod is in this directory"
+        ),
+        "{}",
+        out.text
+    );
+    fs::remove_dir_all(go).unwrap();
+
+    let empty = own::dir("init-check-none");
+    let out = init(&empty, true).unwrap();
+    assert!(checks(&empty).checks.is_empty());
+    assert!(
+        out.text
+            .contains("check: wrote none in .osiris/checks.toml: no Cargo.toml,"),
+        "{}",
+        out.text
+    );
+    fs::remove_dir_all(empty).unwrap();
+}
+
 /// A seat's place holding its own worktree, as after a run ended in the
 /// middle of a rebase, or something that is no worktree of the
 /// repository, is refused, saying what to do and advising removing no

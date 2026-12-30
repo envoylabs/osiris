@@ -390,6 +390,28 @@ command = "cargo test --workspace --test '*'"
 when = "after-merge"
 ```
 
+`ris init` starts the file from the project file it finds in the
+directory it runs in, and says in what it prints which check it wrote
+and from which file:
+
+| project file   | the check `test` it writes |
+| -------------- | -------------------------- |
+| `Cargo.toml`   | `cargo test --workspace`   |
+| `package.json` | `npm test`, which needs a `test` script under `scripts` |
+| `go.mod`       | `go test ./...`            |
+| `deps.edn`     | `clj -X:test`, which needs a `:test` alias that runs a test runner |
+| `project.clj`  | `lein test`                |
+
+Where none of these files is there, or more than one is, it writes no
+check, says so, and leaves a commented example in the file: nothing
+says which tool such a project is built with, and ris does not choose.
+An item takes its checks when it is added, so with no check declared
+an item is held to none and is done only on attached evidence (`ris
+done --evidence <file>`): add the project's own before the first item
+is added. The check written is a starting point. To change it, edit
+the `command` line in `.osiris/checks.toml`, or add a
+`[checks.<name>]` table with a `command` for each further check.
+
 `ris done` and `ris merge` run every check with no `when` line, as a
 checks file that sets none has them all run. A check with `when =
 "after-merge"` is left out of both, which say so in their output, and

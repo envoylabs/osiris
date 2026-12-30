@@ -17,7 +17,7 @@ use super::{Round, after_looks, ended_said, last_look, owned_said, rounds, start
 /// left for a supervisor to do until a seat is brought up.
 fn project(name: &str) -> PathBuf {
     let dir = crate::cmd::own::dir(&format!("supervise-last-{name}"));
-    Project::init(&dir, false).unwrap();
+    Project::init(&dir, false, &ris::starter_check::Starter::NoProjectFile).unwrap();
     std::fs::write(
         dir.join(".osiris/config.toml"),
         "denylist = [\"example client\"]\ndocs_item = false\n\

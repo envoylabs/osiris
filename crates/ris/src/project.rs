@@ -20,6 +20,7 @@ use ris_store_sqlite::SqliteStore;
 
 use crate::config::{CHECKS_FILE, CONFIG_FILE, ChecksConfig, Config};
 use crate::evidence::EvidenceStore;
+use crate::starter_check::{self, Starter};
 
 /// The directory name.
 pub const DIR: &str = ".osiris";
@@ -766,15 +767,16 @@ impl Project {
     /// Create `.osiris/` in `root` from the templates.
     /// Create `.osiris/`. With `local`, nothing tracked changes: the
     /// rules go inside `.osiris/`, and the ignore lines go in git's
-    /// local exclude file, which is never committed.
-    pub fn init(root: &Path, local: bool) -> Result<Self, CliError> {
+    /// local exclude file, which is never committed. The checks file is
+    /// the one for `starter`.
+    pub fn init(root: &Path, local: bool, starter: &Starter) -> Result<Self, CliError> {
         let dir = root.join(DIR);
         if dir.exists() {
             return Err(CliError::AlreadyAProject(dir));
         }
         fs::create_dir_all(&dir)?;
         fs::write(dir.join(CONFIG_FILE), Config::TEMPLATE)?;
-        fs::write(dir.join(CHECKS_FILE), ChecksConfig::TEMPLATE)?;
+        fs::write(dir.join(CHECKS_FILE), starter_check::checks_file(starter))?;
         fs::write(
             dir.join(crate::tools::FILE),
             crate::tools::ToolsConfig::TEMPLATE,

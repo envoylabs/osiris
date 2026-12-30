@@ -3442,8 +3442,26 @@
     "Init": {
       "description": "`ris init`.",
       "properties": {
+        "check": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InitCheck"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The starter check written to the checks file, or `null` where\nnone was: `project_files` then says why."
+        },
         "local": {
           "type": "boolean"
+        },
+        "project_files": {
+          "description": "The project files found in `root` that a starter check is chosen\nfrom. One gives `check`; none, or more than one, gives no check.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "root": {
           "type": "string"
@@ -3451,7 +3469,31 @@
       },
       "required": [
         "root",
-        "local"
+        "local",
+        "check",
+        "project_files"
+      ],
+      "type": "object"
+    },
+    "InitCheck": {
+      "description": "The starter check `ris init` wrote.",
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "from": {
+          "description": "The project file it was chosen from.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The name it is declared under in the checks file.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "command",
+        "from"
       ],
       "type": "object"
     },

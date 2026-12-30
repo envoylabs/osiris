@@ -9,27 +9,16 @@ use ris::schema;
 
 use super::git::{branch_exists, git};
 
-/// `ris init`: create `.osiris/` in `cwd`, and say what to set next.
+/// `ris init`: create `.osiris/` in `cwd` with the starter check that
+/// fits the project files there, and say which was written and what to
+/// set next.
 pub(crate) fn init(cwd: &Path, local: bool) -> Result<Output, CliError> {
-    let p = Project::init(cwd, local)?;
-    let text = if local {
-        "initialised .osiris with the rules inside it; nothing tracked changed\n  \
-         (.osiris/ and CLAUDE.local.md are excluded in .git/info/exclude;\n   \
-         CLAUDE.local.md imports .osiris/OSIRIS.md unless it already existed)\n  \
-         next: set the denylist and seats in .osiris/config.toml and checks in .osiris/checks.toml,\n        \
-         then `ris phase open <goal>`"
-    } else {
-        "initialised .osiris and wrote OSIRIS.md (the agents' rules)\n  \
-         next: point your agents' rules file at OSIRIS.md (for example `@OSIRIS.md` in CLAUDE.md),\n        \
-         set the denylist and seats in .osiris/config.toml and checks in .osiris/checks.toml,\n        \
-         then `ris phase open <goal>`"
-    };
-    Ok(Output::of(
-        text,
-        &schema::Init {
-            root: p.root.to_string_lossy().into_owned(),
-            local,
-        },
+    let starter = ris::starter_check::at_root(cwd);
+    let p = Project::init(cwd, local, &starter)?;
+    Ok(ris::render::init(
+        &p.root.to_string_lossy(),
+        local,
+        &starter,
     ))
 }
 

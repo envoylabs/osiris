@@ -21,6 +21,7 @@ pub mod depend;
 mod growth;
 pub mod help;
 pub mod ids;
+mod init;
 pub mod item_calls;
 pub mod leap;
 pub mod merge_line;
@@ -39,6 +40,7 @@ mod work;
 
 pub use backlog::backlog;
 pub use decisions::decisions;
+pub use init::init;
 pub use progress::{GOAL_START, PROGRESS_EVENTS, failed_runs, progress, progress_page};
 pub use records::record;
 pub use report::{Tally, report, report_data, tally};

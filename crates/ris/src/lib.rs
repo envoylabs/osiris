@@ -68,6 +68,7 @@ pub mod shell;
 pub mod skills;
 pub mod spot;
 pub mod standard;
+pub mod starter_check;
 pub mod status;
 pub mod steps;
 pub mod style;

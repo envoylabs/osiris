@@ -18,8 +18,6 @@ fn the_templates_parse() {
         .expect("the template's example, uncommented, parses");
     assert_eq!(install.artifact, "target/release/ris");
     assert_eq!(on.agents.len(), 2, "the seats below stay seats");
-    let k = ChecksConfig::parse(ChecksConfig::TEMPLATE).unwrap();
-    assert_eq!(k.checks["test"].command, "cargo test --workspace");
 }
 
 #[test]
@@ -69,7 +67,7 @@ fn a_check_runs_after_merges_only_where_its_when_line_says_so() {
         )
     );
     // A file with no `when` line leaves every check with the item.
-    let today = ChecksConfig::parse(ChecksConfig::TEMPLATE).unwrap();
+    let today = ChecksConfig::parse("[checks.test]\ncommand = \"true\"\n").unwrap();
     assert!(today.after_merge().is_empty());
     // And a `when` it does not know is an error, not a check left out.
     assert!(ChecksConfig::parse("[checks.x]\ncommand = \"true\"\nwhen = \"later\"\n").is_err());

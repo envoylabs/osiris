@@ -5,6 +5,8 @@ $ ris ready
 
 $ ris init
 initialised .osiris and wrote OSIRIS.md (the agents' rules)
+  check: wrote none in .osiris/checks.toml: no Cargo.toml, package.json, go.mod, deps.edn or project.clj is in this directory;
+         add the project's own check to that file
   next: point your agents' rules file at OSIRIS.md (for example `@OSIRIS.md` in CLAUDE.md),
         set the denylist and seats in .osiris/config.toml and checks in .osiris/checks.toml,
         then `ris phase open <goal>`

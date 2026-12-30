@@ -57,7 +57,7 @@ fn a_remote_and_branch_named_in_the_configuration_are_read_without_an_upstream()
 #[test]
 fn with_the_key_off_nothing_is_read_or_recorded() {
     let dir = crate::scratch::dir("push-off");
-    let p = Project::init(&dir, false).unwrap();
+    let p = Project::init(&dir, false, &crate::starter_check::Starter::NoProjectFile).unwrap();
     assert_eq!(p.config.push.record, PushRecord::Off);
     let (look, appended) = look(&p).unwrap();
     assert_eq!(appended, crate::project::Appended::none());

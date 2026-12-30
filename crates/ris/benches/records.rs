@@ -35,7 +35,12 @@ const RUNS: u32 = 5;
 mod scratch;
 
 fn main() {
-    let p = Project::init(&scratch::dir("bench-records"), false).expect("the project is made");
+    let p = Project::init(
+        &scratch::dir("bench-records"),
+        false,
+        &ris::starter_check::Starter::NoProjectFile,
+    )
+    .expect("the project is made");
     write_log(&p);
     let l = p.load().expect("the log loads");
     let reader = Actor::Person;

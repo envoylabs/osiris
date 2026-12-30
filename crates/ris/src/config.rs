@@ -1583,19 +1583,6 @@ impl ChecksConfig {
     pub fn unknown(&self, name: &str) -> Option<String> {
         self.named(name).err()
     }
-
-    /// The template `ris init` writes.
-    pub const TEMPLATE: &'static str = "\
-# Project checks: a command and its pass condition (exit status zero).
-# Name them on items with `ris item add --check <name>`.
-# A check runs at `ris done` and `ris merge`. One with the line
-# `when = \"after-merge\"` is left out of both and run by ris on the
-# phase's branch once a merge lands; `ris phase close` waits for it to
-# pass on the phase's last commit.
-
-[checks.test]
-command = \"cargo test --workspace\"
-";
 }
 
 #[cfg(test)]

@@ -1509,6 +1509,22 @@ pub struct Sent {
 pub struct Init {
     pub root: String,
     pub local: bool,
+    /// The starter check written to the checks file, or `null` where
+    /// none was: `project_files` then says why.
+    pub check: Option<InitCheck>,
+    /// The project files found in `root` that a starter check is chosen
+    /// from. One gives `check`; none, or more than one, gives no check.
+    pub project_files: Vec<String>,
+}
+
+/// The starter check `ris init` wrote.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct InitCheck {
+    /// The name it is declared under in the checks file.
+    pub name: String,
+    pub command: String,
+    /// The project file it was chosen from.
+    pub from: String,
 }
 
 /// `ris rules`: the rules, or with `--render` what was rendered.

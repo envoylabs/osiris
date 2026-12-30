@@ -18,7 +18,7 @@ use ris::wake::{Change, Woke};
 /// form.
 fn project(name: &str) -> PathBuf {
     let dir = common::scratch(&format!("wake-{name}"));
-    Project::init(&dir, false).unwrap();
+    Project::init(&dir, false, &ris::starter_check::Starter::NoProjectFile).unwrap();
     dir
 }
 

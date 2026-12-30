@@ -76,7 +76,7 @@ fn open_phase(dir: &Path, goal: &str) {
 fn setup(name: &str) -> PathBuf {
     let dir = common::scratch(&format!("map-live-{name}"));
     common::built::committed(&dir, &[("lib.rs", "pub fn base() {}\n")]);
-    Project::init(&dir, true).unwrap();
+    Project::init(&dir, true, &ris::starter_check::Starter::NoProjectFile).unwrap();
     common::built::configure(
         &dir,
         "[agents.heron]\nrole = \"lead\"\n[agents.wren]\nrole = \"auditor\"\n",
