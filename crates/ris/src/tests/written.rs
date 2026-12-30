@@ -189,6 +189,19 @@ pub(crate) fn release(item: u32, name: &str) -> Command {
     }
 }
 
+/// What ris records when it passes I-<item> on from the seat `name`,
+/// stopped on a usage limit, with no reset known and no note.
+pub(crate) fn pass_on(item: u32, name: &str) -> Command {
+    Command::PassOn {
+        item: ItemId(item),
+        seat: seat(name),
+        actor: Actor::Person,
+        resets_at: None,
+        files: None,
+        words: None,
+    }
+}
+
 /// The record `ris claim` makes where the brief it gave the seat `name`
 /// for I-<item> said that cited code had changed.
 pub(crate) fn cited_change_shown(item: u32, name: &str) -> Command {

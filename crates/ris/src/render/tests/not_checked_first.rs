@@ -9,8 +9,8 @@ use ris_core::standard::ReaderPoint;
 use crate::project::Loaded;
 use crate::render::metrics::phase;
 use crate::written::{
-    add, after, agent, cited_change_shown, claim, done, explain, loaded, open, raise, read,
-    release, retire, retire_as, retire_request_as,
+    add, after, agent, cited_change_shown, claim, done, explain, loaded, open, pass_on, raise,
+    read, release, retire, retire_as, retire_request_as,
 };
 
 /// A substantive decision finch raises about no item.
@@ -111,6 +111,15 @@ fn a_claim_released_or_retired_with_no_commit_is_counted_and_a_finished_one_is_n
     );
     let (json, _) = counted(&l);
     assert_eq!(json["claims_ended_with_no_commit"], 3);
+    // Passed on by ris from a seat stopped on a usage limit, which is no
+    // choice of the seat's: no count, though the item is ready again by
+    // someone, as it is after a release.
+    let passed = after(phase_of(1), [claim(1, "finch"), pass_on(1, "finch")]);
+    let (json, _) = counted(&passed);
+    assert_eq!(json["claims_ended_with_no_commit"], 0);
+    // The claim after it, released, is counted by itself.
+    let (json, _) = counted(&after(passed, [claim(1, "rook"), release(1, "rook")]));
+    assert_eq!(json["claims_ended_with_no_commit"], 1);
     // A retire of an item nobody claimed ends no claim.
     let (json, _) = counted(&after(phase_of(1), [retire(1, "not wanted")]));
     assert_eq!(json["claims_ended_with_no_commit"], 0);

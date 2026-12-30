@@ -402,16 +402,23 @@ pub(crate) fn claim(p: &Project, actor: &Actor, item: ItemId) -> Result<Output, 
             content,
         },
     );
-    if data.cited_changed.as_ref().is_some_and(|c| !c.is_empty()) {
-        // A record for `ris metrics` to count by. The claim stands and
-        // its brief is printed whether or not the record is written.
-        let _ = p.run(&Command::CitedChangeShow {
-            item,
-            to: agent.clone(),
-        });
-    }
+    // A record for `ris metrics` to count by. The claim stands and its
+    // brief is printed whether or not the record is written; where it is
+    // not, what is printed says so.
+    let not_recorded = data
+        .cited_changed
+        .as_ref()
+        .filter(|c| !c.is_empty())
+        .and_then(|_| {
+            p.run(&Command::CitedChangeShow {
+                item,
+                to: agent.clone(),
+            })
+            .err()
+        })
+        .map(|e| e.to_string());
     Ok(Output::of(
-        format!("{}\n{text}", ris::render::item_calls::claimed(item)),
+        ris::render::item_calls::claim_printed(item, &text, not_recorded.as_deref()),
         &data,
     ))
 }
