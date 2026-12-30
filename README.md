@@ -42,6 +42,9 @@ ris leap                                 #    your own spot check: places in the
 ris down && ris phase close              # 4. merges the phase; the rest carries over
 ```
 
+Binaries of `ris` for macOS and Linux, on arm64 and x86_64, are attached
+to each release, so the first line needs no Rust toolchain.
+
 Init gives the project editable starter rules in `.osiris/project-rules.md`
 for a local setup or `docs/project-rules.md` for a tracked setup. Reviews
 and spot checks use the rules the project keeps.

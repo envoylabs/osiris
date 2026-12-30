@@ -1,0 +1,161 @@
+# A pushed version tag builds ris in release mode and attaches the
+# binaries to the tag's release, with a file of their SHA-256 sums, so a
+# person can download one and needs no Rust toolchain.
+#
+# The tag is `v` and the workspace's version (Cargo.toml,
+# [workspace.package]): the first job fails on any other tag, and nothing
+# is built or published for it.
+#
+# What is attached, one file each:
+#   ris-macos-arm64, ris-macos-x86_64    with the window
+#   ris-linux-x86_64, ris-linux-arm64    without it
+#   ris-linux-x86_64-window, ris-linux-arm64-window    with it
+#   SHA256SUMS                           the sums of the six
+# Linux has two of each because a build with the window links the
+# system's WebKitGTK when it starts, and so does not run on a machine
+# without that library: webkit2gtk-sys 2.0.2 (Cargo.lock) finds it with
+# system-deps 6.2.2, whose src/lib.rs says "By default all libraries are
+# dynamically linked, except when build internally as described above."
+# (read 2026-12-30). macOS has one: the README of wry, section 'Platform
+# Considerations', says "WebKit is native on macOS so everything should
+# be fine." (read 2026-12-30).
+#
+# Facts from outside the repository, each read on 2026-12-30:
+# - The runners. The README of the actions/runner-images repository,
+#   section 'Available Images', lists ubuntu-24.04 (x64),
+#   ubuntu-24.04-arm (Ubuntu 24.04 Arm64), macos-15 (macOS 15 Arm64) and
+#   macos-15-intel (macOS 15, x64). Each image's own readme in that
+#   repository, under images/, lists "GitHub CLI" and, for the Arm64
+#   Linux and both macOS images, "Rustup"; ci.yml already runs rustup on
+#   the x64 Linux image.
+# - The permission. The github/docs repository, reusable
+#   github-token-scope-descriptions.md: "contents: write allows the
+#   action to create a release.", "write includes read." and "If you
+#   specify the access for any of these permissions, all of those that
+#   are not specified are set to none."
+# - gh. The cli/cli repository, the release create command: "A list of
+#   asset files may be given to upload to the new release."; its flag
+#   --verify-tag: "Abort in case the git tag doesn't already exist in the
+#   remote repository". Its help topic on the environment: "GH_TOKEN,
+#   GITHUB_TOKEN (in order of precedence): an authentication token that
+#   will be used when a command targets github.com".
+# - The action. The current release of actions/checkout is v7.0.1, and
+#   the tag's ref gives the commit it is pinned to below.
+#
+# Unchecked, written from no page read: that the filter `v*` starts the
+# workflow for a tag that begins with v; `gh release create` with
+# --generate-notes; `gh release upload`; and `gh release download` with
+# --dir. The first run on a pushed tag is what shows them right or
+# wrong.
+
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+# Creating the release and attaching files to it, and nothing else.
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  # The workflow's own token, for gh: no secret is configured for this.
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  release:
+    # Checks the tag against the workspace's version, then creates the
+    # release the builds attach their binaries to.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: toolchain
+        # Installs what rust-toolchain.toml names, then prints it.
+        run: |
+          rustup toolchain install
+          rustup show active-toolchain
+
+      - name: the tag is the workspace's version
+        # cargo gives the package's id as `...#0.1.0` or
+        # `...#ris@0.1.0`: the version is what follows the last `#`,
+        # and the last `@` where there is one.
+        run: |
+          id="$(cargo pkgid --locked -p ris)"
+          version="${id##*#}"
+          version="${version##*@}"
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "the tag is $GITHUB_REF_NAME and the workspace's version is $version: the tag for it is v$version" >&2
+            exit 1
+          fi
+
+      - name: create the release
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
+
+  build:
+    needs: release
+    strategy:
+      matrix:
+        include:
+          - runner: macos-15
+            asset: ris-macos-arm64
+            features: "--features window"
+          - runner: macos-15-intel
+            asset: ris-macos-x86_64
+            features: "--features window"
+          - runner: ubuntu-24.04
+            asset: ris-linux-x86_64
+            features: ""
+          - runner: ubuntu-24.04
+            asset: ris-linux-x86_64-window
+            features: "--features window"
+            packages: libwebkit2gtk-4.1-dev
+          - runner: ubuntu-24.04-arm
+            asset: ris-linux-arm64
+            features: ""
+          - runner: ubuntu-24.04-arm
+            asset: ris-linux-arm64-window
+            features: "--features window"
+            packages: libwebkit2gtk-4.1-dev
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: toolchain
+        run: |
+          rustup toolchain install
+          rustup show active-toolchain
+
+      - name: system packages
+        # The window (crates/ris-window) holds the system's web view,
+        # which on Linux is WebKitGTK: its development package brings
+        # GTK's with it.
+        if: matrix.packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends ${{ matrix.packages }}
+
+      - name: build
+        run: cargo build --release --locked -p ris ${{ matrix.features }}
+
+      - name: attach the binary
+        run: |
+          cp target/release/ris "${{ matrix.asset }}"
+          gh release upload "$GITHUB_REF_NAME" "${{ matrix.asset }}"
+
+  sums:
+    # The sums are taken of the files as the release holds them, so the
+    # file states what a person downloads.
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: attach the sums
+        run: |
+          gh release download "$GITHUB_REF_NAME" --dir "$RUNNER_TEMP/assets"
+          cd "$RUNNER_TEMP/assets"
+          sha256sum ris-* > SHA256SUMS
+          gh release upload "$GITHUB_REF_NAME" SHA256SUMS
