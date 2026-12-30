@@ -1,0 +1,24 @@
+# The Rust toolchain a job builds with, stated once for every workflow.
+# A job checks the repository out before it uses this action, since the
+# action is read from the checkout.
+#
+# Unchecked, written from no page read: the form of a composite action
+# (`runs.using: composite`, and a `shell` on each step that runs a
+# command), and that a workflow uses one kept in its own repository by
+# its path (`uses: ./.github/actions/toolchain`). A run of either
+# workflow is what shows them right or wrong.
+
+name: toolchain
+description: Installs the Rust toolchain that rust-toolchain.toml specifies, then prints it.
+
+runs:
+  using: composite
+  steps:
+    - name: toolchain
+      # rustup, preinstalled on GitHub's runners, reads
+      # rust-toolchain.toml, so a workflow and a local run use the same
+      # compiler, clippy and rustfmt.
+      shell: bash
+      run: |
+        rustup toolchain install
+        rustup show active-toolchain

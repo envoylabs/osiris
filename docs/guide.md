@@ -61,7 +61,8 @@ ris init --local
 ```
 
 Binaries of `ris` for macOS and Linux, on arm64 and x86_64, are
-attached to each release, so the first line needs no Rust toolchain.
+attached to each release. One of them can be used in place of the
+first line, and needs no Rust toolchain.
 
 `--locked` builds with the dependency versions in the repository's
 `Cargo.lock`, the ones its checks ran on. Without it `cargo install`

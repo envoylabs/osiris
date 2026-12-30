@@ -6,6 +6,15 @@
 # [workspace.package]): the first job fails on any other tag, and nothing
 # is built or published for it.
 #
+# The release is a draft until every file is attached: the first job
+# creates it as one, and the last job publishes it after the sums are
+# attached. So a build that fails leaves a draft and nothing public, and
+# nobody downloads from a release that is still being filled. The jobs
+# can be run again on that draft: the first job finds it and creates
+# none, and a build replaces the file an earlier run attached. A tag
+# whose release is already published is refused by the first job, so no
+# published file is replaced.
+#
 # What is attached, one file each:
 #   ris-macos-arm64, ris-macos-x86_64    with the window
 #   ris-linux-x86_64, ris-linux-arm64    without it
@@ -44,9 +53,15 @@
 #
 # Unchecked, written from no page read: that the filter `v*` starts the
 # workflow for a tag that begins with v; `gh release create` with
-# --generate-notes; `gh release upload`; and `gh release download` with
-# --dir. The first run on a pushed tag is what shows them right or
-# wrong.
+# --generate-notes and with --draft; `gh release view` with
+# `--json isDraft --jq .isDraft`, that it prints true for a draft and
+# false for a published release, and that it fails where the tag has no
+# release; `gh release upload`, that it attaches to a draft, and its
+# --clobber, that it replaces a file of the same name; `gh release
+# download` with --dir and with --pattern, that it takes only the files
+# the pattern matches, and that it reads a draft; and `gh release edit`
+# with --draft=false, that it publishes a draft. The first run on a
+# pushed tag is what shows them right or wrong.
 
 name: release
 
@@ -67,16 +82,12 @@ env:
 jobs:
   release:
     # Checks the tag against the workspace's version, then creates the
-    # release the builds attach their binaries to.
+    # draft release the builds attach their binaries to.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: toolchain
-        # Installs what rust-toolchain.toml names, then prints it.
-        run: |
-          rustup toolchain install
-          rustup show active-toolchain
+      - uses: ./.github/actions/toolchain
 
       - name: the tag is the workspace's version
         # cargo gives the package's id as `...#0.1.0` or
@@ -91,8 +102,23 @@ jobs:
             exit 1
           fi
 
-      - name: create the release
-        run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
+      - name: create the draft release
+        # `none` stands for a tag with no release yet. A draft is there
+        # where an earlier run of this workflow left one.
+        run: |
+          draft="$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft || echo none)"
+          case "$draft" in
+            none)
+              gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
+              ;;
+            true)
+              echo "the draft release of $GITHUB_REF_NAME is there from an earlier run: its files are replaced"
+              ;;
+            *)
+              echo "the release of $GITHUB_REF_NAME is published already: nothing is built for it" >&2
+              exit 1
+              ;;
+          esac
 
   build:
     needs: release
@@ -111,51 +137,51 @@ jobs:
           - runner: ubuntu-24.04
             asset: ris-linux-x86_64-window
             features: "--features window"
-            packages: libwebkit2gtk-4.1-dev
+            webkitgtk: true
           - runner: ubuntu-24.04-arm
             asset: ris-linux-arm64
             features: ""
           - runner: ubuntu-24.04-arm
             asset: ris-linux-arm64-window
             features: "--features window"
-            packages: libwebkit2gtk-4.1-dev
+            webkitgtk: true
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: toolchain
-        run: |
-          rustup toolchain install
-          rustup show active-toolchain
+      - uses: ./.github/actions/toolchain
 
-      - name: system packages
-        # The window (crates/ris-window) holds the system's web view,
-        # which on Linux is WebKitGTK: its development package brings
-        # GTK's with it.
-        if: matrix.packages
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends ${{ matrix.packages }}
+      - uses: ./.github/actions/webkitgtk
+        if: matrix.webkitgtk
 
       - name: build
         run: cargo build --release --locked -p ris ${{ matrix.features }}
 
       - name: attach the binary
+        # --clobber: a run on a draft an earlier run left replaces the
+        # file that run attached.
         run: |
           cp target/release/ris "${{ matrix.asset }}"
-          gh release upload "$GITHUB_REF_NAME" "${{ matrix.asset }}"
+          gh release upload "$GITHUB_REF_NAME" "${{ matrix.asset }}" --clobber
 
   sums:
     # The sums are taken of the files as the release holds them, so the
-    # file states what a person downloads.
+    # file states what a person downloads. Publishing is this job's last
+    # step, and it needs every build, so the release is public only with
+    # all six binaries and their sums.
     needs: build
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: attach the sums
+        # Only the binaries are taken back: a draft an earlier run left
+        # may hold that run's SHA256SUMS, which --clobber replaces.
         run: |
-          gh release download "$GITHUB_REF_NAME" --dir "$RUNNER_TEMP/assets"
+          gh release download "$GITHUB_REF_NAME" --pattern "ris-*" --dir "$RUNNER_TEMP/assets"
           cd "$RUNNER_TEMP/assets"
           sha256sum ris-* > SHA256SUMS
-          gh release upload "$GITHUB_REF_NAME" SHA256SUMS
+          gh release upload "$GITHUB_REF_NAME" SHA256SUMS --clobber
+
+      - name: publish the release
+        run: gh release edit "$GITHUB_REF_NAME" --draft=false
