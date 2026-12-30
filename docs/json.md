@@ -743,6 +743,14 @@ is `plugins and MCP servers: not listed in this tool's output`.
 - `ris merge`: `item` and `commit` (as `merged at` says) where the merge
   has landed; else `item` and `started`, the merge put in the line, and
   false where it was running already. It returns at once.
+- `ris init [--local]`: `root`, the directory initialised; `local`,
+  true with `--local`, which keeps the rules inside `.osiris/` and
+  changes nothing tracked; `check`, the starter check written to
+  `.osiris/checks.toml`, `{"name", "command", "from"}`, `from` being the
+  project file it was chosen from, or null where none was written; and
+  `project_files`, the project files found in `root` that a starter
+  check is chosen from: the one that gave `check`, none, or the several
+  among which none was chosen.
 - `ris seat add`: `seat`, `role`, `runner`, the runner adapter written
   for it (`claude` where none was given), `model`, the model written
   for it, or null where none was given, `reasoning`, the level its
@@ -958,7 +966,9 @@ is `plugins and MCP servers: not listed in this tool's output`.
   writes a `cited_change_shown` event (`item`, and `to`, the seat)
   after its `item_claimed` where the brief it prints says that merged
   work has changed code the item cites (`cited_changed` is not empty);
-  the event changes no state. `ris metrics P-n` carries
+  the event changes no state. Where the event cannot be written, the
+  claim stands, its JSON is as it would be, and a last line of its text
+  says that the showing was not recorded and why. `ris metrics P-n` carries
   `not_checked_first`, counted from the events written while the phase
   was open: `retired`, the items of its `items_retired` events by the
   `kind` each event carries (`built`, `duplicate`, `unwanted`, and

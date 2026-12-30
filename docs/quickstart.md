@@ -49,7 +49,8 @@ a commit on `main`, and Claude Code installed and signed in.
    ```
 
 8. Look at the work: in the terminal, or in a window that stays
-   current (the macOS binaries and the `-window` Linux ones have it).
+   current (the macOS binaries and the `-window` Linux ones have it;
+   a build from source has it with `--features window` added).
 
    ```sh
    ris status
