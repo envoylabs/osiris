@@ -397,9 +397,9 @@ and from which file:
 | project file   | the check `test` it writes |
 | -------------- | -------------------------- |
 | `Cargo.toml`   | `cargo test --workspace`   |
-| `package.json` | `npm test`, which needs a `test` script under `scripts` |
+| `package.json` | `npm test`, which needs a `test` script under `scripts` in package.json |
 | `go.mod`       | `go test ./...`            |
-| `deps.edn`     | `clj -X:test`, which needs a `:test` alias that runs a test runner |
+| `deps.edn`     | `clj -X:test`, which needs a `:test` alias in deps.edn that runs a test runner, as the Clojure CLI's guide sets one up |
 | `project.clj`  | `lein test`                |
 
 Where none of these files is there, or more than one is, it writes no

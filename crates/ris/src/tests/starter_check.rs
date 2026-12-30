@@ -97,8 +97,9 @@ fn two_project_files_give_no_check_and_the_file_lists_both() {
 }
 
 /// The quickstart's table of project files and checks is the code's
-/// table written a second time: each of its rows gives one row's file
-/// and command, and it has no row the code has not.
+/// table written a second time: each of its rows gives one row's file,
+/// its command and what the command needs, in the code's words, and it
+/// has no row the code has not.
 #[test]
 fn the_documentation_s_table_is_the_code_s() {
     let quickstart = std::fs::read_to_string(concat!(
@@ -106,18 +107,25 @@ fn the_documentation_s_table_is_the_code_s() {
         "/../../docs/quickstart.md"
     ))
     .unwrap();
-    let documented: Vec<(&str, &str)> = quickstart
+    let documented: Vec<Vec<&str>> = quickstart
         .lines()
         .skip_while(|line| !line.starts_with("| project file"))
         .skip(2)
         .take_while(|line| line.starts_with('|'))
-        .map(|line| {
-            let ticked: Vec<&str> = line.split('`').collect();
-            (ticked[1], ticked[3])
-        })
+        .map(|line| line.trim_matches('|').split('|').map(str::trim).collect())
         .collect();
-    let stated: Vec<(&str, &str)> = TABLE.iter().map(|row| (row.file, row.command)).collect();
+    let stated: Vec<Vec<String>> = TABLE.iter().map(documented_row).collect();
     assert_eq!(documented, stated);
+}
+
+/// The cells of the documentation's row for a row of the table: the
+/// file, and the command with what it needs after it.
+fn documented_row(row: &Row) -> Vec<String> {
+    let check = match row.needs {
+        Some(needs) => format!("`{}`, which needs {needs}", row.command),
+        None => format!("`{}`", row.command),
+    };
+    vec![format!("`{}`", row.file), check]
 }
 
 #[test]
