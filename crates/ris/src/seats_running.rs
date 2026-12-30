@@ -24,9 +24,16 @@
 //!   `item_blocked`, `item_claimed`, another `item_done`,
 //!   `item_superseded`, `items_retired`). The wait is its holder's: the
 //!   seat of the `item_claimed` before the `item_done`.
+//! - An item is handed over and not yet merged from the
+//!   `item_handed_over` its `item_done` answers, the last one before the
+//!   `item_done` with none of the events above between the two, until
+//!   the event that ends its wait to merge. `ris done` records the
+//!   hand-over before the item's checks run and the `item_done` once
+//!   they pass, so this stretch holds the checks and the other does not.
+//!   Where the log has no such hand-over, it starts at the `item_done`.
 //! - A seat's time tied up is the time, inside the phase's time, in
-//!   which an item of the phase it held was waiting to merge, whether
-//!   the seat had a run going or not: a seat's session ends when it
+//!   which an item of the phase it held was handed over and not yet
+//!   merged, whether the seat had a run going or not: a seat's session ends when it
 //!   hands an item over, so the wait mostly falls while it is not
 //!   running. An item of the phase is one whose phase, as the log has
 //!   it now (the last of its `item_added` and `item_scoped`), is the
@@ -131,7 +138,7 @@ pub fn of(log: &[Event], phase: PhaseId, phase_of: impl Fn(ItemId) -> Option<Pha
     let waiting = in_windows(
         all_waits
             .iter()
-            .map(|(seat, _, span)| (seat.clone(), *span))
+            .filter_map(|w| Some((w.seat.clone(), w.since_done?)))
             .collect(),
         &writing,
         &windows,
@@ -139,8 +146,8 @@ pub fn of(log: &[Event], phase: PhaseId, phase_of: impl Fn(ItemId) -> Option<Pha
     let tied = in_windows(
         all_waits
             .into_iter()
-            .filter(|(_, item, _)| phase_of(*item) == Some(phase))
-            .map(|(seat, _, span)| (seat, span))
+            .filter(|w| phase_of(w.item) == Some(phase))
+            .filter_map(|w| Some((w.seat, w.since_hand_over?)))
             .collect(),
         &writing,
         &windows,
@@ -192,23 +199,54 @@ fn runs(log: &[Event]) -> Vec<(AgentName, Span)> {
         .collect()
 }
 
-/// Each stretch in which `log` has an item done and waiting to merge,
-/// with the seat that held it and the item.
-fn waits(log: &[Event]) -> Vec<(AgentName, ItemId, Span)> {
+/// An item's wait to merge, of the seat that held it: from its hand-over
+/// and from its `item_done`, each to the event that ends the wait, where
+/// the stretch has any length.
+struct Wait {
+    seat: AgentName,
+    item: ItemId,
+    since_hand_over: Option<Span>,
+    since_done: Option<Span>,
+}
+
+/// Each wait to merge `log` records, one for each `item_done`.
+fn waits(log: &[Event]) -> Vec<Wait> {
     log.iter()
         .enumerate()
         .filter_map(|(o, e)| {
             let Structure::ItemDone { item, .. } = &e.structure else {
                 return None;
             };
-            let holder = crate::project::claimer(&log[..o], *item)?;
+            let seat = crate::project::claimer(&log[..o], *item)?.clone();
             let to = log[o + 1..]
                 .iter()
                 .find(|later| ends_wait(&later.structure, *item))
                 .map_or_else(|| end_of(log), |later| later.at);
-            Some((holder.clone(), *item, Span::known(e.at, to)?))
+            let handed_over = handed_over_at(&log[..o], *item).unwrap_or(e.at);
+            Some(Wait {
+                seat,
+                item: *item,
+                since_hand_over: Span::known(handed_over, to),
+                since_done: Span::known(e.at, to),
+            })
         })
         .collect()
+}
+
+/// The time of the hand-over that the `item_done` of `item` after
+/// `before` answers: the last `item_handed_over` of the item in `before`
+/// with no event after it that ends a wait of the item, so that a
+/// hand-over of an earlier claim, or one whose merge was refused, is not
+/// taken. None where the log records no such hand-over.
+fn handed_over_at(before: &[Event], item: ItemId) -> Option<u64> {
+    before
+        .iter()
+        .rev()
+        .take_while(|e| !ends_wait(&e.structure, item))
+        .find_map(|e| match &e.structure {
+            Structure::ItemHandedOver { item: i, .. } if *i == item => Some(e.at),
+            _ => None,
+        })
 }
 
 /// Whether the event `s` ends the wait to merge of `item`, done before

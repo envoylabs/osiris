@@ -1417,16 +1417,22 @@ its openings, so an open phase is measured to the last thing recorded.
   the phase was open or an item of the phase waiting to merge:
   `running_ms`, the time it had a run going while the phase was open, 0
   for a seat there only for its wait; `tied_up_ms`, the time, inside the
-  phase's time, in which an item of the phase the seat held was waiting
-  to merge, whether the seat had a run going or not; and
+  phase's time, in which an item of the phase the seat held was handed
+  over and not yet merged, whether the seat had a run going or not; and
   `tied_up_share`, `tied_up_ms` as a fraction of the phase's time, to a
   hundredth. Read together they give a seat's time working, its time
-  tied to its own checks and merge, and the rest. An item waits from its
-  `item_done` to the next event that merges it, refuses its merge or
+  tied to its own checks and merge, and the rest. An item waits to
+  merge from its `item_done`, recorded once its checks pass, to the
+  next event that merges it, refuses its merge or
   takes it out of that state (`item_merged`, `merge_refused`,
   `item_ready`, `item_blocked`, `item_claimed`, another `item_done`,
   `item_superseded`, `items_retired`), and its wait is that of the seat
-  whose `item_claimed` came before the `item_done`. An item of the phase
+  whose `item_claimed` came before the `item_done`. `tied_up_ms` counts
+  the wait from the `item_handed_over` that the `item_done` answers,
+  which `ris done` records before the checks run: the last one before
+  the `item_done` with none of those events between the two, and the
+  `item_done` itself where the log has none. A hand-over whose checks
+  did not pass has no `item_done` and is not counted. An item of the phase
   is one whose phase, as the log has it now (the last of its
   `item_added` and `item_scoped`), is the phase, so an item of an
   earlier phase left done adds nothing.

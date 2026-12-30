@@ -90,6 +90,14 @@ fn done(item: u32) -> Structure {
     }
 }
 
+fn handed_over(item: u32, name: &str) -> Structure {
+    Structure::ItemHandedOver {
+        item: ItemId(item),
+        by: seat(name),
+        commit: CommitHash("abc".into()),
+    }
+}
+
 fn merged(item: u32) -> Structure {
     Structure::ItemMerged {
         item: ItemId(item),
@@ -361,6 +369,63 @@ fn a_seat_with_no_run_in_the_phase_is_listed_for_its_wait() {
     assert_eq!(
         of(&l, PhaseId(1)).waiting_to_merge,
         [(seat("finch"), tied_up(0, HOUR / 2, 0.5))]
+            .into_iter()
+            .collect()
+    );
+}
+
+/// A seat's time tied up starts at its hand-over, which is recorded
+/// before the item's checks run, and not at the `item_done` recorded
+/// once they pass: an item handed over, whose checks pass ten minutes
+/// later and which merges a minute after that, ties its seat up for
+/// eleven minutes of a phase of two hours.
+#[test]
+fn the_time_tied_up_starts_at_the_hand_over_and_not_at_the_checks_passing() {
+    let l = log(vec![
+        (1.0, opened()),
+        (1.0, started("finch")),
+        (1.0, claimed(1, "finch")),
+        (2.0, handed_over(1, "finch")),
+        (2.0, stopped("finch", None)),
+        (2.0 + 10.0 / 60.0, done(1)),
+        (2.0 + 11.0 / 60.0, merged(1)),
+        (3.0, closed()),
+    ]);
+    assert_eq!(
+        of(&l, PhaseId(1)).waiting_to_merge,
+        [(seat("finch"), tied_up(HOUR, 11 * MINUTE, 0.09))]
+            .into_iter()
+            .collect()
+    );
+}
+
+/// A hand-over whose merge was refused does not start the wait that
+/// follows the next one: the item is handed over, done five minutes
+/// later and refused five after that, then handed over again, done and
+/// merged at the same paces. The seat is tied up for the ten minutes of
+/// each wait, and not from the first hand-over to the merge.
+#[test]
+fn a_hand_over_before_a_refused_merge_does_not_start_the_next_wait() {
+    let l = log(vec![
+        (1.0, opened()),
+        (1.0, claimed(1, "finch")),
+        (1.0, handed_over(1, "finch")),
+        (1.0 + 5.0 / 60.0, done(1)),
+        (
+            1.0 + 10.0 / 60.0,
+            Structure::MergeRefused {
+                item: ItemId(1),
+                reason: MergeReason::Check,
+            },
+        ),
+        (1.5, handed_over(1, "finch")),
+        (1.5 + 5.0 / 60.0, done(1)),
+        (1.5 + 10.0 / 60.0, merged(1)),
+        (3.0, closed()),
+    ]);
+    assert_eq!(
+        of(&l, PhaseId(1)).waiting_to_merge,
+        [(seat("finch"), tied_up(0, 20 * MINUTE, 0.17))]
             .into_iter()
             .collect()
     );

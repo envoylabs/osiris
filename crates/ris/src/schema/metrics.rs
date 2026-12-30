@@ -522,9 +522,12 @@ pub struct SeatWaiting {
     /// is 0.
     pub share: f64,
     /// The time, inside the phase's time, in which an item of the phase
-    /// the seat held was done and not yet merged or refused, whether the
-    /// seat had a run going or not, in milliseconds: the time the seat
-    /// was tied to its own checks and merge.
+    /// the seat held was handed over (`item_handed_over`, which `ris
+    /// done` records before the item's checks run) and not yet merged or
+    /// refused, whether the seat had a run going or not, in
+    /// milliseconds: the time the seat was tied to its own checks and
+    /// merge. Only a hand-over whose checks passed (`item_done`) is
+    /// counted.
     pub tied_up_ms: u64,
     /// `tied_up_ms` as a share of the phase's time, to a hundredth: 0.5
     /// is half.

@@ -9646,7 +9646,7 @@
           "type": "number"
         },
         "tied_up_ms": {
-          "description": "The time, inside the phase's time, in which an item of the phase\nthe seat held was done and not yet merged or refused, whether the\nseat had a run going or not, in milliseconds: the time the seat\nwas tied to its own checks and merge.",
+          "description": "The time, inside the phase's time, in which an item of the phase\nthe seat held was handed over (`item_handed_over`, which `ris\ndone` records before the item's checks run) and not yet merged or\nrefused, whether the seat had a run going or not, in\nmilliseconds: the time the seat was tied to its own checks and\nmerge. Only a hand-over whose checks passed (`item_done`) is\ncounted.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
