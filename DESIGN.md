@@ -4,8 +4,8 @@ This document is the design: the goal, the principles, the cost model,
 the working model, the architecture, storage, confidentiality, the risks
 and the falsifiers. It changes when the design changes. What each
 command does, and the configuration that sets it, is in the
-documentation: `docs/quickstart.md` for the commands and the
-configuration, `docs/json.md` for the `--json` contract and the
+documentation: `docs/guide.md` for the commands, by topic,
+`docs/configuration.md` for the configuration's keys, `docs/json.md` for the `--json` contract and the
 documents the pages draw. What is built and what is left is in the
 harness's own log (`ris ready`, `ris report`), not here.
 
@@ -229,8 +229,8 @@ starts it where it has more to take. No seat is started while its work
 runs, and handing an item over again starts no second copy of the work.
 The work's process holds a lock for its life, so work that runs is told
 from work whose process died. Item checks have no deadline of ris's own
-(D-232). What the commands print and accept is in `docs/quickstart.md`
-(Step two).
+(D-232). What the commands print and accept is in `docs/guide.md`
+(A seat's loop and the hand-over).
 
 ### Commits
 
@@ -301,14 +301,14 @@ phase has one branch, and every item of the phase merges onto it.
   and the closed phase records where on the main line its work lies.
   `ris` fetches and pushes nothing. How the close finds the work, and
   the configuration and flags for a server's merge, are in
-  `docs/quickstart.md`; the event it records is in `docs/json.md`.
+  `docs/guide.md` (Merging through a git server); the event it records is in `docs/json.md`.
 - **A phase's branch is given once, when the phase opens,** and is read
   back in one place, so merges, `ris up`, `ris status`, `ris map` and
   the closing merge cannot disagree about which branch the phase's work
   is on. It is text, not structure: it is scanned as it goes in and can
   be removed like any other, and a phase whose branch text was removed
   is read as having the default. The default and how to give another
-  are in `docs/quickstart.md`.
+  are in `docs/guide.md`.
 - **Commits carry the git identity configured on the machine.** That is
   the user's to set, and the harness does not override it for agents'
   commits. Which agent wrote an item is in the log, under the agent's
@@ -355,8 +355,8 @@ from them; it does not define them.
   read, and `ris phase close` asks for each review the configuration's
   reviews line asks for, or its skip flag. The `reviews` line of
   `.osiris/config.toml` decides which kinds are due, all three where it
-  is absent; a kind it leaves out is not asked for (the quickstart,
-  section 6, gives the line).
+  is absent; a kind it leaves out is not asked for (the guide, The
+  reviews a close asks for, gives the line).
   The phase also requires a completed spot check unless its scope is off
   or the person skips it at close.
 
@@ -572,7 +572,7 @@ Functional core, imperative shell; hexagonal between components.
   the person. The project is osiris and its store and configuration
   live in `.osiris/`; only the binary (the CLI, and later the daemon)
   is `ris`, three letters that fall under the fingers on a plain
-  keyboard. The commands are in `docs/quickstart.md`. The CLI is the
+  keyboard. The commands are in `docs/guide.md`. The CLI is the
   contract. Agents read its output, so it is short and
   stable: plain text by default, `--json` on request, and a refusal
   says what to do next. The `--json` form has a JSON Schema, generated
@@ -619,7 +619,8 @@ Functional core, imperative shell; hexagonal between components.
   seat's limit resets far off can be passed on to another seat, which
   takes the checkpoint's work in. The usage windows are the tool's, and
   ris holds no list of them. What each of these does, and the
-  configuration that turns it on, is in `docs/quickstart.md` (Step two).
+  configuration that turns it on, is in `docs/guide.md` (A seat stopped
+  on a usage limit or an unreachable service).
 - **The supervisor:** one process for a project is the only thing that
   starts a seat's run (D-238). It is not an agent and nothing is sent
   to it: it reads the events every command already writes and what the
@@ -640,7 +641,7 @@ Functional core, imperative shell; hexagonal between components.
   operating system's file notice (D-212) and never watches the store's
   own files (D-227); a wait for the log blocks until its head has moved
   past a given point or a deadline passes. The rules, and the commands that bring seats up and
-  down, are in `docs/quickstart.md` (Step two).
+  down, are in `docs/guide.md` (The supervisor, and what starts a seat).
 - **Rules, rendered per tool:** one source, rendered into whatever each
   agent tool reads (`CLAUDE.md`, `AGENTS.md`, and so on).
 - **Human interface:** the CLI's `inbox` and `report` first, or a local
@@ -668,7 +669,7 @@ Functional core, imperative shell; hexagonal between components.
   as code in a page that can act, the page runs only script elements
   carrying a nonce drawn for each showing (D-371). The documents are in
   `docs/json.md`, and the commands that open the pages in
-  `docs/quickstart.md`.
+  `docs/guide.md`.
 - **Environments:** native first. The core runs inside the CLI as one
   native Rust binary on the dev machine, with agents in their usual
   tools and each in its tool's sandbox; containers, one environment per

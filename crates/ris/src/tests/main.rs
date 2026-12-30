@@ -1,10 +1,10 @@
 #[path = "json_keys.rs"]
 mod json_keys;
 use json_keys::keys;
+#[path = "first_run.rs"]
+mod first_run;
 #[path = "hand_over_args.rs"]
 mod hand_over_args;
-#[path = "readme.rs"]
-mod readme;
 use std::collections::BTreeSet;
 
 use clap::CommandFactory;
@@ -633,7 +633,7 @@ fn every_flag_a_skill_gives_is_one_its_command_takes() {
 /// Listing and printing the skills run anywhere, before a project is
 /// looked for or who is acting is read, so every role and the person may
 /// read them; the install reads the project's configuration for each
-/// tool's program, so it needs a project, as the quickstart says.
+/// tool's program, so it needs a project, as the guide says.
 #[test]
 fn the_skills_are_read_anywhere_and_the_install_needs_a_project() {
     let dir = crate::cmd::own::dir("main-skills");
@@ -658,12 +658,10 @@ fn the_skills_are_read_anywhere_and_the_install_needs_a_project() {
             "the install runs in a project"
         );
     }
-    let quickstart = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/quickstart.md"
-    ))
-    .unwrap();
-    let flat = quickstart.split_whitespace().collect::<Vec<_>>().join(" ");
+    let guide =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/guide.md"))
+            .unwrap();
+    let flat = guide.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(flat.contains("Unlike listing and printing, it runs in a project"));
     let _ = std::fs::remove_dir_all(&dir);
 }

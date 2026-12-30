@@ -96,18 +96,16 @@ fn two_project_files_give_no_check_and_the_file_lists_both() {
     );
 }
 
-/// The quickstart's table of project files and checks is the code's
+/// The guide's table of project files and checks is the code's
 /// table written a second time: each of its rows gives one row's file,
 /// its command and what the command needs, in the code's words, and it
 /// has no row the code has not.
 #[test]
 fn the_documentation_s_table_is_the_code_s() {
-    let quickstart = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/quickstart.md"
-    ))
-    .unwrap();
-    let documented: Vec<Vec<&str>> = quickstart
+    let guide =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/guide.md"))
+            .unwrap();
+    let documented: Vec<Vec<&str>> = guide
         .lines()
         .skip_while(|line| !line.starts_with("| project file"))
         .skip(2)

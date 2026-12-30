@@ -156,7 +156,7 @@ struct Bracket {
 /// The indices in `log` of the pause and resume events that stand around
 /// a phase's close: a seat's pause still in force when a phase closes,
 /// and the resume, after that close, of a seat so paused. Closing a phase
-/// as the quickstart closes one (`ris down`, then `ris phase close`) and
+/// as the guide closes one (`ris down`, then `ris phase close`) and
 /// opening the next (`ris up`) writes them, and no seat was stuck.
 fn around_closes(log: &[Event]) -> BTreeSet<usize> {
     let without = |set: &BTreeSet<AgentName>, seat: &AgentName| -> BTreeSet<AgentName> {
