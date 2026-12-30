@@ -430,3 +430,36 @@ fn a_hand_over_before_a_refused_merge_does_not_start_the_next_wait() {
             .collect()
     );
 }
+
+/// A hand-over whose merge was refused does not start the wait of a
+/// later `item_done` that no hand-over of its own precedes: the item is
+/// handed over, done five minutes later and refused five after that,
+/// then done again half an hour after the hand-over and merged ten
+/// minutes on. The second wait starts at its `item_done`, so the seat is
+/// tied up for ten minutes each time, and not for the forty from the
+/// refused hand-over to the merge.
+#[test]
+fn a_done_with_no_hand_over_since_a_refused_merge_starts_its_own_wait() {
+    let l = log(vec![
+        (1.0, opened()),
+        (1.0, claimed(1, "finch")),
+        (1.0, handed_over(1, "finch")),
+        (1.0 + 5.0 / 60.0, done(1)),
+        (
+            1.0 + 10.0 / 60.0,
+            Structure::MergeRefused {
+                item: ItemId(1),
+                reason: MergeReason::Check,
+            },
+        ),
+        (1.5, done(1)),
+        (1.5 + 10.0 / 60.0, merged(1)),
+        (3.0, closed()),
+    ]);
+    assert_eq!(
+        of(&l, PhaseId(1)).waiting_to_merge,
+        [(seat("finch"), tied_up(0, 20 * MINUTE, 0.17))]
+            .into_iter()
+            .collect()
+    );
+}
