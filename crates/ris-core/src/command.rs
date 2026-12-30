@@ -1892,13 +1892,7 @@ fn finding_with_item(state: &State, findings: &[MessageId]) -> Option<(MessageId
         state
             .items
             .values()
-            .find(|i| {
-                i.findings.contains(m)
-                    && !matches!(
-                        i.state,
-                        ItemState::Retired { .. } | ItemState::Superseded { .. }
-                    )
-            })
+            .find(|i| i.findings.contains(m) && !i.state.is_withdrawn())
             .map(|i| (*m, i.id))
     })
 }
