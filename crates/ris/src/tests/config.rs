@@ -215,15 +215,19 @@ fn reference_entries() -> Vec<(String, String)> {
         .collect()
 }
 
-/// The default an entry's text states as one value: the first span in
-/// code on its `Default:` line, read as TOML. None where it has no such
-/// line, or the span is no TOML value.
-fn stated_default(text: &str) -> Option<toml::Value> {
-    let span = text
-        .lines()
+/// The first span in code on an entry's `Default:` line, as written. None
+/// where it has no such line.
+fn stated_span(text: &str) -> Option<&str> {
+    text.lines()
         .find_map(|line| line.strip_prefix("Default: `"))?
         .split('`')
-        .next()?;
+        .next()
+}
+
+/// The default an entry's text states as one value: its stated span, read
+/// as TOML. None where it has no such line, or the span is no TOML value.
+fn stated_default(text: &str) -> Option<toml::Value> {
+    let span = stated_span(text)?;
     toml::from_str::<toml::Table>(&format!("v = {span}"))
         .ok()?
         .get("v")
@@ -254,13 +258,11 @@ fn with_value(table: &toml::Table, path: &[&str], value: toml::Value) -> toml::T
 /// all, and so no TOML value can be compared for: a key a file must give
 /// (`Required`, and each key of a price or of `[install]`), a key whose
 /// default is unset and means something said in words (the tool's own
-/// model, the first runner, the runner's `person_setup`), and a list or
-/// table whose default is what ris ships or nothing.
+/// model, the runner's `person_setup`), and a list or table whose default
+/// is what ris ships or nothing.
 const DEFAULTS_IN_WORDS: &[&str] = &[
     "agents.<seat>.role",
-    "agents.<seat>.runner",
     "agents.<seat>.model",
-    "agents.<seat>.reasoning",
     "agents.<seat>.person_setup",
     "agents.<seat>.hold_back.<window>",
     "runner.allow.<list>",
@@ -279,6 +281,49 @@ const DEFAULTS_IN_WORDS: &[&str] = &[
     "map.tests",
     "map.effects.<language>.<kind>",
 ];
+
+/// What the code gives for a seat's key it reads as a value where unset.
+type WorkedOut = fn(&AgentConfig) -> String;
+
+/// The entries for a seat's key that the type leaves unset by default, and
+/// that the code reads as a value where it is unset, so no TOML value read
+/// into the type can be compared for them: each with the value the code
+/// works out for a seat that sets it to nothing. The reference writes the
+/// value as a bare word.
+const DEFAULTS_WORKED_OUT: &[(&str, WorkedOut)] = &[
+    ("agents.<seat>.runner", |seat| {
+        crate::adapter::named(seat.runner.as_deref())
+            .expect("an unset runner gives an adapter")
+            .name()
+            .to_owned()
+    }),
+    ("agents.<seat>.reasoning", |seat| {
+        seat.reasoning_level().to_owned()
+    }),
+];
+
+/// Each default the reference states for a key the code works out where
+/// it is unset is the one a seat that sets nothing is given, so that
+/// changing the default adapter or `DEFAULT_REASONING` and not the
+/// reference, or the other way, fails here.
+#[test]
+fn each_default_the_code_works_out_is_the_one_the_reference_states() {
+    let seat: AgentConfig = toml::from_str("role = \"builder\"").unwrap();
+    let entries = reference_entries();
+    let differing: Vec<String> = DEFAULTS_WORKED_OUT
+        .iter()
+        .filter_map(|(key, worked_out)| {
+            let stated = entries
+                .iter()
+                .find(|(entry, _)| entry == key)
+                .and_then(|(_, text)| stated_span(text));
+            let given = worked_out(&seat);
+            (stated != Some(given.as_str()))
+                .then(|| format!("{key}: the reference says {stated:?}, the code gives {given}"))
+        })
+        .collect();
+    assert_eq!(differing, Vec::<String>::new());
+}
 
 /// Each default the reference states as a value is the one the type
 /// reads: a file with one seat and that key set to that value reads as
@@ -302,14 +347,19 @@ fn each_default_the_reference_states_is_the_one_the_type_reads() {
         ..Config::default()
     };
     let entries = reference_entries();
-    let stale: Vec<&&str> = DEFAULTS_IN_WORDS
+    let set_aside: Vec<&str> = DEFAULTS_IN_WORDS
+        .iter()
+        .copied()
+        .chain(DEFAULTS_WORKED_OUT.iter().map(|(key, _)| *key))
+        .collect();
+    let stale: Vec<&&str> = set_aside
         .iter()
         .filter(|key| !entries.iter().any(|(entry, _)| entry == *key))
         .collect();
     assert_eq!(stale, Vec::<&&str>::new(), "listed, with no entry");
     let differing: Vec<String> = entries
         .iter()
-        .filter(|(key, _)| !DEFAULTS_IN_WORDS.contains(&key.as_str()))
+        .filter(|(key, _)| !set_aside.contains(&key.as_str()))
         .filter_map(|(key, text)| {
             let Some(value) = stated_default(text) else {
                 return Some(format!("{key}: states no default as one TOML value"));
