@@ -187,6 +187,130 @@ fn the_reference_gives_every_key_the_configuration_reads_and_no_other() {
     );
 }
 
+/// Each entry of the reference: its key, and the text below its heading.
+fn reference_entries() -> Vec<(String, String)> {
+    reference()
+        .split("\n### `")
+        .skip(1)
+        .filter_map(|entry| {
+            let (key, text) = entry.split_once("`\n")?;
+            Some((key.to_owned(), text.split("\n## ").next()?.to_owned()))
+        })
+        .collect()
+}
+
+/// The default an entry's text states as one value: the first span in
+/// code on its `Default:` line, read as TOML. None where it has no such
+/// line, or the span is no TOML value.
+fn stated_default(text: &str) -> Option<toml::Value> {
+    let span = text
+        .lines()
+        .find_map(|line| line.strip_prefix("Default: `"))?
+        .split('`')
+        .next()?;
+    toml::from_str::<toml::Table>(&format!("v = {span}"))
+        .ok()?
+        .get("v")
+        .cloned()
+}
+
+/// `table` with `value` at the dotted `path`, the tables on the way kept.
+fn with_value(table: &toml::Table, path: &[&str], value: toml::Value) -> toml::Table {
+    let placed = match path {
+        [] => return table.clone(),
+        [_] => value,
+        [key, rest @ ..] => {
+            let inner = match table.get(*key) {
+                Some(toml::Value::Table(inner)) => inner.clone(),
+                _ => toml::Table::new(),
+            };
+            toml::Value::Table(with_value(&inner, rest, value))
+        }
+    };
+    table
+        .clone()
+        .into_iter()
+        .chain([(path[0].to_owned(), placed)])
+        .collect()
+}
+
+/// The entries whose default the reference states in words, or not at
+/// all, and so no TOML value can be compared for: a key a file must give
+/// (`Required`, and each key of a price or of `[install]`), a key whose
+/// default is unset and means something said in words (the tool's own
+/// model, the first runner, the runner's `person_setup`), and a list or
+/// table whose default is what ris ships or nothing.
+const DEFAULTS_IN_WORDS: &[&str] = &[
+    "agents.<seat>.role",
+    "agents.<seat>.runner",
+    "agents.<seat>.model",
+    "agents.<seat>.reasoning",
+    "agents.<seat>.person_setup",
+    "agents.<seat>.hold_back.<window>",
+    "runner.allow.<list>",
+    "runner.person_setup",
+    "runner.keep_awake_with",
+    "push.remote",
+    "push.branch",
+    "prices.<model>.input",
+    "prices.<model>.output",
+    "prices.<model>.cache_read",
+    "prices.<model>.cache_write",
+    "install.build",
+    "install.artifact",
+    "install.to",
+    "install.dir",
+    "map.tests",
+    "map.effects.<language>.<kind>",
+];
+
+/// Each default the reference states as a value is the one the type
+/// reads: a file with one seat and that key set to that value reads as
+/// `Config::default()` with that seat, so that a default changed in the
+/// code and not in the reference, or the other way, fails here.
+#[test]
+fn each_default_the_reference_states_is_the_one_the_type_reads() {
+    let seat: toml::Table = toml::from_str("role = \"builder\"").unwrap();
+    let file = toml::Table::from_iter([(
+        "agents".to_owned(),
+        toml::Value::Table(toml::Table::from_iter([(
+            "<seat>".to_owned(),
+            toml::Value::Table(seat.clone()),
+        )])),
+    )]);
+    let defaults = Config {
+        agents: BTreeMap::from([(
+            "<seat>".to_owned(),
+            toml::Value::Table(seat).try_into::<AgentConfig>().unwrap(),
+        )]),
+        ..Config::default()
+    };
+    let entries = reference_entries();
+    let stale: Vec<&&str> = DEFAULTS_IN_WORDS
+        .iter()
+        .filter(|key| !entries.iter().any(|(entry, _)| entry == *key))
+        .collect();
+    assert_eq!(stale, Vec::<&&str>::new(), "listed, with no entry");
+    let differing: Vec<String> = entries
+        .iter()
+        .filter(|(key, _)| !DEFAULTS_IN_WORDS.contains(&key.as_str()))
+        .filter_map(|(key, text)| {
+            let Some(value) = stated_default(text) else {
+                return Some(format!("{key}: states no default as one TOML value"));
+            };
+            let path: Vec<&str> = key.split('.').collect();
+            match toml::Value::Table(with_value(&file, &path, value.clone())).try_into::<Config>() {
+                Ok(read) if read == defaults => None,
+                Ok(_) => Some(format!(
+                    "{key}: the reference says {value}, the type reads another"
+                )),
+                Err(e) => Some(format!("{key}: {value} does not read: {e}")),
+            }
+        })
+        .collect();
+    assert_eq!(differing, Vec::<String>::new());
+}
+
 /// Each example the reference gives is a configuration as it stands.
 #[test]
 fn the_reference_s_examples_parse() {
