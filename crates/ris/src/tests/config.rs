@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use super::*;
 
 #[test]
@@ -8,16 +10,252 @@ fn the_templates_parse() {
     assert!(c.denylist.is_empty());
     c.check_agent_names().unwrap();
     assert_eq!(c.install, None, "installing is off until configured");
-    let on = Config::parse(&Config::TEMPLATE.replace("# [install]", "[install]").replace(
-            "\n# build = \"cargo build --release -p ris\"\n# artifact = \"target/release/ris\"\n# to =",
-            "\nbuild = \"cargo build --release -p ris\"\nartifact = \"target/release/ris\"\nto =",
-        ))
-        .unwrap();
-    let install = on
-        .install
-        .expect("the template's example, uncommented, parses");
+    let on = Config::parse(&reference_example("[install]")).unwrap();
+    let install = on.install.expect("the reference's example parses");
     assert_eq!(install.artifact, "target/release/ris");
-    assert_eq!(on.agents.len(), 2, "the seats below stay seats");
+}
+
+/// The reference for the configuration's keys, `docs/configuration.md`.
+fn reference() -> String {
+    std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/configuration.md"
+    ))
+    .unwrap()
+}
+
+/// The TOML examples the reference gives, each a fenced block.
+fn reference_examples() -> Vec<String> {
+    reference()
+        .split("```toml\n")
+        .skip(1)
+        .map(|block| block.split("```").next().unwrap().to_owned())
+        .collect()
+}
+
+/// The reference's example that opens with `header`.
+fn reference_example(header: &str) -> String {
+    reference_examples()
+        .into_iter()
+        .find(|block| block.starts_with(header))
+        .unwrap_or_else(|| panic!("the reference gives an example of {header}"))
+}
+
+/// A configuration with every key the type reads given: each optional
+/// value present and each map holding one entry, keyed by the word the
+/// reference stands in for such a key (`<seat>`, `<model>`). Written
+/// without `..`, so that a field added to any of these types does not
+/// compile here until it is given, and so reaches the reference test.
+fn every_key_given() -> Config {
+    fn one<V>(key: &str, value: V) -> BTreeMap<String, V> {
+        BTreeMap::from([(key.to_owned(), value)])
+    }
+    let seat = AgentConfig {
+        role: Role::Builder,
+        runner: Some("claude".into()),
+        model: Some("m".into()),
+        reasoning: Some("high".into()),
+        person_setup: Some(false),
+        allow_read: vec!["Bash(rg *)".into()],
+        allow_write: vec!["Bash(make *)".into()],
+        start: false,
+        hold_back: one("<window>", crate::hold_back::Percent::parse("90%").unwrap()),
+    };
+    let price: crate::prices::KindPrices =
+        toml::from_str("input = 1\noutput = 1\ncache_read = 1\ncache_write = 1\n").unwrap();
+    Config {
+        agents: one("<seat>", seat),
+        denylist: vec!["x".into()],
+        main_line: "main".into(),
+        phase_branches: false,
+        confirm_empty_denylist: true,
+        trailers: false,
+        merge_on_close: false,
+        runner: RunnerConfig {
+            program: "claude".into(),
+            allow: one("<list>", vec!["Bash(ls *)".into()]),
+            network: vec!["h".into()],
+            write: vec!["w".into()],
+            quiet_after_seconds: 1,
+            check_stuck_multiple: 1,
+            preflight: false,
+            person_setup: Some(false),
+            wait_for_work: false,
+            keep_awake: false,
+            keep_awake_with: Some("k".into()),
+            pass_on_after: PassOnAfter::After(60_000),
+        },
+        docs_item: false,
+        worktrees: DEFAULT_WORKTREES.into(),
+        action_check_seconds: 1,
+        install: Some(crate::install::InstallConfig {
+            build: "b".into(),
+            artifact: "a".into(),
+            to: "t".into(),
+            dir: Some("d".into()),
+        }),
+        map: MapConfig {
+            contracts: vec!["c".into()],
+            tests: vec!["t".into()],
+            effects: one("<language>", one("<kind>", vec!["e".into()])),
+        },
+        spot_check: SpotCheckConfig {
+            scope: SpotScope::Changeset,
+            count: 1,
+        },
+        reviews: vec![ReviewKind::Code],
+        push: PushConfig {
+            record: PushRecord::Reflog,
+            remote: Some("r".into()),
+            branch: Some("b".into()),
+        },
+        prices: one("<model>", price),
+    }
+}
+
+/// The key of each value `table` holds, as a dotted path, a table's
+/// keys standing for themselves only through the values within them.
+fn key_paths(table: &toml::Table) -> BTreeSet<String> {
+    table
+        .iter()
+        .flat_map(|(key, value)| match value {
+            toml::Value::Table(inner) => key_paths(inner)
+                .into_iter()
+                .map(|path| format!("{key}.{path}"))
+                .collect(),
+            _ => BTreeSet::from([key.clone()]),
+        })
+        .collect()
+}
+
+/// The tables whose keys are the file's own words (a seat's name, a
+/// model's), each with the word the reference stands in for those keys.
+const KEYED_BY_THE_FILE: &[(&str, &str)] = &[
+    ("agents", "<seat>"),
+    ("agents.<seat>.hold_back", "<window>"),
+    ("runner.allow", "<list>"),
+    ("prices", "<model>"),
+    ("map.effects", "<language>"),
+    ("map.effects.<language>", "<kind>"),
+];
+
+/// `path` with each key that is the file's own word replaced by the word
+/// the reference stands in for it: `agents.heron.role` is
+/// `agents.<seat>.role`.
+fn general(path: &str) -> String {
+    path.split('.')
+        .map(|segment| segment.trim_matches('"'))
+        .fold(Vec::<String>::new(), |done, segment| {
+            let within = done.join(".");
+            let word = KEYED_BY_THE_FILE
+                .iter()
+                .find(|(table, _)| *table == within)
+                .map_or(segment, |(_, word)| word);
+            [done, vec![word.to_owned()]].concat()
+        })
+        .join(".")
+}
+
+/// Every key the configuration type reads, as the reference gives it.
+fn keys_the_type_reads() -> BTreeSet<String> {
+    let toml::Value::Table(given) = toml::Value::try_from(every_key_given()).unwrap() else {
+        panic!("a configuration is a table")
+    };
+    key_paths(&given)
+}
+
+/// The reference has an entry, a heading of the key in code, for every
+/// key the configuration type reads, and none for a key it does not, so
+/// that neither can change without the other.
+#[test]
+fn the_reference_gives_every_key_the_configuration_reads_and_no_other() {
+    let entries: BTreeSet<String> = reference()
+        .lines()
+        .filter_map(|line| line.strip_prefix("### `")?.strip_suffix('`'))
+        .map(str::to_owned)
+        .collect();
+    let read = keys_the_type_reads();
+    assert_eq!(
+        read.difference(&entries).collect::<Vec<_>>(),
+        Vec::<&String>::new(),
+        "keys the type reads that the reference has no entry for"
+    );
+    assert_eq!(
+        entries.difference(&read).collect::<Vec<_>>(),
+        Vec::<&String>::new(),
+        "entries in the reference for keys the type does not read"
+    );
+}
+
+/// Each example the reference gives is a configuration as it stands.
+#[test]
+fn the_reference_s_examples_parse() {
+    let examples = reference_examples();
+    assert!(!examples.is_empty());
+    for example in examples {
+        Config::parse(&example).unwrap_or_else(|e| panic!("{e}\n{example}"));
+    }
+}
+
+/// Every key the starter sets is one the type reads, and every table it
+/// gives in a comment, for the person to add, is one the type reads.
+#[test]
+fn every_key_in_the_starter_is_one_the_configuration_reads() {
+    let read = keys_the_type_reads();
+    let starter: toml::Table = toml::from_str(Config::TEMPLATE).unwrap();
+    let set: Vec<String> = key_paths(&starter)
+        .iter()
+        .map(|path| general(path))
+        .filter(|path| !read.contains(path))
+        .collect();
+    assert_eq!(set, Vec::<String>::new(), "keys the type does not read");
+    let commented: Vec<String> = Config::TEMPLATE
+        .lines()
+        .filter_map(|line| line.strip_prefix("# [")?.split(']').next())
+        .map(general)
+        .collect();
+    assert!(commented.len() >= 5, "{commented:?}");
+    let unread: Vec<&String> = commented
+        .iter()
+        .filter(|table| !read.iter().any(|key| key.starts_with(&format!("{table}."))))
+        .collect();
+    assert_eq!(
+        unread,
+        Vec::<&String>::new(),
+        "tables the type does not read"
+    );
+}
+
+/// The starter reads as the configuration with every key at its default,
+/// but for the seats it gives.
+#[test]
+fn the_starter_reads_as_the_defaults_but_for_its_seats() {
+    let starter = Config::parse(Config::TEMPLATE).unwrap();
+    assert_eq!(
+        Config {
+            agents: BTreeMap::new(),
+            ..starter
+        },
+        Config::default()
+    );
+}
+
+/// The starter is short enough to read in a minute, and its first line
+/// gives where every key is described. It holds the denylist, the seats,
+/// the keys set at their defaults with a line of comment each, and one
+/// line for each optional table: about 60 lines. 70 leaves room for a key
+/// or two more; a starter that needs more is restating the reference.
+#[test]
+fn the_starter_is_short_and_points_to_the_reference() {
+    let lines = Config::TEMPLATE.lines().count();
+    assert!(lines <= 70, "the starter is {lines} lines");
+    assert!(
+        Config::TEMPLATE
+            .lines()
+            .next()
+            .unwrap()
+            .contains("docs/configuration.md")
+    );
 }
 
 #[test]
@@ -104,14 +342,12 @@ fn a_denylist_filled_in_the_template_takes_effect() {
 fn recording_a_push_is_off_unless_set_and_names_its_branch_whole() {
     assert_eq!(Config::parse("").unwrap().push, PushConfig::default());
     let template = Config::parse(Config::TEMPLATE).unwrap();
-    assert_eq!(template.push.record, PushRecord::Off, "written as off");
-    let on = Config::TEMPLATE
-        .replace("record = \"off\"", "record = \"reflog\"")
-        .replace(
-            "# remote = \"origin\"\n# branch = \"main\"",
-            "remote = \"origin\"\nbranch = \"main\"",
-        );
-    let on = Config::parse(&on).unwrap();
+    assert_eq!(
+        template.push.record,
+        PushRecord::Off,
+        "the starter leaves it off"
+    );
+    let on = Config::parse(&reference_example("[push]")).unwrap();
     assert_eq!(on.push.record, PushRecord::Reflog);
     assert_eq!(on.push.remote.as_deref(), Some("origin"));
     assert_eq!(on.push.branch.as_deref(), Some("main"));
@@ -128,17 +364,11 @@ fn recording_a_push_is_off_unless_set_and_names_its_branch_whole() {
 fn prices_are_none_unless_given_and_a_model_s_are_given_whole() {
     assert!(Config::parse("").unwrap().prices.is_empty());
     assert!(Config::parse(Config::TEMPLATE).unwrap().prices.is_empty());
-    let example = Config::TEMPLATE
-        .replace("# [prices.", "[prices.")
-        .replace("# input = ", "input = ")
-        .replace("# output = ", "output = ")
-        .replace("# cache_read = ", "cache_read = ")
-        .replace("# cache_write = ", "cache_write = ");
-    let example = Config::parse(&example).unwrap();
+    let example = Config::parse(&reference_example("[prices.")).unwrap();
     assert_eq!(
         example.prices.keys().collect::<Vec<_>>(),
         ["model-name"],
-        "the template's example is a table as it stands"
+        "the reference's example is a table as it stands"
     );
     let given = Config::parse(
         "[prices.\"model-4.5\"]\ninput = 3\noutput = 15.0\ncache_read = 0.3\ncache_write = 3.75\n",

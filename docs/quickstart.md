@@ -344,7 +344,7 @@ for a phase closed this way reads the recorded commits, so it does not
 depend on the branch or on what the server called its merge.
 
 To have `ris metrics` run to the push, set `record = "reflog"` under
-`[push]` (it is `off` as `ris init` writes it). ris still reaches no
+`[push]` (it is `off` unless set). ris still reaches no
 network: it reads git's own record of the main line's remote-tracking
 branch, its upstream unless `remote` and `branch` under `[push]` give
 another. When you next open a phase, it records once, for each closed

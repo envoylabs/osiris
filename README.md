@@ -96,5 +96,6 @@ waits for it: push the phase's branch, have it merged there, pull, and
 `ris phase close` closes the phase once its work is on the main line.
 
 A lead, a builder and an auditor, step by step: `docs/quickstart.md`.
+Every key of `.osiris/config.toml`, with its default: `docs/configuration.md`.
 Building a client on `ris --json`: `docs/json.md`, with its JSON Schema
 in `docs/json.schema.json` (`ris schema` prints it).

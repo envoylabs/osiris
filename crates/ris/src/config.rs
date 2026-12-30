@@ -947,183 +947,35 @@ impl Config {
 
     /// The template `ris init` writes.
     pub const TEMPLATE: &'static str = "\
-# osiris configuration. Local to this machine; never exported.
+# osiris configuration; every key is described in docs/configuration.md
+# of the osiris repository, with its default and what it decides. This
+# file stays on this machine and is never exported.
+#
+# Set two things first: the denylist, below, and the seats, further on.
 
-# Terms that must never appear in harness state or commits: your name,
-# client names, your home directory. Matching is case-insensitive.
-# (Top-level keys go above the first [table]; below it, TOML reads them
-# as part of that table.) `ris phase open` refuses while this is empty:
-# fill it first, or set confirm_empty_denylist = true if empty is right.
+# Terms that must never reach harness state or a commit (your name,
+# client names, your home directory), matched case-insensitively.
+# `ris phase open` refuses while it is empty.
 denylist = []
 
-# The branch each phase's branch merges into when the phase closes.
+# Top-level keys stay above the first [table]: TOML reads a key below
+# a table's header as part of that table.
+# The branch a phase's branch merges into when the phase closes.
 main_line = \"main\"
-
-# Phase branches: `ris phase open` creates phase/P-n from main_line and
-# switches the main worktree to it; `ris phase close` merges it back and
-# deletes it. Set to false to manage branches yourself.
+# `ris phase open` makes the branch phase/P-n; close merges and deletes it.
 phase_branches = true
-
-# Whether ris merge requires Item: and Agent: trailers in commit
-# messages. Off, the log alone maps commits to items and authors.
+# `ris merge` requires the Item: and Agent: trailers on each commit.
 trailers = true
-
-# Whether ris phase close merges the phase branch into main_line. Off,
-# the merge is made on the git server (a pull or merge request): push
-# the branch, have it merged, pull main_line, then ris phase close,
-# which closes the phase once its work is on main_line and not before.
+# `ris phase close` merges the phase; false leaves that to the git server.
 merge_on_close = true
-
-# The reviews of a phase's whole change set an auditor does once the
-# phase's items have merged, each by the word `ris audit --review` takes:
-# code, the review for defects (`ris skill osiris-review`); simplify, the
-# pass for code that could be said more simply (`ris skill
-# osiris-simplify`); security, the review of what the change exposes
-# (`ris skill osiris-security`). All three when this line is absent. A
-# kind left out is not due, starts no auditor, and `ris phase close` does
-# not ask for it; a kind listed can still be skipped at one close with
-# its flag (--skip-code-review, --skip-simplify, --skip-security-review).
+# The reviews of a phase's whole change an auditor does before it closes.
 reviews = [\"code\", \"simplify\", \"security\"]
-
-# Where each writing seat's worktree goes: a path template, relative to this
-# checkout unless absolute. {repo} is this checkout's directory name and
-# {seat} the seat's name, which the template must contain.
+# Where each writing seat's worktree goes; it must contain {seat}.
 worktrees = \"../{repo}-{seat}\"
 
-# How seats' agents are run. `ris status` marks a running seat possibly
-# stuck once its output has been quiet for quiet_after_seconds; while
-# the checks or merge it handed over run, it is marked instead once the
-# check running has run check_stuck_multiple times its usual length, the
-# median of that check's passing runs in the open phase. Before
-# ris up starts any seat, preflight checks that the writing seats can
-# run the checks: each check's program is on PATH, and the build tools
-# it uses may write their caches (write) and reach their registries
-# (network); it lists any line missing. It also lists a seat whose agent
-# tool is not found or says it is signed out. Set preflight = false if
-# the build needs none of that. A seat ris up starts whose run ends with
-# nothing left for it waits, while the phase is open, and starts again
-# in a fresh session once there is something for its role; set
-# wait_for_work = false for one run per ris up. While a seat's run, its
-# handed-over checks and merge or the checks after a merge go, ris keeps
-# the machine from sleeping for want of input, with the system's own
-# tool (caffeinate on macOS; ris up says where it has none); a closed lid
-# still sleeps it. Set keep_awake = false to leave the machine to sleep.
-# A seat whose run ends on its agent tool's usage limit while it holds an
-# item keeps the item until it starts again. Set pass_on_after to a length
-# (30m, 2h) and ris returns the item to ready, for another seat to build
-# on its checkpoint, where the limit resets further off than that or at a
-# time not known; off, the default, never does.
-[runner]
-quiet_after_seconds = 600
-check_stuck_multiple = 3
-preflight = true
-wait_for_work = true
-keep_awake = true
-pass_on_after = \"off\"
-
-# What seats may use beyond their role's built-in list and the project's
-# checks, in Claude Code's syntax: Bash(command *) for a command, a tool's
-# name alone for a tool. read is allowed to every seat, write to every
-# writing seat, and a role's name (builder = [...]) to the seats of that
-# role; a seat's own lists are below. Nothing is allowed that no list
-# holds. A seat on codex reads files with shell commands, and `ris up`
-# does not start it until a command is listed for it under read: take
-# the comment marks off these to list the usual ones for every seat, or
-# use `ris seat allow --add-read ...`. A listed command is allowed with
-# any arguments, one that runs a program included (rg --pre): the lists
-# are a guardrail, and the sandbox is the boundary.
-# [runner.allow]
-# read = [\"Bash(cat *)\", \"Bash(ls *)\", \"Bash(head *)\", \"Bash(tail *)\", \"Bash(wc *)\", \"Bash(nl *)\", \"Bash(sed -n *)\", \"Bash(rg *)\", \"Bash(grep *)\"]
-# write = []
-
-# Whether ris records when each closed phase's work reached the remote,
-# so that metrics can run to the push. off records nothing. reflog reads
-# git's own record, reaching no network: when the person next runs a
-# command that reads git (ris phase open at the latest), ris looks for
-# each closed phase's closing commit on the main line's remote-tracking
-# branch and records once when the branch's reflog shows it arrived, by
-# a push from this checkout or a fetch. The branch is main_line's
-# upstream unless remote and branch name another (both, or neither).
-# Where the reflog no longer shows when it arrived, as for a phase
-# closed long before the key is turned on, nothing is recorded, and
-# metrics give that phase no push: the person or the advisor may record
-# one with `ris phase pushed P-n --at <time>`.
-[push]
-record = \"off\"
-# remote = \"origin\"
-# branch = \"main\"
-
-# What a million tokens of each kind cost on a model, in US dollars, so
-# that `ris metrics` can split a phase's spend by kind of token. ris has
-# no price of its own: with no table, or for a model the table leaves
-# out, it says the split is not known. One table for each model, by the
-# model as `ris metrics` lists it, with all four kinds. The numbers
-# below are an example and no model's prices: uncomment and put in what
-# your provider charges.
-# [prices.\"model-name\"]
-# input = 1.00
-# output = 5.00
-# cache_read = 0.10
-# cache_write = 1.25
-
-# The person's ris, rebuilt from the last merged commit (which passed
-# every check) and installed on your PATH, by `ris install` and on your
-# next command after a merge. For a project that builds ris itself. The
-# build runs in a checkout outside the repository (`dir`, by default in
-# your cache directory). Uncomment to turn it on.
-# [install]
-# build = \"cargo build --release -p ris\"
-# artifact = \"target/release/ris\"
-# to = \"~/.local/bin/ris\"
-
-# What `ris map` marks as contracts and formats, beside the files it
-# finds touching the outside for itself: path patterns relative to the
-# repository root, where * matches within a path segment and ** any
-# number of segments. Uncomment and list your own. `tests` lists the
-# test files, which the map leaves out and counts instead; by default,
-# every file under a tests, test or __tests__ directory, and every file
-# named as a test: *_test.go, *.test.ts, *.spec.ts (and .tsx, .js,
-# .jsx), *_test.clj (and .cljs, .cljc).
-# [map]
-# contracts = [\"docs/api.md\", \"src/wire/**\", \"**/*.proto\"]
-# tests = [\"**/tests/**\", \"**/*_test.go\"]
-#
-# Inside Rust, TypeScript, Go and Clojure files the map marks each line
-# that touches a database, the filesystem, the network or a process,
-# by the names the code uses (std::fs::read, fs.readFile, os.ReadFile,
-# clojure.java.io/file). It ships a list per language; add your own
-# names, or the prefixes they lie under, by language and kind.
-# [map.effects.rust]
-# database = [\"crate::db\"]
-
-# Agent seats. A name is a durable pseudonym for a seat, never a real
-# person's name. Set RIS_AGENT=<name> in an agent's environment,
-# and RIS_AGENT=person in the person's; unset is refused. A seat
-# started by `ris up` also has RIS_SEAT, its run's mark, which ris
-# reads first; never set it by hand.
-#
-# runner gives the agent tool that runs a seat: claude (Claude Code) or
-# codex (the OpenAI agent CLI). model, where given, is the model that
-# tool is asked for, in its own naming; without one the seat runs on the
-# tool's default. reasoning, where given, is the reasoning level it runs
-# at (for claude: low, medium, high, xhigh or max); without one, medium
-# is passed. person_setup says whether the seat's tool loads your own
-# setup for that tool (your settings, plugins, hooks, MCP servers and
-# skills); without it, [runner] person_setup decides for every seat, and
-# with neither it is loaded, so a hook or plugin of yours acts on the
-# seat's session. A seat's own allow lists are for that seat alone, in
-# the syntax of [runner.allow]:
-#   allow_read = [\"Bash(cat *)\", \"Bash(rg *)\"]
-#   allow_write = [\"Bash(make *)\"]
-# (allow_write on a writing seat only). hold_back, where given, has the
-# seat finish what it holds and take nothing new once a usage window of
-# its account reaches a share, until that window resets; each window is
-# named as the seat's tool reports it, which `ris status` shows:
-#   hold_back = { five_hour = \"90%\", seven_day = \"40%\" }
-# Without it, nothing holds the seat back: it claims until its tool
-# stops it. `ris seat add` writes a seat's
-# binding and `ris seat set` changes it, leaving the rest of this file as
-# it is.
+# The seats: each a durable pseudonym, never a person's name. role is
+# lead, builder, auditor or advisor; runner is claude or codex.
+# `ris seat add` and `ris seat set` write and change them.
 [agents.heron]
 role = \"lead\"
 runner = \"claude\"
@@ -1131,6 +983,32 @@ runner = \"claude\"
 [agents.wren]
 role = \"auditor\"
 runner = \"claude\"
+
+[runner]
+# Seconds of quiet output before `ris status` marks a seat possibly stuck.
+quiet_after_seconds = 600
+# Times its usual length a handed-over check runs before that mark.
+check_stuck_multiple = 3
+# `ris up` first checks that seats can run the checks and are signed in.
+preflight = true
+# A seat with nothing left to take waits and starts again when there is.
+wait_for_work = true
+# ris keeps the machine from sleeping while seats and checks run.
+keep_awake = true
+# How far off a usage limit's reset may be before its seat's item is passed on.
+pass_on_after = \"off\"
+
+# What seats may run beyond their role's own list. `ris up` starts a seat
+# on codex only once read lists a command: take these comment marks off.
+# [runner.allow]
+# read = [\"Bash(cat *)\", \"Bash(ls *)\", \"Bash(head *)\", \"Bash(tail *)\", \"Bash(wc *)\", \"Bash(nl *)\", \"Bash(sed -n *)\", \"Bash(rg *)\", \"Bash(grep *)\"]
+# write = []
+
+# Optional tables, each described with an example in the reference:
+# [push] records when each closed phase's work reached the remote; off.
+# [prices.\"<model>\"] gives what tokens cost, for `ris metrics`; none.
+# [install] rebuilds and installs ris after each merge; off.
+# [map] adds to what `ris map` marks as contracts, tests and effects.
 ";
 }
 
