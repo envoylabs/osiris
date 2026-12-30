@@ -1,6 +1,8 @@
 //! What `ris init` says: what it made, which starter check it wrote and
 //! from which file, or that it wrote none, and what to set next.
 
+use crate::config::CONFIG_FILE;
+use crate::project::DIR;
 use crate::schema;
 use crate::starter_check::{self, CHECK, Starter};
 
@@ -10,13 +12,15 @@ use super::Output;
 /// having written the checks file for `starter`.
 pub fn init(root: &str, local: bool, starter: &Starter) -> Output {
     let check = check_said(starter);
+    let config = format!("{DIR}/{CONFIG_FILE}");
+    let checks = starter_check::path();
     let text = if local {
         format!(
             "initialised .osiris with the rules inside it; nothing tracked changed\n  \
              (.osiris/ and CLAUDE.local.md are excluded in .git/info/exclude;\n   \
              CLAUDE.local.md imports .osiris/OSIRIS.md unless it already existed)\n  \
              check: {check}\n  \
-             next: set the denylist and seats in .osiris/config.toml and checks in .osiris/checks.toml,\n        \
+             next: set the denylist and seats in {config} and checks in {checks},\n        \
              then `ris phase open <goal>`"
         )
     } else {
@@ -24,7 +28,7 @@ pub fn init(root: &str, local: bool, starter: &Starter) -> Output {
             "initialised .osiris and wrote OSIRIS.md (the agents' rules)\n  \
              check: {check}\n  \
              next: point your agents' rules file at OSIRIS.md (for example `@OSIRIS.md` in CLAUDE.md),\n        \
-             set the denylist and seats in .osiris/config.toml and checks in .osiris/checks.toml,\n        \
+             set the denylist and seats in {config} and checks in {checks},\n        \
              then `ris phase open <goal>`"
         )
     };
