@@ -191,8 +191,17 @@ enum Cmd {
     #[command(hide = true)]
     Supervise {
         /// Start event of the process handing supervision to this build.
-        #[arg(long, hide = true, requires = "handed_over")]
+        /// Given only with `--handed-over`, which the command's own
+        /// function checks: the parser does not count the global flag
+        /// where a hand-over puts it, in front of the subcommand.
+        #[arg(long, hide = true)]
         started: Option<u64>,
+        /// Arguments a hand-over gave that this build does not know,
+        /// taken here so that the command's own function, and not the
+        /// parser, refuses them, after recording the end of the run that
+        /// handed over.
+        #[arg(hide = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        unknown: Vec<String>,
     },
     /// A seat's latest run output, as text. With no seat, every seat's,
     /// each line prefixed with its seat.
@@ -1575,8 +1584,8 @@ fn run_as(cli: &Cli, p: Project, actor: &Actor, styling: Styling) -> Result<Outp
             at_commit,
             now,
         } => cmd::up::down(p, actor, seats, cmd::up::stop_at(*at_commit, *now)),
-        Cmd::Supervise { started } => {
-            cmd::supervise::supervise(p, actor, cli.handed_over, *started)
+        Cmd::Supervise { started, unknown } => {
+            cmd::supervise::supervise(p, actor, cli.handed_over, *started, unknown)
         }
         Cmd::Logs { seat, follow } => match seat {
             Some(seat) => cmd::logs::logs(p, seat, *follow, json),

@@ -38,21 +38,32 @@ pub(crate) const ARGS: [&str; 1] = ["supervise"];
 
 /// `ris supervise`: be the project's supervisor until the log cannot be
 /// read or a newer ris takes over; at once where another supervisor is
-/// alive.
+/// alive. Handed over from the supervisor whose run started at event
+/// `previous`, it first records that run's end: handed over, or, where
+/// this build refuses the arguments it was handed (`unknown` among
+/// them), the refusal, so that the run does not end with no record. The
+/// handing build cannot record it: every append reads the log first
+/// (`Project::run_after`), and the read fails on the event it does not
+/// know.
 pub(crate) fn supervise(
     p: &Project,
     actor: &Actor,
     handed_over: bool,
     previous: Option<u64>,
+    unknown: &[String],
 ) -> Result<Output, CliError> {
     ris_core::command::require_seat_control(actor)?;
+    let given = arguments_given(handed_over, previous, unknown);
     // The supervisor resumes its loop on hand-over, so its writes stand alone.
     if handed_over {
         p.run(&Command::SupervisorEnded {
             started: previous,
-            reason: SupervisorEnd::HandedOver,
+            reason: given.as_ref().err().map_or(SupervisorEnd::HandedOver, |e| {
+                SupervisorEnd::Error(e.kind())
+            }),
         })?;
     }
+    given?;
     let lock = ris::status::supervisor_lock_file(p);
     let (started, result) = rounds(p, &lock, &|held, n| round(actor, held, &p.root, n));
     let ended = result.map_err(|error| handed_on(error, started));
@@ -71,6 +82,30 @@ pub(crate) fn supervise(
             ended: why.to_owned(),
         },
     ))
+}
+
+/// Whether `ris supervise` takes the arguments it was given: a start
+/// (`previous`) only where it was `handed_over`, and nothing this build
+/// does not know (`unknown`).
+fn arguments_given(
+    handed_over: bool,
+    previous: Option<u64>,
+    unknown: &[String],
+) -> Result<(), CliError> {
+    if !unknown.is_empty() {
+        return Err(CliError::refused(format_args!(
+            "`ris supervise` was given {}, which this ris does not know\n  \
+             next: `ris up` starts a supervisor with the arguments this ris gives",
+            unknown.join(" ")
+        )));
+    }
+    if previous.is_some() && !handed_over {
+        return Err(CliError::refused(
+            "`--started` is given only by a supervisor handing itself over, with `--handed-over`\n  \
+             next: `ris up` starts a supervisor; `ris supervise` is not run by hand",
+        ));
+    }
+    Ok(())
 }
 
 /// Take the supervisor's lock for a round and record the round's start
@@ -496,7 +531,7 @@ pub(crate) fn spawn(p: &Project, args: &[&str], file: std::fs::File) -> Result<C
 /// arguments it was started with ([`ARGS`]): it carries on from the log,
 /// and what this one appended is not appended again. Any other error is
 /// `e`.
-fn handed_on(e: CliError, started: Option<u64>) -> CliError {
+pub(crate) fn handed_on(e: CliError, started: Option<u64>) -> CliError {
     if matches!(e, CliError::HandOver { .. }) {
         return e;
     }
