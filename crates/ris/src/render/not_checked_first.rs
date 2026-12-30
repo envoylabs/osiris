@@ -8,7 +8,7 @@
 
 use ris_core::event::{Event, Structure};
 use ris_core::ids::{DecisionId, ItemId};
-use ris_core::primitives::RetireKind;
+use ris_core::primitives::{Blocker, RetireKind};
 use ris_core::standard::ReaderPoint;
 
 use crate::schema::metrics::{NotCheckedFirst, RetiredByKind};
@@ -74,7 +74,11 @@ fn retired(during: &[&Event]) -> RetiredByKind {
 /// the finish that stood for one before hand-overs were recorded), a
 /// later claim, or ris passing the item on from a seat stopped on a usage
 /// limit, which is no choice of the seat's. A claim that still stands, or
-/// that a decision set aside, has not ended so.
+/// that a decision set aside, has not ended so: the set-aside settles it,
+/// told by the decision among what the block records the item set aside
+/// on, whatever follows. A block on the seat's own request to retire the
+/// item records no decision and settles nothing, so the retire after it
+/// ends the claim.
 fn ended_with_no_commit(log: &[Event], claimed: u64, item: ItemId) -> bool {
     log.iter()
         .filter(|e| e.seq > claimed)
@@ -84,6 +88,11 @@ fn ended_with_no_commit(log: &[Event], claimed: u64, item: ItemId) -> bool {
             | Structure::ItemClaimed { item: i, .. }
             | Structure::ItemPassedOn { item: i, .. }
                 if *i == item =>
+            {
+                Some(false)
+            }
+            Structure::ItemBlocked { item: i, on }
+                if *i == item && on.iter().any(|b| matches!(b, Blocker::Decision(_))) =>
             {
                 Some(false)
             }

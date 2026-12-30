@@ -9,8 +9,8 @@ use ris_core::standard::ReaderPoint;
 use crate::project::Loaded;
 use crate::render::metrics::phase;
 use crate::written::{
-    add, after, agent, cited_change_shown, claim, done, explain, loaded, open, pass_on, raise,
-    read, release, retire, retire_as, retire_request_as,
+    add, after, agent, cited_change_shown, claim, decide, done, explain, loaded, open, pass_on,
+    raise, read, release, retire, retire_as, retire_request_as,
 };
 
 /// A substantive decision finch raises about no item.
@@ -123,6 +123,42 @@ fn a_claim_released_or_retired_with_no_commit_is_counted_and_a_finished_one_is_n
     // A retire of an item nobody claimed ends no claim.
     let (json, _) = counted(&after(phase_of(1), [retire(1, "not wanted")]));
     assert_eq!(json["claims_ended_with_no_commit"], 0);
+}
+
+#[test]
+fn a_claim_a_decision_set_aside_is_not_counted_though_the_item_is_retired_later() {
+    let l = after(
+        phase_of(1),
+        [
+            claim(1, "finch"),
+            raise(
+                agent("finch"),
+                Some(1),
+                DecisionClass::Substantive,
+                "Is the item still wanted?",
+                &["It is", "It is not"],
+            ),
+            explain(1, agent("finch")),
+            decide(1, 1, "the view is gone"),
+            retire_as(1, RetireKind::Unwanted, "D-1 says it is not wanted"),
+        ],
+    );
+    let (json, _) = counted(&l);
+    assert_eq!(json["claims_ended_with_no_commit"], 0);
+}
+
+#[test]
+fn a_claim_its_seat_asked_to_retire_is_counted_once_the_item_is_retired() {
+    let l = after(
+        phase_of(1),
+        [
+            claim(1, "finch"),
+            retire_request_as(1, "finch", RetireKind::Built, "I-9 merged it"),
+            retire(1, "as finch says"),
+        ],
+    );
+    let (json, _) = counted(&l);
+    assert_eq!(json["claims_ended_with_no_commit"], 1);
 }
 
 #[test]

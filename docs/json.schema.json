@@ -5868,7 +5868,7 @@
       "description": "How often work in a phase was spent on something not checked first,\ncounted from the events written while the phase was open.",
       "properties": {
         "claims_ended_with_no_commit": {
-          "description": "The claims (`item_claimed`) that ended with the item released by\nsomeone (an `item_ready` that records `by`) or retired, with no\ncommit handed over since the claim (`item_handed_over`). A claim\nris ended by passing the item on from a seat stopped on a usage\nlimit is not among them.",
+          "description": "The claims (`item_claimed`) that ended with the item released by\nsomeone (an `item_ready` that records `by`) or retired, with no\ncommit handed over since the claim (`item_handed_over`). A claim\nris ended by passing the item on from a seat stopped on a usage\nlimit is not among them, nor one a decision raised about the item\nset aside (an `item_blocked` on a decision), whatever followed.",
           "format": "uint",
           "minimum": 0,
           "type": "integer"

@@ -976,9 +976,12 @@ is `plugins and MCP servers: not listed in this tool's output`.
   `claims_ended_with_no_commit`, its `item_claimed` events after which
   the first of the item's events to settle it is its release by someone
   (an `item_ready` that carries `by`) or its `items_retired`, and not an
-  `item_handed_over`, an `item_done`, a later `item_claimed`, or an
+  `item_handed_over`, an `item_done`, a later `item_claimed`, an
   `item_passed_on`, which is ris taking the item from a seat stopped on
-  a usage limit; `decisions_failed_facts_checked`, its `decision_read`
+  a usage limit, or an `item_blocked` whose `on` holds a decision, which
+  is a substantive decision raised about the item setting it aside (a
+  block on a request to retire the item holds none, and the retire
+  after it counts); `decisions_failed_facts_checked`, its `decision_read`
   events that are the first reading of their decision and whose
   `failed` holds `facts_checked`; and `claims_shown_cited_change`, its
   `cited_change_shown` events. Each is a count of events, and none

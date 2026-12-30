@@ -560,7 +560,8 @@ pub struct NotCheckedFirst {
     /// someone (an `item_ready` that records `by`) or retired, with no
     /// commit handed over since the claim (`item_handed_over`). A claim
     /// ris ended by passing the item on from a seat stopped on a usage
-    /// limit is not among them.
+    /// limit is not among them, nor one a decision raised about the item
+    /// set aside (an `item_blocked` on a decision), whatever followed.
     pub claims_ended_with_no_commit: usize,
     /// The decisions whose first reading by an auditor (`decision_read`)
     /// was recorded in the phase and failed the point `facts-checked`.
