@@ -145,7 +145,7 @@ fn a_tool_that_is_signed_out_lists_each_of_its_seats() {
         Some(&path),
         &signed_out,
     );
-    let lacking = |seat: &str| Lacks::SignedIn {
+    let lacking = |seat: &str| Lacks::SignedOut {
         seat: seat.into(),
         runner: "claude",
         sign_in: "claude auth login".into(),

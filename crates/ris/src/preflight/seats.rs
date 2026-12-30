@@ -35,7 +35,7 @@ pub enum Lacks {
     },
     /// The tool says it is signed out; `sign_in` is the command that
     /// signs it in.
-    SignedIn {
+    SignedOut {
         seat: String,
         runner: &'static str,
         sign_in: String,
@@ -96,7 +96,7 @@ pub fn check(
                 });
             }
             let sign_in = out.get(&(runner, program.as_str()))?.clone();
-            Some(Lacks::SignedIn {
+            Some(Lacks::SignedOut {
                 seat,
                 runner,
                 sign_in,
@@ -130,7 +130,7 @@ pub fn render(lacks: &[Lacks]) -> String {
                 "  seat {seat} is on {runner}, whose program `{program}` is {}\n    next: {next}\n",
                 super::not_found(program)
             ),
-            Lacks::SignedIn {
+            Lacks::SignedOut {
                 seat,
                 runner,
                 sign_in,

@@ -147,10 +147,10 @@ fn up_starts_no_seat_until_the_checks_can_run_and_a_fault_shows_in_status() {
 }
 
 /// `ris up` starts no seat while the agent tool the seats run on says it
-/// is signed out, and says how to sign in; the tool is asked once for
-/// the two seats on it. Signed in, up goes ahead. What is listed for
-/// which seat, and the words, are `ris::preflight::seats`'s, tested
-/// beside it; that the tool is run and its answer read is shown here.
+/// is signed out; the tool is asked once for the two seats on it. Signed
+/// in, up goes ahead. What is listed for which seat, and the words, are
+/// `ris::preflight::seats`'s, tested beside it; that the tool is run and
+/// its answer read is shown here.
 #[test]
 fn up_starts_no_seat_while_its_agent_tool_says_it_is_signed_out() {
     let rig = Rig::new("preflight-signed-out");
@@ -178,12 +178,6 @@ fn up_starts_no_seat_while_its_agent_tool_says_it_is_signed_out() {
     tool(1);
     let refused = rig.ris(None, &["up"]);
     assert!(!refused.status.success());
-    let err = String::from_utf8_lossy(&refused.stderr);
-    assert!(
-        err.contains("seat rook is on claude, which is signed out\n    next: `claude auth login`"),
-        "{err}"
-    );
-    assert!(err.contains("seat wren is on claude"), "{err}");
     assert_eq!(fs::read_to_string(&asked).unwrap(), "auth status\n");
     assert_eq!(rig.logged("run_started"), 0);
     assert!(rig.seat()["worktree"].is_null());

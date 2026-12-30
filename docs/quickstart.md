@@ -174,7 +174,8 @@ runner and model.
 and a seat with no `runner` line is read the same way. One other is
 built: `runner = "codex"` starts the seat on the OpenAI agent CLI, the
 program `codex`, which `ris up` looks for on PATH before it starts
-anything, as it does every seat's tool. `model` is then a name that tool takes. `[runner] program` is
+anything, as it does every seat's tool unless `[runner] preflight =
+false` turns that look off. `model` is then a name that tool takes. `[runner] program` is
 Claude Code's and is not read for such a seat; `[runner] write` and
 `network` are, and so are the allow lists, which the hook that holds
 such a seat reads (how is said further on, with what holds a seat).
@@ -685,8 +686,11 @@ needs none of it (vendored dependencies, say).
 
 The same look covers the agent tool each seat it is about to start runs
 on. A seat whose tool's program is not found (a bare name on your PATH,
-a path where it says) is listed with what to do: install the tool, or
-give its path as `program` under `[runner]`. Claude Code, run as the
+a path where it says) is listed with what to do, by tool. For Claude
+Code: install it, or give its path as `program` under `[runner]`. For
+the OpenAI agent CLI, which is looked for on PATH as `codex` and for
+which `[runner] program` is not read: install it so that `codex` is on
+PATH, or take the `runner` line off the seat. Claude Code, run as the
 program `claude`, is also asked whether it is signed in, with `claude
 auth status`, once for all its seats and with no session started; where
 it answers that it is signed out, each seat on it is listed with the
