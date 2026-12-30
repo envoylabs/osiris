@@ -6298,7 +6298,7 @@
           "additionalProperties": {
             "$ref": "#/$defs/SeatWaiting"
           },
-          "description": "For each writing seat that had a run going while the phase was\nopen, how much of that time it had an item done and waiting to\nmerge.",
+          "description": "For each writing seat that had a run going while the phase was\nopen, or an item of the phase handed over and not yet merged, its\nrunning time and the time it was tied up waiting to merge.",
           "type": "object"
         },
         "where_time_went": {
@@ -9632,21 +9632,32 @@
       "type": "object"
     },
     "SeatWaiting": {
-      "description": "How much of a seat's running time in a phase it spent with an item\ndone and waiting to merge.",
+      "description": "A seat's time in a phase: its running time, and the time an item of\nthe phase it held was handed over and not yet merged.",
       "properties": {
         "running_ms": {
-          "description": "The time the seat had a run going while the phase was open, in\nmilliseconds.",
+          "description": "The time the seat had a run going while the phase was open, in\nmilliseconds; 0 for a seat here only for its `tied_up_ms`.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
         "share": {
-          "description": "`waiting_ms` as a share of `running_ms`, to a hundredth: 0.5 is\nhalf.",
+          "description": "Superseded by `tied_up_share`. `waiting_ms` as a share of\n`running_ms`, to a hundredth: 0.5 is half; 0 where `running_ms`\nis 0.",
+          "format": "double",
+          "type": "number"
+        },
+        "tied_up_ms": {
+          "description": "The time, inside the phase's time, in which an item of the phase\nthe seat held was done and not yet merged or refused, whether the\nseat had a run going or not, in milliseconds: the time the seat\nwas tied to its own checks and merge.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tied_up_share": {
+          "description": "`tied_up_ms` as a share of the phase's time, to a hundredth: 0.5\nis half.",
           "format": "double",
           "type": "number"
         },
         "waiting_ms": {
-          "description": "The part of `running_ms` in which an item the seat held was done\nand not yet merged or refused, in milliseconds.",
+          "description": "Superseded by `tied_up_ms`. The part of `running_ms` in which an\nitem the seat held, of any phase, was done and not yet merged or\nrefused, in milliseconds, the wait having no bound. A seat is not\nrunning while its item waits, so this is 0 for a seat with no\nitem left done from an earlier phase, and all of `running_ms` for\none with such an item.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -9655,7 +9666,9 @@
       "required": [
         "running_ms",
         "waiting_ms",
-        "share"
+        "share",
+        "tied_up_ms",
+        "tied_up_share"
       ],
       "type": "object"
     },

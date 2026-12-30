@@ -1401,14 +1401,31 @@ its openings, so an open phase is measured to the last thing recorded.
   a handed-over item with no agent running, so a merge may be counted at
   fewer seats than built it.
 - `waiting_to_merge` has, for each writing seat with a run going while
-  the phase was open, `running_ms`, that time; `waiting_ms`, the part of
-  it in which an item the seat held was done and waiting to merge; and
-  `share`, the second as a fraction of the first, to a hundredth. An
-  item waits from its `item_done` to the next event that merges it,
-  refuses its merge or takes it out of that state (`item_merged`,
-  `merge_refused`, `item_ready`, `item_blocked`, `item_claimed`, another
-  `item_done`, `item_superseded`, `items_retired`), and its wait is that
-  of the seat whose `item_claimed` came before the `item_done`.
+  the phase was open or an item of the phase waiting to merge:
+  `running_ms`, the time it had a run going while the phase was open, 0
+  for a seat there only for its wait; `tied_up_ms`, the time, inside the
+  phase's time, in which an item of the phase the seat held was waiting
+  to merge, whether the seat had a run going or not; and
+  `tied_up_share`, `tied_up_ms` as a fraction of the phase's time, to a
+  hundredth. Read together they give a seat's time working, its time
+  tied to its own checks and merge, and the rest. An item waits from its
+  `item_done` to the next event that merges it, refuses its merge or
+  takes it out of that state (`item_merged`, `merge_refused`,
+  `item_ready`, `item_blocked`, `item_claimed`, another `item_done`,
+  `item_superseded`, `items_retired`), and its wait is that of the seat
+  whose `item_claimed` came before the `item_done`. An item of the phase
+  is one whose phase, as the log has it now (the last of its
+  `item_added` and `item_scoped`), is the phase, so an item of an
+  earlier phase left done adds nothing.
+  `waiting_ms` and `share` are superseded by `tied_up_ms` and
+  `tied_up_share`, and keep their meaning: `waiting_ms` is the part of
+  `running_ms` in which an item the seat held, of any phase, was
+  waiting to merge, with no bound on the wait, and `share` is it as a
+  fraction of `running_ms`, to a hundredth, 0 where `running_ms` is 0.
+  A seat's session ends when it hands an item over, so a seat is not
+  running while its item waits, and the two are 0 for a seat with no
+  item left done from an earlier phase and the whole of its running
+  time for one with such an item.
 
 `cost` is what the phase cost, in the few figures a phase's
 measurements open with, over the runs started while it was open;

@@ -325,8 +325,8 @@ pub struct PhaseMetrics {
     /// which no time was spent and nothing merged is absent.
     pub by_seats_running: Vec<AtSeats>,
     /// For each writing seat that had a run going while the phase was
-    /// open, how much of that time it had an item done and waiting to
-    /// merge.
+    /// open, or an item of the phase handed over and not yet merged, its
+    /// running time and the time it was tied up waiting to merge.
     pub waiting_to_merge: BTreeMap<AgentName, SeatWaiting>,
 }
 
@@ -503,19 +503,32 @@ pub struct AtSeats {
     pub merged_per_hour: Measure<f64>,
 }
 
-/// How much of a seat's running time in a phase it spent with an item
-/// done and waiting to merge.
+/// A seat's time in a phase: its running time, and the time an item of
+/// the phase it held was handed over and not yet merged.
 #[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 pub struct SeatWaiting {
     /// The time the seat had a run going while the phase was open, in
-    /// milliseconds.
+    /// milliseconds; 0 for a seat here only for its `tied_up_ms`.
     pub running_ms: u64,
-    /// The part of `running_ms` in which an item the seat held was done
-    /// and not yet merged or refused, in milliseconds.
+    /// Superseded by `tied_up_ms`. The part of `running_ms` in which an
+    /// item the seat held, of any phase, was done and not yet merged or
+    /// refused, in milliseconds, the wait having no bound. A seat is not
+    /// running while its item waits, so this is 0 for a seat with no
+    /// item left done from an earlier phase, and all of `running_ms` for
+    /// one with such an item.
     pub waiting_ms: u64,
-    /// `waiting_ms` as a share of `running_ms`, to a hundredth: 0.5 is
-    /// half.
+    /// Superseded by `tied_up_share`. `waiting_ms` as a share of
+    /// `running_ms`, to a hundredth: 0.5 is half; 0 where `running_ms`
+    /// is 0.
     pub share: f64,
+    /// The time, inside the phase's time, in which an item of the phase
+    /// the seat held was done and not yet merged or refused, whether the
+    /// seat had a run going or not, in milliseconds: the time the seat
+    /// was tied to its own checks and merge.
+    pub tied_up_ms: u64,
+    /// `tied_up_ms` as a share of the phase's time, to a hundredth: 0.5
+    /// is half.
+    pub tied_up_share: f64,
 }
 
 /// How the substantive decisions seats raised for the person were

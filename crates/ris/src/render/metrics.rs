@@ -550,8 +550,16 @@ fn cost_of(l: &Loaded, phase: PhaseId, reports: &Reports<'_>, merged: usize) -> 
         &runs_of(&during),
         reports,
         merged,
-        crate::seats_running::of(&l.log, phase).running_ms(),
+        seat_figures(l, phase).running_ms(),
     )
+}
+
+/// The figures of `phase` by the writing seats running
+/// (`crate::seats_running`), each item's phase being the state's.
+fn seat_figures(l: &Loaded, phase: PhaseId) -> crate::seats_running::Figures {
+    crate::seats_running::of(&l.log, phase, |id| {
+        l.state.items.get(&id).and_then(|item| item.phase)
+    })
 }
 
 /// The phase before `phase`: the one with the next lower number.
@@ -673,7 +681,7 @@ fn phase_of_items(
     cost_before: Option<CostBefore>,
     reports: &Reports<'_>,
 ) -> PhaseMetrics {
-    let seats = crate::seats_running::of(&l.log, phase);
+    let seats = seat_figures(l, phase);
     let during: Vec<&Event> = during(&l.log, phase).collect();
     let runs = runs_of(&during);
     let cost = cost::of(

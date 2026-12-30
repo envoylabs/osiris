@@ -3058,7 +3058,8 @@ fn the_metrics_view_draws_where_the_items_time_went() {
 }
 
 /// The Metrics view draws what the phase did at each number of writing
-/// seats running and each seat's time waiting to merge as the document
+/// seats running and each seat's running time and time tied up waiting
+/// to merge, with its share of the phase, as the document
 /// gives them: a time in hours, minutes and seconds, a rate as so many
 /// an hour or as not known with why, and a share as a percentage. A
 /// phase with no time recorded says so.
@@ -3076,7 +3077,8 @@ fn the_metrics_view_draws_the_figures_by_seats_running() {
     let doc = set(
         &doc,
         "/phases/1/metrics/waiting_to_merge",
-        json!({"finch": {"running_ms": 7_200_000, "waiting_ms": 3_600_000, "share": 0.5}}),
+        json!({"finch": {"running_ms": 7_200_000, "waiting_ms": 0, "share": 0.0,
+                          "tied_up_ms": 3_600_000, "tied_up_share": 0.25}}),
     );
     let docs = Docs {
         metrics: doc,
@@ -3114,12 +3116,12 @@ fn the_metrics_view_draws_the_figures_by_seats_running() {
         [
             "seat",
             "running",
-            "done and waiting to merge",
-            "share of running",
+            "handed over, not merged",
+            "share of the phase",
             "finch",
             "2h 0m 0s",
             "1h 0m 0s",
-            "50%",
+            "25%",
         ]
     );
 
