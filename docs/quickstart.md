@@ -1564,10 +1564,21 @@ retired too: its claim ends, the seat is sent a handoff saying so, and
 what it had not committed stays in its worktree. One whose merge is
 under way is refused until the merge ends.
 
+`--kind` records why the items leave the work, beside the reason:
+`built` (merged work already does what they ask), `duplicate` (another
+item asks for the same) or `unwanted` (the work is no longer wanted).
+`ris metrics P-n` counts the phase's retired items by it, under `not
+checked first`, with the claims that ended with no commit handed over,
+the decisions whose first reading failed the point on checked facts,
+and the claims whose brief said that cited code had changed. Nothing is
+read out of the reason: a retire with no kind is counted as `kind not
+recorded`, unless it answers a seat's request that gave one, whose kind
+it then records.
+
 A seat that finds an item has nothing left to build, because merged
 work already does what it asks, does not raise a decision: it asks
-you to retire the item with `ris item retire-request I-n --reason
-"<why>"`, and the item is set aside until you answer. `ris status`,
+you to retire the item with `ris item retire-request I-n --kind built
+--reason "<why>"`, and the item is set aside until you answer. `ris status`,
 `ris summary` and the Decisions view of the window list each open
 request with its item, the seat and the reason, apart from the
 decisions. You answer one of two ways:

@@ -30,6 +30,7 @@ fn a_request_sets_the_item_aside_until_the_person_retires_it() {
             Structure::RetireRequested {
                 item: ItemId(1),
                 by: agent("heron"),
+                kind: None,
             },
             Structure::ItemBlocked {
                 item: ItemId(1),
@@ -87,6 +88,119 @@ fn superseding_the_item_closes_the_request() {
         (&ItemState::Superseded { by: ItemId(2) }, &None)
     );
     assert_eq!(h.state.retire_requests().count(), 0);
+}
+
+/// The kind the last retire in `h`'s log records.
+fn retired_as(h: &Harness) -> Option<RetireKind> {
+    match &h.log.last().unwrap().structure {
+        Structure::ItemsRetired { kind, .. } => *kind,
+        other => panic!("{other:?} is no retire"),
+    }
+}
+
+#[test]
+fn a_retire_records_the_kind_it_gives_or_else_the_one_its_requests_agree_on() {
+    let ready = || item_in(ItemStateKind::Ready);
+    // I-1 with heron's request to retire it as already built.
+    let asked = || ready().must(asks_retire_as(1, "heron", Some(RetireKind::Built)));
+    // Given by the person: recorded, with no request.
+    let given = ready().must(retire_as(&[1], Some(RetireKind::Unwanted), Actor::Person));
+    assert_eq!(retired_as(&given), Some(RetireKind::Unwanted));
+    // None given and no request: none recorded.
+    assert_eq!(retired_as(&ready().must(retire(&[1], Actor::Person))), None);
+    // None given: the kind of the seat's request.
+    assert_eq!(
+        h_request_kind(&asked(), 1),
+        Some(RetireKind::Built),
+        "the request keeps its kind"
+    );
+    assert_eq!(
+        retired_as(&asked().must(retire(&[1], Actor::Person))),
+        Some(RetireKind::Built)
+    );
+    // The person's kind stands over the request's.
+    let over = asked().must(retire_as(&[1], Some(RetireKind::Duplicate), Actor::Person));
+    assert_eq!(retired_as(&over), Some(RetireKind::Duplicate));
+    // Two items, one with no request: the requests do not agree.
+    assert_eq!(
+        retired_as(&asked().must(retire(&[1, 2], Actor::Person))),
+        None
+    );
+    // Two requests of different kinds: none recorded.
+    let differing = asked().must(asks_retire_as(2, "wren", Some(RetireKind::Duplicate)));
+    assert_eq!(
+        retired_as(&differing.must(retire(&[1, 2], Actor::Person))),
+        None
+    );
+}
+
+/// The kind of the open request to retire I-<item> in `h`.
+fn h_request_kind(h: &Harness, item: u32) -> Option<RetireKind> {
+    h.state.items[&ItemId(item)]
+        .retire_request
+        .as_ref()
+        .and_then(|r| r.kind)
+}
+
+/// An event written before retires recorded a kind has none, and one
+/// written with none is stored as those were, so its hash is the same.
+#[test]
+fn a_retire_and_a_request_with_no_kind_are_stored_without_the_key() {
+    let retired = |kind| Structure::ItemsRetired {
+        items: vec![ItemId(1)],
+        kind,
+    };
+    let old = r#"{"event":"items_retired","items":["I-1"]}"#;
+    assert_eq!(serde_json::to_string(&retired(None)).unwrap(), old);
+    assert_eq!(
+        serde_json::from_str::<Structure>(old).unwrap(),
+        retired(None)
+    );
+    assert_eq!(
+        serde_json::to_string(&retired(Some(RetireKind::Built))).unwrap(),
+        r#"{"event":"items_retired","items":["I-1"],"kind":"built"}"#
+    );
+    let asked = Structure::RetireRequested {
+        item: ItemId(1),
+        by: agent("heron"),
+        kind: None,
+    };
+    let old = r#"{"event":"retire_requested","item":"I-1","by":"heron"}"#;
+    assert_eq!(serde_json::to_string(&asked).unwrap(), old);
+    assert_eq!(serde_json::from_str::<Structure>(old).unwrap(), asked);
+}
+
+#[test]
+fn a_shown_cited_change_is_recorded_for_the_seat_that_holds_the_item() {
+    let claimed = item_in(ItemStateKind::Claimed);
+    let shown = |item, to: &str| Command::CitedChangeShow {
+        item: ItemId(item),
+        to: agent(to),
+    };
+    assert_eq!(
+        claimed.answer(&shown(1, "wren")),
+        Err(Refusal::NotTheClaimant {
+            item: ItemId(1),
+            holder: agent("heron"),
+        })
+    );
+    assert_eq!(
+        claimed.answer(&shown(99, "heron")),
+        Err(Refusal::UnknownItem(ItemId(99)))
+    );
+    let h = claimed.must(shown(1, "heron"));
+    assert_eq!(
+        last(&h, 1),
+        [Structure::CitedChangeShown {
+            item: ItemId(1),
+            to: agent("heron"),
+        }]
+    );
+    // The claim stands as it was.
+    assert_eq!(
+        item_state_kind(&h.state.items[&ItemId(1)].state),
+        ItemStateKind::Claimed
+    );
 }
 
 #[test]
@@ -187,6 +301,7 @@ fn a_request_is_a_seat_s_of_an_unfinished_item_it_may_give_up() {
         ready.answer(&Command::RetireRequest {
             item: ItemId(1),
             reason: t("nothing to build"),
+            kind: None,
             actor: Actor::Person,
         }),
         Err(Refusal::RetireRequestIsForASeat(ItemId(1)))
@@ -195,6 +310,7 @@ fn a_request_is_a_seat_s_of_an_unfinished_item_it_may_give_up() {
         ready.answer(&Command::RetireRequest {
             item: ItemId(1),
             reason: t(" "),
+            kind: None,
             actor: Actor::Agent(agent("heron")),
         }),
         Err(Refusal::RetireNeedsReason)

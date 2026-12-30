@@ -37,8 +37,8 @@ use crate::ids::{
     MessageId, PhaseId,
 };
 use crate::primitives::{
-    Blocker, ConfigCommand, DecisionClass, MessageKind, Process, ReviewKind, RiskLevel, RunUsage,
-    StopAt, WorkKind,
+    Blocker, ConfigCommand, DecisionClass, MessageKind, Process, RetireKind, ReviewKind, RiskLevel,
+    RunUsage, StopAt, WorkKind,
 };
 use crate::standard::{Point, ReaderPoint};
 use crate::text::Text;
@@ -182,6 +182,14 @@ pub enum Structure {
         item: ItemId,
         agent: AgentName,
     },
+    /// The brief `to` was given at its claim of `item` said that merged
+    /// work had changed code the item cites since the item was written.
+    /// A record that nothing signals by and that changes no state: it is
+    /// there so that such claims can be counted.
+    CitedChangeShown {
+        item: ItemId,
+        to: AgentName,
+    },
     /// A substantive decision was raised about a claimed item, which is
     /// set aside until it is taken.
     ItemBlocked {
@@ -286,19 +294,29 @@ pub enum Structure {
     },
     /// The person took items that will not be built out of the work,
     /// for good, with nothing to replace them. The text part carries
-    /// `reason`, one for every item given.
+    /// `reason`, one for every item given. `kind` is why they leave the
+    /// work, as the person gave it, or as the seat that asked for the
+    /// retirement gave it where the person gave none; absent where neither
+    /// did, and on events written before it existed, which keep their
+    /// hash.
     ItemsRetired {
         items: Vec<ItemId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<RetireKind>,
     },
     /// `by`, a seat that found nothing left to build in `item`, asked the
     /// person to retire it. The text part carries `reason`, which says
     /// what merged work leaves nothing to build. The item is set aside on
     /// the request by the `ItemBlocked` emitted with it; the person
     /// answers by retiring the item (`ItemsRetired`) or by refusing the
-    /// request (`RetireRefused`).
+    /// request (`RetireRefused`). `kind` is why the seat says the item
+    /// leaves the work; absent where it gave none, and on events written
+    /// before it existed, which keep their hash.
     RetireRequested {
         item: ItemId,
         by: AgentName,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<RetireKind>,
     },
     /// The person refused the open request to retire `item`: it is no
     /// longer set aside on the request, and returns to ready by the

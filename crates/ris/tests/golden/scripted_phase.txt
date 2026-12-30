@@ -134,8 +134,12 @@ ris decision follow-ups         # taken decisions waiting for their work; read b
 - An item with nothing left to build, because merged work already
   does what it asks, is not a decision: nothing is being judged
   between options. Ask the person to retire it with `ris item
-  retire-request I-7 --reason "..."`, citing the merged commit or item
-  that does the work, and take another. It is refused for an item
+  retire-request I-7 --kind built --reason "..."`, citing the merged
+  commit or item that does the work, and take another. The kind is
+  recorded beside the reason, and `ris metrics` counts retirements by
+  it: `built` where merged work already does what the item asks, and
+  `duplicate` where another item asks for the same work, which the
+  reason then cites. It is refused for an item
   another seat holds, and for one done or merged. The item is set
   aside, so no seat claims it, until the person answers: `ris item
   retire` retires it and closes the request, and a refusal returns it

@@ -296,6 +296,9 @@ impl State {
             // A worker's process is read from the log by what stops it;
             // nothing in the state depends on it.
             Structure::WorkBegun { .. } => self,
+            // What a brief showed is counted from the log; nothing in the
+            // state depends on it.
+            Structure::CitedChangeShown { .. } => self,
             // A checkpoint is read from the log by what shows it; nothing
             // in the state depends on it.
             Structure::CheckpointMade { .. }
@@ -341,20 +344,23 @@ impl State {
                 }
             }
             // Retiring an item closes any request to retire it.
-            Structure::ItemsRetired { items } => items.iter().try_fold(self, |s, item| {
+            Structure::ItemsRetired { items, .. } => items.iter().try_fold(self, |s, item| {
                 s.with_item(seq, *item, |i| Item {
                     state: ItemState::Retired { at: seq },
                     retire_request: None,
                     ..i.clone()
                 })
             })?,
-            Structure::RetireRequested { item, by } => self.with_item(seq, *item, |i| Item {
-                retire_request: Some(RetireRequest {
-                    by: by.clone(),
-                    at: seq,
-                }),
-                ..i.clone()
-            })?,
+            Structure::RetireRequested { item, by, kind } => {
+                self.with_item(seq, *item, |i| Item {
+                    retire_request: Some(RetireRequest {
+                        by: by.clone(),
+                        at: seq,
+                        kind: *kind,
+                    }),
+                    ..i.clone()
+                })?
+            }
             // The move back to Ready, where nothing else holds the item,
             // is its own event, emitted by apply.
             Structure::RetireRefused { item, .. } => self.with_item(seq, *item, |i| Item {

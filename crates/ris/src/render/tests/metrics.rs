@@ -295,6 +295,7 @@ fn a_retired_item_is_left_out_of_a_closed_phase_s_times_and_counted() {
             vec![
                 Structure::ItemsRetired {
                     items: vec![ItemId(2)],
+                    kind: None,
                 },
                 Structure::PhaseClosed {
                     phase: p,

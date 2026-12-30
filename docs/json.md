@@ -344,10 +344,18 @@ is `plugins and MCP servers: not listed in this tool's output`.
   replaced, and one such item refuses the whole command;
   `{"already_depends_on": "I-n"}` where the item depends on every item
   given already; `{"depends_on_retired": "I-m"}`; and `unknown_item`.
-- `ris item retire I-n [I-m ...] --reason "<why>"`, the person's only:
+- `ris item retire I-n [I-m ...] --reason "<why>" [--kind <kind>]`, the
+  person's only:
   `items`, those retired, each once, in the order given. One
   `items_retired` event records them all, its text part carrying the
-  one `reason`. A retired item's `state` is `retired` and its record
+  one `reason`. The event carries `kind`, why the items leave the work
+  (`built`, merged work already does what they ask; `duplicate`,
+  another item asks for the same; `unwanted`, the work is no longer
+  wanted), where `--kind` gives one, or else where every item given has
+  an open request to retire it and those requests carry the same kind;
+  otherwise it has no `kind`, as an event written before retires
+  recorded one has none. Nothing is decided from the words of the
+  reason. A retired item's `state` is `retired` and its record
   carries `retired_reason`; it is final, never offered, claimed,
   brought in or tagged, and `ris summary --all` leaves it out. It takes
   an item that is ready, blocked, claimed, or done and never merged; a
@@ -371,14 +379,16 @@ is `plugins and MCP servers: not listed in this tool's output`.
   `ris item add` citing a finding another item is already for, with
   neither `--further` nor `--no-rework`. A retirement closes the item's open request to
   retire it, if it has one.
-- `ris item retire-request I-n --reason "<why>"`, a writing seat's or
+- `ris item retire-request I-n --reason "<why>" [--kind <kind>]`, a
+  writing seat's or
   an auditor's (an advisor is refused it by its role): a request that
   the person retire an item in which there is nothing left to build,
   with the reason, which cites the merged commit or item that does the
   work. It is not a decision, and no decision is raised or taken
   anywhere in its flow. `item`; `refused`, `false`; `seat`, the seat
   that asked; and `state`, the item's state after, `blocked`. One
-  `retire_requested` event records it, with `item` and `by`, its text
+  `retire_requested` event records it, with `item` and `by`, and with
+  `kind` (as on `items_retired`) where `--kind` gives one, its text
   part carrying `reason`, and an `item_blocked` event sets the item
   aside on `{"kind": "retire_request"}`, a blocker with no `id`, beside
   what it was set aside on already. It takes an item that is ready,
@@ -942,6 +952,25 @@ is `plugins and MCP servers: not listed in this tool's output`.
   they stand failed, each with `decision`, `raised_by`, `read_by` and
   `failed`. The two lists are of the queue as the review began,
   whatever phase raised each decision.
+- Work spent on something not checked first, counted. `ris claim`
+  writes a `cited_change_shown` event (`item`, and `to`, the seat)
+  after its `item_claimed` where the brief it prints says that merged
+  work has changed code the item cites (`cited_changed` is not empty);
+  the event changes no state. `ris metrics P-n` carries
+  `not_checked_first`, counted from the events written while the phase
+  was open: `retired`, the items of its `items_retired` events by the
+  `kind` each event carries (`built`, `duplicate`, `unwanted`, and
+  `kind_not_recorded` for an event with none);
+  `claims_ended_with_no_commit`, its `item_claimed` events after which
+  the first of the item's events to settle it is its release by someone
+  (an `item_ready` that carries `by`) or its `items_retired`, and not an
+  `item_handed_over`, an `item_done`, a later `item_claimed`, or an
+  `item_passed_on`, which is ris taking the item from a seat stopped on
+  a usage limit; `decisions_failed_facts_checked`, its `decision_read`
+  events that are the first reading of their decision and whose
+  `failed` holds `facts_checked`; and `claims_shown_cited_change`, its
+  `cited_change_shown` events. Each is a count of events, and none
+  reads a reason, a goal or a finding.
 - How seats held back near their usage limit, counted. A run's start
   or stop that finds its seat holding back, where the log has no hold
   of that seat standing, is followed by a `hold_began` event (`seat`,
@@ -1291,6 +1320,9 @@ still held has `held_ms` unknown. `held_back` gives, by seat, how often
 and for how long each seat held back near its limit, as "How seats
 held back near their usage limit, counted" under "What a client reads
 most" says.
+`not_checked_first` counts how often work was spent on something not
+checked first, as "Work spent on something not checked first, counted"
+under "What a client reads most" says.
 `where_time_went` says where the time of the phase's items went
 between their adding and their merge, and how full the line of merges
 was, from the events the log records for them. `hand_overs` counts the

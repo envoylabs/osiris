@@ -17,8 +17,8 @@ use crate::ids::{
 use crate::primitives::{ActionState, Decision, SupervisorEnd};
 use crate::primitives::{
     Blocker, ConfigCommand, DecisionClass, DecisionState, FollowUp, ItemState, MessageKind,
-    ModelTokens, PhaseState, Process, PushSource, ReviewKind, RiskLevel, RunUsage, StopAt,
-    WorkKind,
+    ModelTokens, PhaseState, Process, PushSource, RetireKind, ReviewKind, RiskLevel, RunUsage,
+    StopAt, WorkKind,
 };
 use crate::refusal::Refusal;
 use crate::standard::{self, Fault, Point, ReaderPoint};
@@ -188,6 +188,14 @@ pub enum Command {
     Claim {
         item: ItemId,
         agent: AgentName,
+    },
+    /// Record that the brief `to` was given at its claim of `item` said
+    /// that merged work had changed code the item cites. The shell gives
+    /// this after the claim, since what merged work changed is git's to
+    /// say. An item the log holds, which no other seat holds.
+    CitedChangeShow {
+        item: ItemId,
+        to: AgentName,
     },
     /// Raise a decision. A mechanical one is taken at once by the
     /// raiser, with its recommendation, and logged; a substantive one is
@@ -639,20 +647,26 @@ pub enum Command {
     /// Take items that will not be built out of the work for good, with
     /// one reason for them all and nothing to replace them. Each must be
     /// unmerged and held by no seat, and none may be waited on by an
-    /// item left unretired. The person's only.
+    /// item left unretired. The person's only. `kind` is why they leave
+    /// the work; where none is given, the kind the seats that asked for
+    /// the retirement gave is recorded, where each item has an open
+    /// request and they agree.
     Retire {
         items: Vec<ItemId>,
         reason: Text,
+        kind: Option<RetireKind>,
         actor: Actor,
     },
     /// Ask the person to retire an item in which there is nothing left
     /// to build, for `reason`, which says what merged work leaves
     /// nothing; the item is set aside while the request stands. A seat's
     /// only, of an item nobody else holds and that is not finished;
-    /// which seats may ask is the shell's to check.
+    /// which seats may ask is the shell's to check. `kind` is why the
+    /// seat says the item leaves the work, where it gives one.
     RetireRequest {
         item: ItemId,
         reason: Text,
+        kind: Option<RetireKind>,
         actor: Actor,
     },
     /// Refuse the open request to retire an item, for `reason`, which is
@@ -710,6 +724,7 @@ impl Command {
             Self::PhaseReview { .. } => CommandKind::PhaseReview,
             Self::ItemAdd { .. } => CommandKind::ItemAdd,
             Self::Claim { .. } => CommandKind::Claim,
+            Self::CitedChangeShow { .. } => CommandKind::CitedChangeShow,
             Self::DecisionRaise {
                 class: DecisionClass::Mechanical,
                 ..
@@ -994,6 +1009,15 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
         } => follow_up_record(state, kind, *decision, by, items, why.as_ref()),
 
         Command::Claim { item, agent } => claim(state, kind, *item, agent),
+
+        Command::CitedChangeShow { item, to } => {
+            require_item(state, *item)?;
+            require_claimant(state, *item, &Actor::Agent(to.clone()))?;
+            Ok(vec![Effect::new(Structure::CitedChangeShown {
+                item: *item,
+                to: to.clone(),
+            })])
+        }
 
         Command::DecisionRaise {
             by,
@@ -1558,13 +1582,15 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
         Command::Retire {
             items,
             reason,
+            kind: why,
             actor,
-        } => retire(state, kind, items, reason, actor),
+        } => retire(state, kind, items, reason, *why, actor),
         Command::RetireRequest {
             item,
             reason,
+            kind: why,
             actor,
-        } => retire_request(state, kind, *item, reason, actor),
+        } => retire_request(state, kind, *item, reason, *why, actor),
         Command::RetireRefuse {
             item,
             reason,
@@ -2853,6 +2879,7 @@ fn retire(
     kind: CommandKind,
     items: &[ItemId],
     reason: &Text,
+    why: Option<RetireKind>,
     actor: &Actor,
 ) -> Result<Vec<Effect>, Refusal> {
     if *actor != Actor::Person {
@@ -2881,9 +2908,22 @@ fn retire(
             });
         }
     }
+    let kind = why.or_else(|| requested_kind(state, &named));
     Ok(vec![
-        Effect::new(Structure::ItemsRetired { items: named }).with("reason", reason),
+        Effect::new(Structure::ItemsRetired { items: named, kind }).with("reason", reason),
     ])
+}
+
+/// The kind the open requests to retire `items` give, where every item
+/// has one and they give the same: what a retire that gives no kind of
+/// its own is recorded with.
+fn requested_kind(state: &State, items: &[ItemId]) -> Option<RetireKind> {
+    items
+        .iter()
+        .map(|item| state.items[item].retire_request.as_ref()?.kind)
+        .all_equal_value()
+        .ok()
+        .flatten()
 }
 
 /// A seat asks the person to retire `item`, which it found nothing left
@@ -2895,6 +2935,7 @@ fn retire_request(
     kind: CommandKind,
     item: ItemId,
     reason: &Text,
+    why: Option<RetireKind>,
     actor: &Actor,
 ) -> Result<Vec<Effect>, Refusal> {
     let Actor::Agent(by) = actor else {
@@ -2911,6 +2952,7 @@ fn retire_request(
         Effect::new(Structure::RetireRequested {
             item,
             by: by.clone(),
+            kind: why,
         })
         .with("reason", reason),
         set_aside_on(state, item, Blocker::RetireRequest),

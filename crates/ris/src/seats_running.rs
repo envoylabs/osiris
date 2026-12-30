@@ -188,7 +188,7 @@ fn ends_wait(s: &Structure, item: ItemId) -> bool {
         | Structure::ItemClaimed { item: i, .. }
         | Structure::ItemDone { item: i, .. }
         | Structure::ItemSuperseded { item: i, .. } => *i == item,
-        Structure::ItemsRetired { items } => items.contains(&item),
+        Structure::ItemsRetired { items, .. } => items.contains(&item),
         _ => false,
     }
 }

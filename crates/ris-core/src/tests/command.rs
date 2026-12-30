@@ -272,6 +272,7 @@ fn item_command(kind: CommandKind) -> Option<Command> {
         | CommandKind::Rewrite
         | CommandKind::ReadDecision
         | CommandKind::RaiseRefused
+        | CommandKind::CitedChangeShow
         | CommandKind::PhaseOpen
         | CommandKind::PhaseClose
         | CommandKind::PhaseReview
@@ -1483,18 +1484,30 @@ fn a_dependency_is_on_a_live_item_and_for_an_item_not_finished() {
 }
 
 fn retire(items: &[u32], actor: Actor) -> Command {
+    retire_as(items, None, actor)
+}
+
+/// A retire of `items` that gives `kind`.
+fn retire_as(items: &[u32], kind: Option<RetireKind>, actor: Actor) -> Command {
     Command::Retire {
         items: items.iter().map(|n| ItemId(*n)).collect(),
         reason: t("will not be built"),
+        kind,
         actor,
     }
 }
 
 /// `seat` asking the person to retire `item`, with a reason.
 fn asks_retire(item: u32, seat: &str) -> Command {
+    asks_retire_as(item, seat, None)
+}
+
+/// `seat` asking the person to retire `item`, with a reason and `kind`.
+fn asks_retire_as(item: u32, seat: &str, kind: Option<RetireKind>) -> Command {
     Command::RetireRequest {
         item: ItemId(item),
         reason: t("merged work already does it"),
+        kind,
         actor: Actor::Agent(agent(seat)),
     }
 }
@@ -1510,6 +1523,7 @@ fn only_the_person_retires_with_a_reason_and_a_merged_item_stands() {
         h.answer(&Command::Retire {
             items: vec![ItemId(2)],
             reason: t(" "),
+            kind: None,
             actor: Actor::Person,
         }),
         Err(Refusal::RetireNeedsReason)
@@ -1536,7 +1550,8 @@ fn only_the_person_retires_with_a_reason_and_a_merged_item_stands() {
     assert_eq!(
         e.structure,
         Structure::ItemsRetired {
-            items: vec![ItemId(2)]
+            items: vec![ItemId(2)],
+            kind: None,
         },
         "each item once"
     );
@@ -1724,6 +1739,7 @@ fn every_refusal_of_a_retire_says_what_to_do_next() {
                         .map(move |items| Command::Retire {
                             items,
                             reason: reason.clone(),
+                            kind: None,
                             actor: actor.clone(),
                         })
                 })
@@ -3115,6 +3131,7 @@ fn a_finding_whose_only_item_is_retired_or_superseded_takes_another() {
     let retired = h.must(Command::Retire {
         items: vec![first],
         reason: t("not needed"),
+        kind: None,
         actor: Actor::Person,
     });
     let h2 = retired.must(add_saying("Fix what M-3 found.", Rework::Unstated));

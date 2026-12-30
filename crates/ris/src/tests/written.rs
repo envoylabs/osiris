@@ -9,7 +9,7 @@ use ris_core::command::{Choice, Command, Tag, apply, seal};
 use ris_core::event::{Event, Salt};
 use ris_core::fact::{Check, Fact, Facts};
 use ris_core::ids::{ActionId, Actor, AgentName, DecisionId, EvidenceId, Hash, ItemId};
-use ris_core::primitives::{DecisionClass, MessageKind, ReviewKind};
+use ris_core::primitives::{DecisionClass, MessageKind, RetireKind, ReviewKind};
 use ris_core::state::State;
 use ris_core::text::{Policy, Text};
 
@@ -144,6 +144,18 @@ pub(crate) fn retire_all(items: &[u32], reason: &str) -> Command {
     Command::Retire {
         items: items.iter().copied().map(ItemId).collect(),
         reason: text(reason),
+        kind: None,
+        actor: Actor::Person,
+    }
+}
+
+/// The person's `ris item retire I-<item> --reason <reason> --kind
+/// <kind>`.
+pub(crate) fn retire_as(item: u32, kind: RetireKind, reason: &str) -> Command {
+    Command::Retire {
+        items: vec![ItemId(item)],
+        reason: text(reason),
+        kind: Some(kind),
         actor: Actor::Person,
     }
 }
@@ -153,7 +165,36 @@ pub(crate) fn retire_request(item: u32, seat: &str, reason: &str) -> Command {
     Command::RetireRequest {
         item: ItemId(item),
         reason: text(reason),
+        kind: None,
         actor: agent(seat),
+    }
+}
+
+/// `<seat>`'s `ris item retire-request I-<item> --reason <reason> --kind
+/// <kind>`.
+pub(crate) fn retire_request_as(item: u32, seat: &str, kind: RetireKind, reason: &str) -> Command {
+    Command::RetireRequest {
+        item: ItemId(item),
+        reason: text(reason),
+        kind: Some(kind),
+        actor: agent(seat),
+    }
+}
+
+/// `ris release I-<item>` as the seat `name`.
+pub(crate) fn release(item: u32, name: &str) -> Command {
+    Command::Release {
+        item: ItemId(item),
+        by: agent(name),
+    }
+}
+
+/// The record `ris claim` makes where the brief it gave the seat `name`
+/// for I-<item> said that cited code had changed.
+pub(crate) fn cited_change_shown(item: u32, name: &str) -> Command {
+    Command::CitedChangeShow {
+        item: ItemId(item),
+        to: seat(name),
     }
 }
 

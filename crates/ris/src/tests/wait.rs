@@ -115,6 +115,7 @@ fn an_open_item_is_claimable_by_a_writing_seat_until_it_is_retired() {
         &Command::Retire {
             items: vec![ItemId(1)],
             reason,
+            kind: None,
             actor: Actor::Person,
         },
     );

@@ -314,6 +314,8 @@ pub struct PhaseMetrics {
     /// the phase was open were written, by the seat that raised them; a
     /// seat that raised none and was refused none is absent.
     pub decisions_written: BTreeMap<AgentName, DecisionsWritten>,
+    /// How often work was spent on something not checked first.
+    pub not_checked_first: NotCheckedFirst,
     pub steps: BTreeMap<String, u64>,
     pub answers: BTreeMap<String, u64>,
     pub usage_limits: UsageLimits,
@@ -532,6 +534,42 @@ pub struct DecisionsWritten {
     /// the points of the standard a program checks. None of them was
     /// raised, so none is among `raised`.
     pub refused_at_raising: usize,
+}
+
+/// How often work in a phase was spent on something not checked first,
+/// counted from the events written while the phase was open.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct NotCheckedFirst {
+    /// The items retired (`items_retired`), by the kind each retire
+    /// records.
+    pub retired: RetiredByKind,
+    /// The claims (`item_claimed`) that ended with the item released by
+    /// someone (an `item_ready` that records `by`) or retired, with no
+    /// commit handed over since the claim (`item_handed_over`). A claim
+    /// ris ended by passing the item on from a seat stopped on a usage
+    /// limit is not among them.
+    pub claims_ended_with_no_commit: usize,
+    /// The decisions whose first reading by an auditor (`decision_read`)
+    /// was recorded in the phase and failed the point `facts-checked`.
+    pub decisions_failed_facts_checked: usize,
+    /// The claims whose brief said that merged work had changed code the
+    /// item cites since it was written (`cited_change_shown`).
+    pub claims_shown_cited_change: usize,
+}
+
+/// A phase's retired items, counted by why each left the work, as the
+/// retire records it (`kind` on `items_retired`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct RetiredByKind {
+    /// Merged work already did what the item asked.
+    pub built: usize,
+    /// Another item asked for the same work.
+    pub duplicate: usize,
+    /// The work was no longer wanted.
+    pub unwanted: usize,
+    /// The retire records no kind: none was given, or it was written
+    /// before retires recorded one.
+    pub kind_not_recorded: usize,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]

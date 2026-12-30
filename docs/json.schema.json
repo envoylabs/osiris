@@ -1675,6 +1675,11 @@
           "type": "string"
         },
         {
+          "const": "CitedChangeShow",
+          "description": "Recording that a seat's brief, at its claim, said merged work had\nchanged code the item cites.",
+          "type": "string"
+        },
+        {
           "const": "Supersede",
           "description": "The person replacing an item that has not been started with\nanother.",
           "type": "string"
@@ -5817,6 +5822,40 @@
       ],
       "type": "object"
     },
+    "NotCheckedFirst": {
+      "description": "How often work in a phase was spent on something not checked first,\ncounted from the events written while the phase was open.",
+      "properties": {
+        "claims_ended_with_no_commit": {
+          "description": "The claims (`item_claimed`) that ended with the item released by\nsomeone (an `item_ready` that records `by`) or retired, with no\ncommit handed over since the claim (`item_handed_over`). A claim\nris ended by passing the item on from a seat stopped on a usage\nlimit is not among them.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "claims_shown_cited_change": {
+          "description": "The claims whose brief said that merged work had changed code the\nitem cites since it was written (`cited_change_shown`).",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "decisions_failed_facts_checked": {
+          "description": "The decisions whose first reading by an auditor (`decision_read`)\nwas recorded in the phase and failed the point `facts-checked`.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "retired": {
+          "$ref": "#/$defs/RetiredByKind",
+          "description": "The items retired (`items_retired`), by the kind each retire\nrecords."
+        }
+      },
+      "required": [
+        "retired",
+        "claims_ended_with_no_commit",
+        "decisions_failed_facts_checked",
+        "claims_shown_cited_change"
+      ],
+      "type": "object"
+    },
     "OffFrom": {
       "description": "Where a kind of review's `off` is read from.",
       "oneOf": [
@@ -6136,6 +6175,10 @@
           "$ref": "#/$defs/LeapTotals",
           "description": "The person's leaps in the phase, and the items their answers\nadded."
         },
+        "not_checked_first": {
+          "$ref": "#/$defs/NotCheckedFirst",
+          "description": "How often work was spent on something not checked first."
+        },
         "opening": {
           "description": "The lines `ris metrics` and the Metrics view open with: what the\nphase cost (`cost`), each figure with that of the phase before\n(`cost_before`) beside it.",
           "items": {
@@ -6246,6 +6289,7 @@
         "decisions_raised",
         "decisions_taken",
         "decisions_written",
+        "not_checked_first",
         "steps",
         "answers",
         "usage_limits",
@@ -8426,6 +8470,26 @@
       ],
       "description": "`ris report`: the phase report, or that there is no phase yet."
     },
+    "RetireKind": {
+      "description": "Why an item leaves the work unbuilt: the kind a retire, or a request\nfor one, is recorded with beside the words of its reason, so that\nretirements are counted by it and nothing is read out of the words.",
+      "oneOf": [
+        {
+          "const": "built",
+          "description": "Merged work already does what the item asks.",
+          "type": "string"
+        },
+        {
+          "const": "duplicate",
+          "description": "Another item asks for the same work.",
+          "type": "string"
+        },
+        {
+          "const": "unwanted",
+          "description": "The work is no longer wanted.",
+          "type": "string"
+        }
+      ]
+    },
     "RetireRequestAnswered": {
       "description": "`ris item retire-request`: a seat's request recorded, or with\n`--refuse`, the person's refusal of it.",
       "properties": {
@@ -8466,6 +8530,42 @@
       },
       "required": [
         "items"
+      ],
+      "type": "object"
+    },
+    "RetiredByKind": {
+      "description": "A phase's retired items, counted by why each left the work, as the\nretire records it (`kind` on `items_retired`).",
+      "properties": {
+        "built": {
+          "description": "Merged work already did what the item asked.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "duplicate": {
+          "description": "Another item asked for the same work.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind_not_recorded": {
+          "description": "The retire records no kind: none was given, or it was written\nbefore retires recorded one.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unwanted": {
+          "description": "The work was no longer wanted.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "built",
+        "duplicate",
+        "unwanted",
+        "kind_not_recorded"
       ],
       "type": "object"
     },
@@ -10639,6 +10739,28 @@
         },
         {
           "additionalProperties": false,
+          "description": "The brief `to` was given at its claim of `item` said that merged\nwork had changed code the item cites since the item was written.\nA record that nothing signals by and that changes no state: it is\nthere so that such claims can be counted.",
+          "properties": {
+            "event": {
+              "const": "cited_change_shown",
+              "type": "string"
+            },
+            "item": {
+              "$ref": "#/$defs/ItemId"
+            },
+            "to": {
+              "$ref": "#/$defs/AgentName"
+            }
+          },
+          "required": [
+            "event",
+            "item",
+            "to"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "A substantive decision was raised about a claimed item, which is\nset aside until it is taken.",
           "properties": {
             "event": {
@@ -10982,7 +11104,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "The person took items that will not be built out of the work,\nfor good, with nothing to replace them. The text part carries\n`reason`, one for every item given.",
+          "description": "The person took items that will not be built out of the work,\nfor good, with nothing to replace them. The text part carries\n`reason`, one for every item given. `kind` is why they leave the\nwork, as the person gave it, or as the seat that asked for the\nretirement gave it where the person gave none; absent where neither\ndid, and on events written before it existed, which keep their\nhash.",
           "properties": {
             "event": {
               "const": "items_retired",
@@ -10993,6 +11115,16 @@
                 "$ref": "#/$defs/ItemId"
               },
               "type": "array"
+            },
+            "kind": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RetireKind"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -11003,7 +11135,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "`by`, a seat that found nothing left to build in `item`, asked the\nperson to retire it. The text part carries `reason`, which says\nwhat merged work leaves nothing to build. The item is set aside on\nthe request by the `ItemBlocked` emitted with it; the person\nanswers by retiring the item (`ItemsRetired`) or by refusing the\nrequest (`RetireRefused`).",
+          "description": "`by`, a seat that found nothing left to build in `item`, asked the\nperson to retire it. The text part carries `reason`, which says\nwhat merged work leaves nothing to build. The item is set aside on\nthe request by the `ItemBlocked` emitted with it; the person\nanswers by retiring the item (`ItemsRetired`) or by refusing the\nrequest (`RetireRefused`). `kind` is why the seat says the item\nleaves the work; absent where it gave none, and on events written\nbefore it existed, which keep their hash.",
           "properties": {
             "by": {
               "$ref": "#/$defs/AgentName"
@@ -11014,6 +11146,16 @@
             },
             "item": {
               "$ref": "#/$defs/ItemId"
+            },
+            "kind": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RetireKind"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [

@@ -9,6 +9,7 @@ use ris::schema;
 use ris_core::command::{Command, Rework, Tag};
 use ris_core::event::Structure;
 use ris_core::ids::{Actor, AgentName, ItemId, PhaseId};
+use ris_core::primitives::RetireKind;
 use ris_core::{Event, State, StoreError};
 
 use super::agent_only;
@@ -201,11 +202,13 @@ pub(crate) fn retire(
     actor: &Actor,
     items: &[ItemId],
     reason: &str,
+    kind: Option<RetireKind>,
 ) -> Result<Output, CliError> {
     let reason = p.text("reason", reason)?;
     let (l, events) = p.run(&Command::Retire {
         items: items.to_vec(),
         reason,
+        kind,
         actor: actor.clone(),
     })?;
     let named: Vec<ItemId> = items.iter().copied().unique().collect();
@@ -252,12 +255,14 @@ fn tell_retired(p: &Project, item: ItemId, seat: &AgentName, landing: Option<&st
 
 /// `ris item retire-request`: a seat asks the person to retire an item
 /// it found nothing left to build in, or with `refuse`, the person
-/// refuses that request and its reason goes to the seat.
+/// refuses that request and its reason goes to the seat. `kind` is why
+/// the seat says the item leaves the work; a refusal has none.
 pub(crate) fn retire_request(
     p: &Project,
     actor: &Actor,
     item: ItemId,
     reason: &str,
+    kind: Option<RetireKind>,
     refuse: bool,
 ) -> Result<Output, CliError> {
     let reason = p.text("reason", reason)?;
@@ -272,6 +277,7 @@ pub(crate) fn retire_request(
         Command::RetireRequest {
             item,
             reason,
+            kind,
             actor,
         }
     };
@@ -396,6 +402,14 @@ pub(crate) fn claim(p: &Project, actor: &Actor, item: ItemId) -> Result<Output, 
             content,
         },
     );
+    if data.cited_changed.as_ref().is_some_and(|c| !c.is_empty()) {
+        // A record for `ris metrics` to count by. The claim stands and
+        // its brief is printed whether or not the record is written.
+        let _ = p.run(&Command::CitedChangeShow {
+            item,
+            to: agent.clone(),
+        });
+    }
     Ok(Output::of(
         format!("{}\n{text}", ris::render::item_calls::claimed(item)),
         &data,

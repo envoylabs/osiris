@@ -722,6 +722,14 @@ enum ItemCmd {
         /// named.
         #[arg(long)]
         reason: String,
+        /// The kind of reason they leave the work for, recorded beside
+        /// the reason so that `ris metrics` counts retirements by it:
+        /// `built` (merged work already does it), `duplicate` (another
+        /// item asks for the same) or `unwanted` (no longer wanted).
+        /// With none, the kind the seats that asked for the retirement
+        /// gave is recorded.
+        #[arg(long, value_enum)]
+        kind: Option<RetiredAs>,
     },
     /// Ask the person to retire an item in which there is nothing left
     /// to build, where merged work already does what it asks: an item
@@ -736,6 +744,13 @@ enum ItemCmd {
         /// with --refuse, what is left to build.
         #[arg(long)]
         reason: String,
+        /// The kind of reason the item leaves the work for, recorded
+        /// beside the reason so that `ris metrics` counts retirements
+        /// by it: `built` (merged work already does it), `duplicate`
+        /// (another item asks for the same) or `unwanted` (no longer
+        /// wanted).
+        #[arg(long, value_enum, conflicts_with = "refuse")]
+        kind: Option<RetiredAs>,
         /// Refuse the open request (the person's only).
         #[arg(long)]
         refuse: bool,
@@ -1233,6 +1248,24 @@ impl From<ReviewOf> for ris_core::primitives::ReviewKind {
             ReviewOf::Simplify => Self::Simplify,
             ReviewOf::Security => Self::Security,
             ReviewOf::SpotCheck => Self::SpotCheck,
+        }
+    }
+}
+
+/// Why an item leaves the work unbuilt.
+#[derive(Clone, Copy, ValueEnum)]
+enum RetiredAs {
+    Built,
+    Duplicate,
+    Unwanted,
+}
+
+impl From<RetiredAs> for ris_core::primitives::RetireKind {
+    fn from(k: RetiredAs) -> Self {
+        match k {
+            RetiredAs::Built => Self::Built,
+            RetiredAs::Duplicate => Self::Duplicate,
+            RetiredAs::Unwanted => Self::Unwanted,
         }
     }
 }
@@ -1912,12 +1945,17 @@ fn item(p: &Project, actor: &Actor, action: &ItemCmd) -> Result<Output, CliError
         ItemCmd::Add(a) => cmd::item::add(p, actor, a),
         ItemCmd::Phase { item, phase } => cmd::item::tag(p, actor, *item, phase.0),
         ItemCmd::Supersede { item, by } => cmd::item::supersede(p, actor, *item, *by),
-        ItemCmd::Retire { items, reason } => cmd::item::retire(p, actor, items, reason),
+        ItemCmd::Retire {
+            items,
+            reason,
+            kind,
+        } => cmd::item::retire(p, actor, items, reason, kind.map(Into::into)),
         ItemCmd::RetireRequest {
             item,
             reason,
+            kind,
             refuse,
-        } => cmd::item::retire_request(p, actor, *item, reason, *refuse),
+        } => cmd::item::retire_request(p, actor, *item, reason, kind.map(Into::into), *refuse),
         ItemCmd::BringIn { item } => cmd::item::bring_in(p, actor, *item),
         ItemCmd::Changed { at } => cmd::item::changed(p, at),
         ItemCmd::Depend { item, on } => cmd::item::depend(p, actor, *item, on),

@@ -16,6 +16,9 @@ pub(super) mod tests;
 #[path = "cost.rs"]
 mod cost;
 
+#[path = "not_checked_first.rs"]
+mod not_checked_first;
+
 #[path = "usage_limits.rs"]
 mod usage_limits;
 
@@ -776,6 +779,7 @@ fn phase_of_items(
         decisions_raised,
         decisions_taken,
         decisions_written: crate::standard::by_seat(&l.log, &during),
+        not_checked_first: not_checked_first::not_checked_first(&l.log, &during),
         steps: counts
             .steps
             .into_iter()

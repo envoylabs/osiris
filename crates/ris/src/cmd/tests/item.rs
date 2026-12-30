@@ -3,7 +3,9 @@
 //! each, and on which items, is the core's and is tested there.
 
 use ris_core::command::Command;
+use ris_core::event::Structure;
 use ris_core::ids::{Actor, AgentName, ItemId, PhaseId};
+use ris_core::primitives::RetireKind;
 
 use super::{
     bring_in, changed_in, claim, depend, file_line, release, retire, retire_request, supersede,
@@ -557,7 +559,7 @@ fn retiring_names_each_item_once_in_the_order_given() {
     add(&p, "base");
     add(&p, "built on base");
     let items = [ItemId(1), ItemId(2), ItemId(1)];
-    let out = retire(&p, &Actor::Person, &items, "the client dropped it").unwrap();
+    let out = retire(&p, &Actor::Person, &items, "the client dropped it", None).unwrap();
     assert_eq!(out.text, "retired I-1, I-2");
     assert_eq!(out.json["items"], serde_json::json!(["I-1", "I-2"]));
 }
@@ -578,7 +580,8 @@ fn retiring_a_claimed_item_tells_its_seat_by_a_handoff() {
             agent: AgentName("heron".to_owned()),
         },
     );
-    let out = retire(&p, &Actor::Person, &[ItemId(1), ItemId(2)], "not needed").unwrap();
+    let both = [ItemId(1), ItemId(2)];
+    let out = retire(&p, &Actor::Person, &both, "not needed", None).unwrap();
     assert_eq!(
         out.text,
         "retired I-1, I-2\n  heron held I-1: told by a handoff that its claim ended"
@@ -603,14 +606,17 @@ fn retiring_a_claimed_item_tells_its_seat_by_a_handoff() {
 
 /// A seat's request sets the item aside and shows in `ris status`, item,
 /// seat and reason, apart from the decisions; the person's `ris item
-/// retire` closes it. No decision is raised on the way.
+/// retire` closes it, and records the kind the request gave where the
+/// person gives none. No decision is raised on the way.
 #[test]
 fn a_retire_request_shows_in_status_until_the_person_retires_the_item() {
     let p = own::project("item-retire-request");
     open(&p, "retire requests");
     add(&p, "fix the scan");
     let heron = own::seat("heron");
-    let out = retire_request(&p, &heron, ItemId(1), "852664e already fixed it", false).unwrap();
+    let why = "852664e already fixed it";
+    let built = Some(RetireKind::Built);
+    let out = retire_request(&p, &heron, ItemId(1), why, built, false).unwrap();
     assert_eq!(
         out.text,
         "asked the person to retire I-1; it is set aside until they answer \
@@ -640,8 +646,20 @@ fn a_retire_request_shows_in_status_until_the_person_retires_the_item() {
         "{}",
         status.text
     );
-    retire(&p, &Actor::Person, &[ItemId(1)], "nothing left to build").unwrap();
+    retire(
+        &p,
+        &Actor::Person,
+        &[ItemId(1)],
+        "nothing left to build",
+        None,
+    )
+    .unwrap();
     let l = p.load().unwrap();
+    let recorded = l.log.iter().find_map(|e| match &e.structure {
+        Structure::ItemsRetired { kind, .. } => Some(*kind),
+        _ => None,
+    });
+    assert_eq!(recorded, Some(built));
     assert_eq!(l.state.retire_requests().count(), 0);
     assert!(l.state.decisions.is_empty());
     let status = ris::status::render(&p, &l);
@@ -657,12 +675,21 @@ fn a_refused_retire_request_returns_the_item_and_tells_the_seat() {
     open(&p, "retire requests");
     add(&p, "fix the scan");
     let heron = own::seat("heron");
-    retire_request(&p, &heron, ItemId(1), "852664e already fixed it", false).unwrap();
+    retire_request(
+        &p,
+        &heron,
+        ItemId(1),
+        "852664e already fixed it",
+        None,
+        false,
+    )
+    .unwrap();
     let out = retire_request(
         &p,
         &Actor::Person,
         ItemId(1),
         "the second case is not tested",
+        None,
         true,
     )
     .unwrap();
@@ -706,7 +733,7 @@ fn retiring_and_superseding_remove_the_items_checkpoint_branches() {
         .iter()
         .for_each(|b| ris::git::git(&p.root, &["branch", b]).map(drop).unwrap());
 
-    retire(&p, &Actor::Person, &[ItemId(1)], "not needed").unwrap();
+    retire(&p, &Actor::Person, &[ItemId(1)], "not needed", None).unwrap();
     supersede(&p, &Actor::Person, ItemId(2), ItemId(3)).unwrap();
     let there = branches.map(|b| ris::git::branch_exists(&p.root, &b));
     assert_eq!(there, [false, false, true]);
@@ -760,6 +787,45 @@ fn a_line_names_the_merged_item_whose_commit_last_changed_it() {
         }
         other => panic!("expected a file and a line to be asked for, got {other:?}"),
     }
+}
+
+/// In a repository of the test's own, a claim whose brief says that
+/// merged work has changed code the item cites writes the record `ris
+/// metrics` counts by, after the claim; a claim whose brief says nothing
+/// of the kind writes none.
+#[test]
+fn a_claim_records_that_its_brief_showed_changed_cited_code() {
+    let p = own::project("item-claim-cited");
+    own::git_repo(&p);
+    let notes = p.root.join("notes.txt");
+    std::fs::write(&notes, "base line\n").unwrap();
+    own::commit(&p, &["notes.txt"], "base");
+    open(&p, "cited");
+    add(&p, "first");
+    add(&p, "Change the line in notes.txt again.");
+    add(&p, "Something that cites no file.");
+    std::fs::write(&notes, "base line\nfirst's line\n").unwrap();
+    let first = own::commit(&p, &["notes.txt"], "feat: first");
+    merged(&p, 1, &first);
+
+    let out = claim(&p, &own::seat("heron"), ItemId(2)).unwrap();
+    assert!(
+        out.text
+            .contains("cited code changed since this item was written: notes.txt by I-1"),
+        "{}",
+        out.text
+    );
+    claim(&p, &own::seat("wren"), ItemId(3)).unwrap();
+    let l = p.load().unwrap();
+    let shown: Vec<(ItemId, &str)> = l
+        .log
+        .iter()
+        .filter_map(|e| match &e.structure {
+            Structure::CitedChangeShown { item, to } => Some((*item, to.0.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shown, [(ItemId(2), "heron")]);
 }
 
 /// A commit's item is the one merged at it, or else the merged item its
