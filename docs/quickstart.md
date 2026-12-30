@@ -113,7 +113,8 @@ runs the check on the main line.
 ## 2. Declare the harness
 
 `.osiris/config.toml` is the one file you write. It stays on this
-machine and is never exported.
+machine and is never exported. `ris init` starts it with the three
+seats below, each with only its role and `runner = "claude"`.
 
 ```toml
 # Words that must never appear in harness state or commits: your name,

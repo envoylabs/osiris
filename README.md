@@ -30,7 +30,7 @@ is queued for the review. Design: `DESIGN.md`.
 cargo install --locked --path crates/ris # --features window: `ris ui` and the map in a native window
 export RIS_AGENT=person                  # you; agents get their seat's name
 cd your-repo && ris init --local         # nothing tracked changes
-# .osiris/config.toml: the denylist, the seats, what agents may do
+# .osiris/config.toml: the denylist, the seats (a lead, a builder and an auditor to start), what agents may do
 ris phase open "the goal"               # 1. branches phase/P-1 from main; --branch names it
 ris item add "a task"                    #    or: ris import backlog.toml
 ris up                                   # 2. worktrees, then every seat's agent

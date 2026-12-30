@@ -234,10 +234,15 @@ fn scripted_phase_matches_the_golden_transcript() {
     fs::write(
         &config,
         c.replace("phase_branches = true", "phase_branches = false")
-            // Two writers and a separate auditor.
+            // Two writers and a separate auditor: the starter's builder
+            // and auditor change places.
             .replace(
                 "[agents.wren]\nrole = \"auditor\"",
-                "[agents.wren]\nrole = \"builder\"\n\n[agents.rook]\nrole = \"auditor\"",
+                "[agents.wren]\nrole = \"builder\"",
+            )
+            .replace(
+                "[agents.rook]\nrole = \"builder\"",
+                "[agents.rook]\nrole = \"auditor\"",
             ),
     )
     .unwrap();

@@ -980,6 +980,10 @@ worktrees = \"../{repo}-{seat}\"
 role = \"lead\"
 runner = \"claude\"
 
+[agents.rook]
+role = \"builder\"
+runner = \"claude\"
+
 [agents.wren]
 role = \"auditor\"
 runner = \"claude\"

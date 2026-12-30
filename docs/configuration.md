@@ -120,6 +120,9 @@ person's `RIS_AGENT=person`; with it unset, ris refuses every command.
 A seat started by `ris up` also has `RIS_SEAT`, its run's mark, which
 ris reads first; it is never set by hand.
 
+The starter `ris init` writes gives three seats, each on `claude`:
+`heron`, a lead; `rook`, a builder; and `wren`, an auditor.
+
 ```toml
 [agents.rook]
 role = "builder"

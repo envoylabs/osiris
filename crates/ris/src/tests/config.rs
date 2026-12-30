@@ -5,14 +5,30 @@ use super::*;
 #[test]
 fn the_templates_parse() {
     let c = Config::parse(Config::TEMPLATE).unwrap();
-    assert_eq!(c.agents["heron"].role, Role::Lead);
-    assert_eq!(c.agents["wren"].role, Role::Auditor);
     assert!(c.denylist.is_empty());
     c.check_agent_names().unwrap();
     assert_eq!(c.install, None, "installing is off until configured");
     let on = Config::parse(&reference_example("[install]")).unwrap();
     let install = on.install.expect("the reference's example parses");
     assert_eq!(install.artifact, "target/release/ris");
+}
+
+#[test]
+fn the_starter_gives_a_lead_a_builder_and_an_auditor_on_one_runner() {
+    let c = Config::parse(Config::TEMPLATE).unwrap();
+    let seats: Vec<(&str, Role, Option<&str>)> = c
+        .agents
+        .iter()
+        .map(|(name, a)| (name.as_str(), a.role, a.runner.as_deref()))
+        .collect();
+    assert_eq!(
+        seats,
+        vec![
+            ("heron", Role::Lead, Some("claude")),
+            ("rook", Role::Builder, Some("claude")),
+            ("wren", Role::Auditor, Some("claude")),
+        ]
+    );
 }
 
 /// The reference for the configuration's keys, `docs/configuration.md`.
@@ -622,14 +638,15 @@ fn change<'a>(
 
 #[test]
 fn a_seat_is_appended_with_comments_kept_and_bad_names_refused() {
-    let out = Config::with_seat(Config::TEMPLATE, "rook", &on_claude(Role::Builder), &[]).unwrap();
+    let out =
+        Config::with_seat(Config::TEMPLATE, "plover", &on_claude(Role::Builder), &[]).unwrap();
     assert!(
         out.starts_with(Config::TEMPLATE.trim_end()),
         "nothing above is rewritten"
     );
     let c = Config::parse(&out).unwrap();
-    assert_eq!(c.agents["rook"].role, Role::Builder);
-    assert_eq!(c.agents.len(), 3);
+    assert_eq!(c.agents["plover"].role, Role::Builder);
+    assert_eq!(c.agents.len(), 4);
 
     let refused = |name: &str, retired: &[String]| {
         Config::with_seat(Config::TEMPLATE, name, &on_claude(Role::Lead), retired).is_err()
@@ -674,9 +691,10 @@ fn a_seat_added_with_a_role_is_read_back_with_it() {
 /// names there are.
 #[test]
 fn a_seat_is_added_naming_its_runner_and_its_model() {
-    let out = Config::with_seat(Config::TEMPLATE, "rook", &on_claude(Role::Builder), &[]).unwrap();
+    let out =
+        Config::with_seat(Config::TEMPLATE, "plover", &on_claude(Role::Builder), &[]).unwrap();
     assert!(
-        out.ends_with("[agents.rook]\nrole = \"builder\"\nrunner = \"claude\"\n"),
+        out.ends_with("[agents.plover]\nrole = \"builder\"\nrunner = \"claude\"\n"),
         "{out}"
     );
     let codex = Binding {
@@ -797,15 +815,15 @@ fn whether_a_seat_loads_the_person_s_setup_is_written_and_set_with_the_binding()
         person_setup: Some(false),
         ..on_claude(Role::Builder)
     };
-    let out = Config::with_seat(Config::TEMPLATE, "rook", &without, &[]).unwrap();
+    let out = Config::with_seat(Config::TEMPLATE, "plover", &without, &[]).unwrap();
     assert!(
         out.ends_with(
-            "[agents.rook]\nrole = \"builder\"\nrunner = \"claude\"\nperson_setup = false\n"
+            "[agents.plover]\nrole = \"builder\"\nrunner = \"claude\"\nperson_setup = false\n"
         ),
         "{out}"
     );
     let c = Config::parse(&out).unwrap();
-    assert!(!c.runner.loads_person_setup(&c.agents["rook"]));
+    assert!(!c.runner.loads_person_setup(&c.agents["plover"]));
     assert!(
         c.runner.loads_person_setup(&c.agents["heron"]),
         "loaded by default"
@@ -844,15 +862,15 @@ fn a_reasoning_level_is_written_and_set_with_the_binding() {
         reasoning: Some("high"),
         ..on_claude(Role::Builder)
     };
-    let out = Config::with_seat(Config::TEMPLATE, "rook", &high, &[]).unwrap();
+    let out = Config::with_seat(Config::TEMPLATE, "plover", &high, &[]).unwrap();
     assert!(
         out.ends_with(
-            "[agents.rook]\nrole = \"builder\"\nrunner = \"claude\"\nreasoning = \"high\"\n"
+            "[agents.plover]\nrole = \"builder\"\nrunner = \"claude\"\nreasoning = \"high\"\n"
         ),
         "{out}"
     );
     let c = Config::parse(&out).unwrap();
-    assert_eq!(c.agents["rook"].reasoning_level(), "high");
+    assert_eq!(c.agents["plover"].reasoning_level(), "high");
     assert_eq!(c.agents["heron"].reasoning, None);
     assert_eq!(c.agents["heron"].reasoning_level(), "medium");
 
@@ -1269,15 +1287,13 @@ fn a_threshold_that_is_no_percentage_is_refused_when_the_configuration_is_read()
 
 #[test]
 fn a_seats_thresholds_are_set_and_cleared_on_its_lines_alone() {
-    let with_rook =
-        Config::with_seat(Config::TEMPLATE, "rook", &on_claude(Role::Builder), &[]).unwrap();
     let ninety = crate::hold_back::Percent::parse("90%").unwrap();
     let forty = crate::hold_back::Percent::parse("40%").unwrap();
     let set = Change {
         hold_back: vec![("five_hour", ninety), ("seven_day", forty)],
         ..Change::default()
     };
-    let out = Config::with_binding(&with_rook, "rook", &set).unwrap();
+    let out = Config::with_binding(Config::TEMPLATE, "rook", &set).unwrap();
     // The template's comments show the key too, so the seat's own line
     // is looked for at the start of a line.
     assert!(
@@ -1301,5 +1317,5 @@ fn a_seats_thresholds_are_set_and_cleared_on_its_lines_alone() {
         "{one}"
     );
     let none = Config::with_binding(&one, "rook", &clear("five_hour")).unwrap();
-    assert_eq!(none, with_rook);
+    assert_eq!(none, Config::TEMPLATE);
 }

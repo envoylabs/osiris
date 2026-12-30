@@ -27,9 +27,8 @@ fn build(main: &Path) {
         common::built::CHECK_OK,
     )
     .unwrap();
-    ["rook", "kite"].iter().for_each(|seat| {
-        common::built::person(main, &["seat", "add", seat, "--role", "builder"]);
-    });
+    // The starter gives rook; kite is the second builder.
+    common::built::person(main, &["seat", "add", "kite", "--role", "builder"]);
     common::built::person(main, &["phase", "open", "lock"]);
     common::built::person(main, &["item", "add", "a task"]);
 }

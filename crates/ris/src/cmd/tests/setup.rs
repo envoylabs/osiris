@@ -44,6 +44,34 @@ fn init_preserves_and_renders_an_existing_project_source() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// The configuration `ris init` writes gives, as read back, a lead, a
+/// builder and an auditor, each on claude.
+#[test]
+fn init_gives_a_lead_a_builder_and_an_auditor() {
+    use ris::config::Role;
+    let dir = own::dir("init-seats");
+    init(&dir, true).unwrap();
+    let (config, _) = ris::project::ConfigText::read(&dir)
+        .unwrap()
+        .parse()
+        .unwrap();
+    let seats: Vec<(String, Role, Option<String>)> = config
+        .agents
+        .into_iter()
+        .map(|(name, a)| (name, a.role, a.runner))
+        .collect();
+    let on_claude = |name: &str, role| (name.to_owned(), role, Some("claude".to_owned()));
+    assert_eq!(
+        seats,
+        vec![
+            on_claude("heron", Role::Lead),
+            on_claude("rook", Role::Builder),
+            on_claude("wren", Role::Auditor),
+        ]
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// `ris init` writes the starter tools file beside the checks file, in
 /// either layout, and the project it makes declares no tool, so `ris
 /// tool` lists none as for a project with no file.
