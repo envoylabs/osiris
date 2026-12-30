@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::fact::Missing;
 use crate::ids::{ActionId, Actor, AgentName, DecisionId, ItemId, MessageId, PhaseId};
 use crate::retire_answers;
 use crate::standard::{self, Fault};
@@ -111,7 +112,7 @@ pub enum Refusal {
     FactNotFound {
         decision: DecisionId,
         fact: usize,
-        missing: crate::fact::Missing,
+        missing: Missing,
     },
     /// A decision a seat writes for the person fails points of the
     /// standard that a program checks ([`crate::standard`]).
@@ -567,6 +568,29 @@ fn join(ids: &[ItemId]) -> String {
         .join(", ")
 }
 
+/// What a fact's check cites and what is not there, as a refusal says it.
+fn missing_said(missing: &Missing) -> String {
+    match missing {
+        Missing::NoFile { path } => {
+            format!("{path}, which is no file on the branch merges land on")
+        }
+        Missing::PastEnd { path, line, lines } => {
+            format!("line {line} of {path}, which has {lines} lines")
+        }
+        Missing::NoEvent { event, last } => {
+            format!("event {event}, and the log's events run from 1 to {last}")
+        }
+        Missing::NoId { id } => format!("{id}, which the log does not hold"),
+        Missing::NoEvidence { start } => format!("E-{start}, which no stored evidence begins with"),
+        Missing::ManyEvidence { start, matches } => {
+            format!("E-{start}, which {matches} pieces of evidence begin with")
+        }
+        Missing::ChangedEvidence { start } => {
+            format!("E-{start}, whose content no longer has its id")
+        }
+    }
+}
+
 impl Refusal {
     /// What the refusal says, in one line, without the opening every
     /// refusal is printed with ([`refused`]).
@@ -635,7 +659,7 @@ impl Refusal {
                 missing,
             } => format!(
                 "fact {fact} of {decision}'s case cites {}",
-                crate::fact::said(missing)
+                missing_said(missing)
             ),
             Self::NotAsADecisionIsWritten { faults } => format!(
                 "the decision is not written as one put to the person is: {}",

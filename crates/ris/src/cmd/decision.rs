@@ -10,7 +10,7 @@ use ris_core::command::{Choice, Command, Verdict};
 use ris_core::event::Structure;
 use ris_core::event::key::{self, Side};
 use ris_core::fact::{Check, Fact, Facts, Stored};
-use ris_core::ids::{Actor, DecisionId, ItemId};
+use ris_core::ids::{Actor, DecisionId, EvidenceId, ItemId};
 use ris_core::primitives::{DecisionClass, FollowUp};
 use ris_core::standard::{Fault, ReaderPoint};
 use ris_core::text::Text;
@@ -99,8 +99,9 @@ fn facts(p: &Project, c: &DecisionCase) -> Result<Facts, CliError> {
         let check = ris_core::fact::check(how, lines, stored)?.ok_or_else(|| {
             CliError::Other(format!(
                 "the check in --fact \"{raw}\" is none ris reads: give `path:line`, \
-                 `event <n>`, an id such as `I-7` or `E-` and eight characters of its hash, \
-                 or `ran <command>`, or give the fact with --unchecked \"<the fact> | <why not>\""
+                 `event <n>`, an id such as `I-7` or `E-` and at least {} hex digits of its hash, \
+                 or `ran <command>`, or give the fact with --unchecked \"<the fact> | <why not>\"",
+                EvidenceId::SHORTEST_START
             ))
         })?;
         Ok((fact, how, check))

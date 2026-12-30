@@ -10,12 +10,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{DecisionId, ItemId, MessageId};
+use crate::ids::{DecisionId, EvidenceId, ItemId, MessageId};
 use crate::state::State;
 use crate::text::Text;
-
-/// The fewest hex characters an evidence id cited in a check may give.
-pub const EVIDENCE_START: usize = 8;
 
 /// How a fact was checked, with what the shell found for the parts of it
 /// the log does not hold.
@@ -35,7 +32,7 @@ pub enum Check {
     Item(ItemId),
     Decision(DecisionId),
     Message(MessageId),
-    /// A piece of evidence, `E-` and at least [`EVIDENCE_START`] hex
+    /// A piece of evidence, `E-` and at least [`EvidenceId::SHORTEST_START`] hex
     /// characters of its hash, with what the store holds that begins so.
     Evidence {
         start: String,
@@ -115,10 +112,8 @@ pub fn check<E>(
         return Ok(digits(n.trim()).map(Check::Event));
     }
     if let Some(start) = how.strip_prefix("E-") {
-        let start = start.to_ascii_lowercase();
-        let hex = start.len() >= EVIDENCE_START && start.bytes().all(|b| b.is_ascii_hexdigit());
-        return hex
-            .then(|| stored(&start).map(|stored| Check::Evidence { start, stored }))
+        return EvidenceId::start(start)
+            .map(|start| stored(&start).map(|stored| Check::Evidence { start, stored }))
             .transpose();
     }
     match id(how) {
@@ -233,30 +228,6 @@ pub fn missing(state: &State, check: &Check) -> Option<Missing> {
                 Stored::Changed => Some(Missing::ChangedEvidence { start }),
                 Stored::Many(matches) => Some(Missing::ManyEvidence { start, matches }),
             }
-        }
-    }
-}
-
-/// `missing` as a refusal's words: what the check cites and what is not
-/// there.
-pub fn said(missing: &Missing) -> String {
-    match missing {
-        Missing::NoFile { path } => {
-            format!("{path}, which is no file on the branch merges land on")
-        }
-        Missing::PastEnd { path, line, lines } => {
-            format!("line {line} of {path}, which has {lines} lines")
-        }
-        Missing::NoEvent { event, last } => {
-            format!("event {event}, and the log's events run from 1 to {last}")
-        }
-        Missing::NoId { id } => format!("{id}, which the log does not hold"),
-        Missing::NoEvidence { start } => format!("E-{start}, which no stored evidence begins with"),
-        Missing::ManyEvidence { start, matches } => {
-            format!("E-{start}, which {matches} pieces of evidence begin with")
-        }
-        Missing::ChangedEvidence { start } => {
-            format!("E-{start}, whose content no longer has its id")
         }
     }
 }

@@ -8,6 +8,22 @@ fn ids_round_trip_through_their_display_form() {
     assert_eq!("D-7".parse::<DecisionId>(), Ok(DecisionId(7)));
 }
 
+/// A start of a hash cites evidence where it is hex of at least the
+/// shortest start's length, and comes back in lower case; one digit
+/// fewer, or a digit that is not hex, cites none.
+#[test]
+fn a_start_cites_evidence_only_where_it_is_long_enough_and_hex() {
+    let shortest = "a".repeat(EvidenceId::SHORTEST_START);
+    assert_eq!(EvidenceId::start(&shortest), Some(shortest.clone()));
+    assert_eq!(
+        EvidenceId::start(&format!("{shortest}F")),
+        Some(format!("{shortest}f"))
+    );
+    assert_eq!(EvidenceId::start(&shortest[1..]), None);
+    assert_eq!(EvidenceId::start(&format!("{}g", &shortest[1..])), None);
+    assert_eq!(EvidenceId::start(""), None);
+}
+
 #[test]
 fn ids_of_the_wrong_kind_are_refused() {
     assert_eq!(

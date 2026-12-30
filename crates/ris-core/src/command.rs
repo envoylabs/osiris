@@ -2196,13 +2196,13 @@ fn listed_facts<'a>(
     facts: &'a Facts,
 ) -> Result<&'a [Fact], Refusal> {
     let listed: &[Fact] = match facts {
+        Facts::Listed(listed) if listed.is_empty() && *by != Actor::Person => {
+            return Err(Refusal::NoFactsListed(decision));
+        }
         Facts::Listed(listed) => listed,
         Facts::NoneBecause(why) if !why.as_str().trim().is_empty() => &[],
         Facts::NoneBecause(_) => return Err(Refusal::NoFactsListed(decision)),
     };
-    if *by != Actor::Person && matches!(facts, Facts::Listed(l) if l.is_empty()) {
-        return Err(Refusal::NoFactsListed(decision));
-    }
     // Numbered by place in the list as given, unchecked facts included:
     // `missing` finds nothing to look up in one.
     match listed

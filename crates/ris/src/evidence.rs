@@ -13,19 +13,15 @@ use std::path::{Path, PathBuf};
 use ris_core::ids::{EvidenceId, Hash};
 use sha2::{Digest, Sha256};
 
-/// The fewest hex digits of a hash that cite evidence by its start.
-pub const SHORTEST_START: usize = 8;
-
 /// The hex by which `id`, as `ris show` and the window take an id, cites
 /// evidence: `E-<hex>` or `E<hex>`, in either case, where the hex is the
-/// whole hash or its start of at least [`SHORTEST_START`] digits; given
-/// in lower case, as the store names its blobs. None for an id that
-/// cites no evidence so.
+/// whole hash or its start ([`EvidenceId::start`]); given in lower case,
+/// as the store names its blobs. None for an id that cites no evidence
+/// so.
 pub fn named_start(id: &str) -> Option<String> {
     id.strip_prefix(['E', 'e'])
         .map(|r| r.strip_prefix('-').unwrap_or(r))
-        .filter(|h| h.len() >= SHORTEST_START && h.chars().all(|c| c.is_ascii_hexdigit()))
-        .map(str::to_ascii_lowercase)
+        .and_then(EvidenceId::start)
 }
 
 /// What the start of a hash finds among some evidence ids.
