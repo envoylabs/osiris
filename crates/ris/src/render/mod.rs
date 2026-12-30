@@ -165,6 +165,16 @@ pub(crate) fn shown_state(l: &Loaded, i: &Item) -> &'static str {
 }
 
 fn item_json(l: &Loaded, i: &Item) -> schema::Item {
+    item_json_citing(l, i, crate::cited::changed_since(l, i))
+}
+
+/// [`item_json`], with the cited files merged work changed given, for a
+/// view that has worked them out already ([`cited`]).
+fn item_json_citing(
+    l: &Loaded,
+    i: &Item,
+    cited_changed: Option<Vec<schema::CitedChange>>,
+) -> schema::Item {
     let (evidence, commit) = match &i.state {
         ItemState::Done { evidence } => (Some(evidence.clone()), None),
         ItemState::Merged { evidence, commit } => (Some(evidence.clone()), Some(commit.clone())),
@@ -208,8 +218,30 @@ fn item_json(l: &Loaded, i: &Item) -> schema::Item {
         metrics: None,
         checkpoint: None,
         passed_on: None,
-        cited_changed: crate::cited::changed_since(l, i),
+        cited_changed,
     }
+}
+
+/// The files an item's goal cites that merged work has changed since it
+/// was written (`crate::cited::changed_since`), with the line that says
+/// so, as every view that plans or shows the item gives them.
+pub struct Cited {
+    /// The changes, as the JSON gives them.
+    pub changes: Option<Vec<schema::CitedChange>>,
+    /// [`cited_line`] with its indent and no line end; `None` where no
+    /// cited file changed.
+    pub line: Option<String>,
+}
+
+/// What `i`'s goal cites that merged work has changed, and the line that
+/// says so.
+pub fn cited(l: &Loaded, i: &Item) -> Cited {
+    let changes = crate::cited::changed_since(l, i);
+    let line = changes
+        .as_deref()
+        .and_then(cited_line)
+        .map(|line| format!("  {line}"));
+    Cited { changes, line }
 }
 
 /// The line that says which of the files an item's goal cites merged

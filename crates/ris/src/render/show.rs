@@ -208,12 +208,9 @@ fn show_item(l: &Loaded, i: &Item, reader: &Actor, styling: Styling) -> Output {
         tokens: None,
         ..whole
     };
-    let cited = crate::cited::changed_since(l, i)
-        .as_deref()
-        .and_then(super::cited_line)
-        .map(|line| format!("  {line}\n"));
+    let cited = super::cited(l, i);
     let s: String = std::iter::once(head)
-        .chain(cited)
+        .chain(cited.line.map(|line| format!("{line}\n")))
         .chain([checks, added_by])
         .chain(depends)
         .chain(carries)
@@ -250,7 +247,7 @@ fn show_item(l: &Loaded, i: &Item, reader: &Actor, styling: Styling) -> Output {
         metrics: Some(metrics),
         checkpoint,
         passed_on,
-        ..item_json(l, i)
+        ..super::item_json_citing(l, i, cited.changes)
     };
     Output::of(s.trim_end(), &schema::Show::Item(Box::new(data)))
 }

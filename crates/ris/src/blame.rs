@@ -71,7 +71,7 @@ fn blame_header(line: &str) -> Option<&str> {
     (!line.starts_with('\t'))
         .then(|| line.split_whitespace().next())
         .flatten()
-        .filter(|w| matches!(w.len(), 40 | 64) && w.bytes().all(|b| b.is_ascii_hexdigit()))
+        .filter(|w| crate::git::is_hash(w))
 }
 
 #[cfg(test)]

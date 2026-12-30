@@ -311,6 +311,12 @@ pub fn short(commit: &str) -> &str {
     &commit[..commit.len().min(12)]
 }
 
+/// Whether `word` is written as a commit's hash: 40 or 64 hex digits,
+/// the lengths of a SHA-1 and a SHA-256 object name.
+pub fn is_hash(word: &str) -> bool {
+    matches!(word.len(), 40 | 64) && word.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 #[cfg(test)]
 #[path = "tests/git.rs"]
 mod tests;

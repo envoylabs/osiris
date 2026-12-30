@@ -101,7 +101,7 @@ pub fn read(dir: &Path, l: &Loaded) -> Option<MergedFiles> {
             Structure::ItemMerged { commit, .. } => Some(commit.0.as_str()),
             _ => None,
         })
-        .filter(|commit| is_hash(commit))
+        .filter(|commit| crate::git::is_hash(commit))
         .map(|commit| format!("{commit}\n"))
         .collect();
     if commits.is_empty() {
@@ -126,18 +126,13 @@ const LISTING: [&str; 7] = [
     "--stdin",
 ];
 
-/// Whether `word` is written as a commit's hash: 40 or 64 hex digits.
-fn is_hash(word: &str) -> bool {
-    matches!(word.len(), 40 | 64) && word.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
 /// What [`LISTING`] printed, as the files each commit changed.
 pub fn listed(out: &str) -> MergedFiles {
     MergedFiles(
         out.split('\0')
             .filter_map(|group| {
                 let (commit, files) = group.split_once('\n').unwrap_or((group, ""));
-                is_hash(commit).then(|| {
+                crate::git::is_hash(commit).then(|| {
                     let files = files
                         .lines()
                         .filter(|line| !line.is_empty())

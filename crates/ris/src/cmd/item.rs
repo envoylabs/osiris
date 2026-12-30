@@ -104,34 +104,24 @@ pub(crate) fn tag(
         }
         None => format!("{item} has no phase (the backlog)"),
     };
-    let (cited_line, cited_changed) = cited_changed(p, l, item);
+    let cited = cited_changed(p, l, item);
     Ok(Output::of(
-        std::iter::once(text).chain(cited_line).join("\n"),
+        std::iter::once(text).chain(cited.line).join("\n"),
         &schema::ItemTagged {
             item,
             phase,
-            cited_changed,
+            cited_changed: cited.changes,
         },
     ))
 }
 
 /// The files `item`'s goal cites that merged work has changed since it
 /// was written, as git in the project gives them now
-/// (`ris::cited::changed_since`), with the line that says so where there
-/// are any: what a command that plans the item prints after its own
-/// line.
-fn cited_changed(
-    p: &Project,
-    l: ris::project::Loaded,
-    item: ItemId,
-) -> (Option<String>, Option<Vec<schema::CitedChange>>) {
+/// (`ris::render::cited`), with the line that says so where there are
+/// any: what a command that plans the item prints after its own line.
+fn cited_changed(p: &Project, l: ris::project::Loaded, item: ItemId) -> ris::render::Cited {
     let l = ris::cited::looked_up(l, &p.root);
-    let changed = ris::cited::changed_since(&l, &l.state.items[&item]);
-    let line = changed
-        .as_deref()
-        .and_then(ris::render::cited_line)
-        .map(|line| format!("  {line}"));
-    (line, changed)
+    ris::render::cited(&l, &l.state.items[&item])
 }
 
 /// `ris item depend`: record that an item waits on others, found after
@@ -314,15 +304,15 @@ pub(crate) fn bring_in(p: &Project, actor: &Actor, item: ItemId) -> Result<Outpu
         actor: actor.clone(),
     })?;
     let phase = l.state.open_phase().expect("bring-in needs one").id;
-    let (cited_line, cited_changed) = cited_changed(p, l, item);
+    let cited = cited_changed(p, l, item);
     Ok(Output::of(
         std::iter::once(format!("{item} brought into {phase}"))
-            .chain(cited_line)
+            .chain(cited.line)
             .join("\n"),
         &schema::BroughtIn {
             item,
             phase,
-            cited_changed,
+            cited_changed: cited.changes,
         },
     ))
 }
