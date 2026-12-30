@@ -402,13 +402,34 @@ pub trait Adapter: Sync {
         &[]
     }
 
-    /// Whether `ris up` looks for the program on PATH before it starts
-    /// anything and refuses the seat without it. Otherwise a seat whose
-    /// program is missing is found when it starts, and `ris up` says
-    /// that it failed to start.
-    fn found_before_start(&self) -> bool {
-        false
+    /// What the person does where the tool's program is not found, as
+    /// the preflight says it after "next: " (`crate::preflight::seats`):
+    /// how the tool is installed, where that is confirmed for it, and
+    /// how its program is given.
+    fn where_not_found(&self) -> &'static str;
+
+    /// How the tool, run as `program`, is asked whether it is signed
+    /// in, with no session started; `None` where no such command is
+    /// confirmed for it, or `program` is not known to be the tool, and
+    /// the preflight then says nothing of its sign-in.
+    fn sign_in(&self, _program: &str) -> Option<SignIn> {
+        None
     }
+}
+
+/// How an agent tool is asked whether it is signed in
+/// (`Adapter::sign_in`): what its program is run with, each time with
+/// no session started.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SignIn {
+    /// The arguments that ask whether it is signed in.
+    pub status: &'static [&'static str],
+    /// The exit code the asking ends with where it is signed out. Any
+    /// other end says nothing: a program that could not be run, an
+    /// older tool that does not know the command.
+    pub signed_out: i32,
+    /// The arguments that sign it in, which the person is given.
+    pub signs_in: &'static [&'static str],
 }
 
 /// The commands a seat on a tool that reads by shell command needs to

@@ -294,8 +294,10 @@ pub struct RunnerConfig {
     /// Check, before `ris up` starts any seat, that the writing seats
     /// can run the project's checks: each check's program is on PATH,
     /// and the build tools it uses may write their caches and reach
-    /// their registries (`crate::preflight`). Off for a project whose
-    /// build needs none of that, such as one with vendored dependencies.
+    /// their registries (`crate::preflight`); and that each seat's agent
+    /// tool is found and, where the tool can be asked, signed in
+    /// (`crate::preflight::seats`). Off for a project whose build needs
+    /// none of that, such as one with vendored dependencies.
     #[serde(default = "default_true")]
     pub preflight: bool,
     /// Whether a seat's agent tool loads the person's own setup for that
@@ -493,7 +495,7 @@ impl Default for RunnerConfig {
 }
 
 fn default_program() -> String {
-    "claude".to_owned()
+    crate::adapter::claude::PROGRAM.to_owned()
 }
 
 fn default_true() -> bool {
@@ -996,8 +998,9 @@ worktrees = \"../{repo}-{seat}\"
 # ris up starts any seat, preflight checks that the writing seats can
 # run the checks: each check's program is on PATH, and the build tools
 # it uses may write their caches (write) and reach their registries
-# (network); it lists any line missing. Set preflight = false if the
-# build needs none of that. A seat ris up starts whose run ends with
+# (network); it lists any line missing. It also lists a seat whose agent
+# tool is not found or says it is signed out. Set preflight = false if
+# the build needs none of that. A seat ris up starts whose run ends with
 # nothing left for it waits, while the phase is open, and starts again
 # in a fresh session once there is something for its role; set
 # wait_for_work = false for one run per ris up. While a seat's run, its

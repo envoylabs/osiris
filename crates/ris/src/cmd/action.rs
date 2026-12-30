@@ -204,14 +204,14 @@ fn check_one(
             let outcome = Outcome::PastLimit;
             Ok((Checked { outcome, line }, appended.clone()))
         }
-        checks::Limited::Finished(false, _) => Ok((
+        checks::Limited::Finished(status, _) if !status.success() => Ok((
             Checked {
                 outcome: Outcome::NotYet,
                 line: format!("{id}: its check does not pass yet"),
             },
             appended.clone(),
         )),
-        checks::Limited::Finished(true, output) => {
+        checks::Limited::Finished(_, output) => {
             let bytes = [format!("$ {check}\n").as_bytes(), &output].concat();
             let evidence = p.evidence.put(&bytes)?;
             let (_, _, appended) = p.run_after(

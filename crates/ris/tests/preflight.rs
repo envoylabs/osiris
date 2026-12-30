@@ -20,8 +20,8 @@ struct Rig {
 }
 
 impl Rig {
-    fn new() -> Self {
-        let base = common::fresh("preflight");
+    fn new(name: &str) -> Self {
+        let base = common::fresh(name);
         let repo = base.join("repo");
         let bin = base.join("bin");
         fs::create_dir_all(&repo).unwrap();
@@ -113,7 +113,7 @@ impl Rig {
 
 #[test]
 fn up_starts_no_seat_until_the_checks_can_run_and_a_fault_shows_in_status() {
-    let rig = Rig::new();
+    let rig = Rig::new("preflight");
 
     // Phase open says what is missing, and the lines that allow it.
     let opened = rig.ok(None, &["phase", "open", "preflight"]);
@@ -144,4 +144,56 @@ fn up_starts_no_seat_until_the_checks_can_run_and_a_fault_shows_in_status() {
     // Turned off, a project whose build needs none of it is not held.
     rig.config("preflight = false");
     rig.ok(None, &["up"]);
+}
+
+/// `ris up` starts no seat while the agent tool the seats run on says it
+/// is signed out, and says how to sign in; the tool is asked once for
+/// the two seats on it. Signed in, up goes ahead. What is listed for
+/// which seat, and the words, are `ris::preflight::seats`'s, tested
+/// beside it; that the tool is run and its answer read is shown here.
+#[test]
+fn up_starts_no_seat_while_its_agent_tool_says_it_is_signed_out() {
+    let rig = Rig::new("preflight-signed-out");
+    // The stand-in for the tool, under the tool's own name: asked for
+    // its sign-in it notes what it was asked and ends with `status`,
+    // and run as a seat's agent it ends at once.
+    let asked = rig.repo.with_file_name("asked");
+    let tool = |status: u8| {
+        common::stand_in(
+            &rig.bin.join("claude"),
+            &format!(
+                "if [ \"$1\" = auth ]; then echo \"$*\" >> '{}'; exit {status}; fi\nexit 0\n",
+                asked.display()
+            ),
+        );
+    };
+    common::built::configure(
+        &rig.repo,
+        "[runner]\nwrite = [\"~/.cargo\"]\nnetwork = [\"*.crates.io\"]\n\
+         [agents.rook]\nrole = \"builder\"\n[agents.wren]\nrole = \"auditor\"\n",
+    );
+    rig.ok(None, &["phase", "open", "signed out"]);
+
+    // Exit code 1 says signed out: up refuses, and nothing starts.
+    tool(1);
+    let refused = rig.ris(None, &["up"]);
+    assert!(!refused.status.success());
+    let err = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        err.contains("seat rook is on claude, which is signed out\n    next: `claude auth login`"),
+        "{err}"
+    );
+    assert!(err.contains("seat wren is on claude"), "{err}");
+    assert_eq!(fs::read_to_string(&asked).unwrap(), "auth status\n");
+    assert_eq!(rig.logged("run_started"), 0);
+    assert!(rig.seat()["worktree"].is_null());
+
+    // Exit code 0 says signed in: up goes ahead, and both seats run.
+    tool(0);
+    rig.ok(None, &["up"]);
+    rig.stopped(2);
+    assert_eq!(
+        fs::read_to_string(&asked).unwrap(),
+        "auth status\nauth status\n"
+    );
 }

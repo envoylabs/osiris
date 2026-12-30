@@ -10,7 +10,7 @@ use ris_core::ids::ItemId;
 use itertools::Itertools;
 use serde_json::{Value, json};
 
-use super::{Adapter, Inputs, Record, Used, json_lines, tool_line};
+use super::{Adapter, Inputs, Record, SignIn, Used, json_lines, tool_line};
 
 mod usage;
 use crate::config::{ChecksConfig, Role, RunnerConfig};
@@ -21,6 +21,10 @@ pub use usage::run_usage;
 /// Claude Code.
 pub struct Claude;
 
+/// The tool's program, as it is called where the project gives no other
+/// (`[runner] program`).
+pub const PROGRAM: &str = "claude";
+
 impl Adapter for Claude {
     fn name(&self) -> &'static str {
         "claude"
@@ -30,6 +34,35 @@ impl Adapter for Claude {
     /// another.
     fn program(&self, runner: &RunnerConfig) -> String {
         runner.program.clone()
+    }
+
+    /// The command that installs it is the documentation's (the page
+    /// "Advanced setup", code.claude.com/docs/en/setup, section "Install
+    /// Claude Code", tab "Native Install (Recommended)", under "macOS,
+    /// Linux, WSL:", read 2026-12-30): `curl -fsSL
+    /// https://claude.ai/install.sh | bash`.
+    fn where_not_found(&self) -> &'static str {
+        "install it (`curl -fsSL https://claude.ai/install.sh | bash`), or give its path as \
+         `program` under [runner] in .osiris/config.toml"
+    }
+
+    /// Asked with `auth status`, and only of a program called `claude`:
+    /// `[runner] program` may give another in the tool's place (a
+    /// wrapper, a stand-in), which is not known to take the command.
+    ///
+    /// The documentation (the page "CLI reference",
+    /// code.claude.com/docs/en/cli-reference, section "CLI commands",
+    /// read 2026-12-30) says of `claude auth status`: "Show
+    /// authentication status as JSON. Use `--text` for human-readable
+    /// output. Exits with code 0 if logged in, 1 if not." and of `claude
+    /// auth login`: "Sign in to your Anthropic account."
+    fn sign_in(&self, program: &str) -> Option<SignIn> {
+        let called = std::path::Path::new(program).file_name()?;
+        (called == PROGRAM).then_some(SignIn {
+            status: &["auth", "status"],
+            signed_out: 1,
+            signs_in: &["auth", "login"],
+        })
     }
 
     fn args(&self, inputs: &Inputs) -> Vec<String> {

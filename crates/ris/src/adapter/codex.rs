@@ -227,8 +227,15 @@ impl Adapter for Codex {
         HELD_BY
     }
 
-    fn found_before_start(&self) -> bool {
-        true
+    /// How the tool is installed is not given: its documentation's host
+    /// was not reachable when this was written (2026-12-30), so no
+    /// command is quoted. Its program is looked for on PATH under one
+    /// name (`PROGRAM`), so there is no path to give. No `sign_in`
+    /// either: whether the tool has a command that says it is signed in
+    /// with no session started is unchecked, for the same reason.
+    fn where_not_found(&self) -> &'static str {
+        "install it so that `codex` is on PATH, or take the runner line off the seat in \
+         .osiris/config.toml"
     }
 
     /// The tool has no file-reading tool of its own: of the item types

@@ -174,7 +174,7 @@ runner and model.
 and a seat with no `runner` line is read the same way. One other is
 built: `runner = "codex"` starts the seat on the OpenAI agent CLI, the
 program `codex`, which `ris up` looks for on PATH before it starts
-anything. `model` is then a name that tool takes. `[runner] program` is
+anything, as it does every seat's tool. `model` is then a name that tool takes. `[runner] program` is
 Claude Code's and is not read for such a seat; `[runner] write` and
 `network` are, and so are the allow lists, which the hook that holds
 such a seat reads (how is said further on, with what holds a seat).
@@ -682,6 +682,21 @@ says the same, so you can fix it first. The check reads the
 configuration and does not run the build; a tool it does not know is
 not checked, and `preflight = false` turns it off for a build that
 needs none of it (vendored dependencies, say).
+
+The same look covers the agent tool each seat it is about to start runs
+on. A seat whose tool's program is not found (a bare name on your PATH,
+a path where it says) is listed with what to do: install the tool, or
+give its path as `program` under `[runner]`. Claude Code, run as the
+program `claude`, is also asked whether it is signed in, with `claude
+auth status`, once for all its seats and with no session started; where
+it answers that it is signed out, each seat on it is listed with the
+command that signs in, `claude auth login`. A tool that cannot be run,
+or gives no answer within ten seconds, is not listed, and the seat's own
+start shows what is wrong. Nothing is asked of a program given as
+`[runner] program` under another name, which stands in the tool's
+place, nor of the OpenAI agent CLI: no command that reports its sign-in
+is confirmed for it, so a signed-out `codex` is found when its seat
+fails to start. `preflight = false` turns this off with the rest.
 
 A seat that meets a missing permission while it works reports it with
 `ris seat fault "..."`, and takes another item. That is a fault in the

@@ -243,14 +243,32 @@ fn a_run_is_read_by_the_adapter_its_record_names() {
 }
 
 /// Only a tool that does not hold a seat to the per-role command list
-/// says what holds it, and only its seats are looked for on PATH before
-/// `ris up` starts anything: the first adapter's seats are as they were.
+/// says what holds it: the first adapter's seats are as they were.
 #[test]
-fn the_first_adapter_says_nothing_more_and_is_not_looked_for() {
+fn the_first_adapter_says_nothing_more_of_what_holds_a_seat() {
     let claude = named(None).unwrap();
     assert!(claude.held_by().is_empty());
-    assert!(!claude.found_before_start());
     assert_eq!(names(), ["claude", "codex"]);
+}
+
+/// The first tool is asked whether it is signed in only as the program
+/// called `claude`, by a bare name or a path: another program given in
+/// its place is not known to take the command. The second tool has no
+/// such command confirmed and is never asked.
+#[test]
+fn only_a_tool_with_a_confirmed_command_is_asked_whether_it_is_signed_in() {
+    let claude = named(None).unwrap();
+    let asked = SignIn {
+        status: &["auth", "status"],
+        signed_out: 1,
+        signs_in: &["auth", "login"],
+    };
+    assert_eq!(claude.sign_in("claude"), Some(asked));
+    assert_eq!(claude.sign_in("tools/bin/claude"), Some(asked));
+    assert_eq!(claude.sign_in("fake-agent"), None);
+    assert_eq!(claude.sign_in("tools/claude-wrapper"), None);
+    let codex = named(Some("codex")).unwrap();
+    assert_eq!(codex.sign_in("codex"), None);
 }
 
 /// The rules files protected and watched are every adapter's, each

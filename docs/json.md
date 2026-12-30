@@ -769,7 +769,9 @@ is `plugins and MCP servers: not listed in this tool's output`.
   `{"kind": "program", "check", "program"}`, `{"kind": "write", "tool",
   "path"}` or `{"kind": "network", "tool", "host"}`; empty when nothing
   is missing or `[runner] preflight` is off. `ris up` refuses with the
-  same findings, as a `config` error, before it starts any seat.
+  same findings, as a `config` error, before it starts any seat, and
+  with what a seat it would start lacks of its agent tool (the tool not
+  found, or signed out), which `ris phase open` does not look for.
   `pushes` lists the pushes of closed phases the open recorded, with
   `[push] record = "reflog"` (empty with it off), each as `ris phase
   pushed` gives one; `push_not_read` says why the remote-tracking branch

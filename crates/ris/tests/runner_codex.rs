@@ -181,8 +181,10 @@ fn given(profile: &toml::Table, how: &str) -> Vec<String> {
 #[test]
 fn up_refuses_a_seat_whose_tool_is_not_on_path_before_anything_changes() {
     let w = world("codex-absent");
+    // The preflight looks for it, so it is on for this project.
+    common::built::reconfigure(&w.repo, |c| c.replace("preflight = false\n", ""));
     // Looked for on the PATH the process is given; the words are
-    // `tools_missing_said`'s, tested beside it.
+    // `ris::preflight::seats::render`'s, tested beside it.
     let out = w.ris(None, &["up", "rook"]);
     assert!(!out.status.success());
     let said = String::from_utf8_lossy(&out.stderr);
