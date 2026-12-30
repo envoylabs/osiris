@@ -7,13 +7,23 @@
 # is built or published for it.
 #
 # The release is a draft until every file is attached: the first job
-# creates it as one, and the last job publishes it after the sums are
-# attached. So a build that fails leaves a draft and nothing public, and
+# creates it as one, and the last job attaches the files and publishes
+# it. So a build that fails leaves a draft and nothing public, and
 # nobody downloads from a release that is still being filled. The jobs
 # can be run again on that draft: the first job finds it and creates
-# none, and a build replaces the file an earlier run attached. A tag
+# none, and the last replaces the files an earlier run attached. A tag
 # whose release is already published is refused by the first job, so no
 # published file is replaced.
+#
+# The token. The workflow's token can read the repository's contents and
+# do nothing else; only the first job and the last can write them, and
+# within them only the steps that run gh are given the token. The builds
+# never hold a token that can write: cargo runs the build scripts and
+# proc-macros of every locked dependency, and any of them could read a
+# token in the build's environment or in the checkout's git config, then
+# push to the repository or replace a file of the draft. So each build
+# hands its binary to the last job as an artifact of the run, and the
+# last job takes the sums of the files it attaches.
 #
 # What is attached, one file each:
 #   ris-macos-arm64, ris-macos-x86_64    with the window
@@ -48,8 +58,29 @@
 #   remote repository". Its help topic on the environment: "GH_TOKEN,
 #   GITHUB_TOKEN (in order of precedence): an authentication token that
 #   will be used when a command targets github.com".
-# - The action. The current release of actions/checkout is v7.0.1, and
-#   the tag's ref gives the commit it is pinned to below.
+# - actions/checkout. The current release is v7.0.1, and the tag's ref
+#   gives the commit it is pinned to below. Its README, of the input
+#   persist-credentials: "Whether to configure the token or SSH key with
+#   the local git config", "Default: true", and "The auth token is
+#   persisted in the local git config." with "Set
+#   `persist-credentials: false` to opt-out." The same README's section
+#   on v6 says it "now stores credentials in a separate file under
+#   `$RUNNER_TEMP` instead of directly in `.git/config`"; either way a
+#   later step of the job can read it, so every checkout here opts out.
+# - actions/upload-artifact. The current release is v7.0.2, a tag on
+#   commit cf430e030ddbb5b0abf93d22962f4752f3646cd9. Its README, of
+#   path: "A file, directory or wildcard pattern that describes what to
+#   upload"; of if-no-files-found: "The desired behavior if no files are
+#   found using the provided path.", with error among its options.
+# - actions/download-artifact. The current release is v8.0.2, a tag on
+#   commit 9000827ccba6bdab643e8b6fd33ac0654aef8333. Its README, of
+#   name: "If unspecified, all artifacts for the run are downloaded.";
+#   of merge-multiple: "When multiple artifacts are matched, this
+#   changes the behavior of the destination directories."; of its
+#   github-token: "If unspecified, the action will download artifacts
+#   from the current repo and the current workflow run." Neither
+#   artifact action's README states a permission of the workflow's
+#   token that it needs.
 #
 # Unchecked, written from no page read: that the filter `v*` starts the
 # workflow for a tag that begins with v; `gh release create` with
@@ -58,10 +89,11 @@
 # false for a published release, and that it fails where the tag has no
 # release; `gh release upload`, that it attaches to a draft, and its
 # --clobber, that it replaces a file of the same name; `gh release
-# download` with --dir and with --pattern, that it takes only the files
-# the pattern matches, and that it reads a draft; and `gh release edit`
-# with --draft=false, that it publishes a draft. The first run on a
-# pushed tag is what shows them right or wrong.
+# edit` with --draft=false, that it publishes a draft; that
+# merge-multiple: true puts every artifact's files in the one directory
+# given as path; and that the artifact actions work with a token that
+# can only read contents. The first run on a pushed tag is what shows
+# them right or wrong.
 
 name: release
 
@@ -70,22 +102,25 @@ on:
     tags:
       - "v*"
 
-# Creating the release and attaching files to it, and nothing else.
+# Reading the repository, and nothing else; the two jobs that write the
+# release say so themselves.
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
-  # The workflow's own token, for gh: no secret is configured for this.
-  GH_TOKEN: ${{ github.token }}
 
 jobs:
   release:
     # Checks the tag against the workspace's version, then creates the
-    # draft release the builds attach their binaries to.
+    # draft release the last job attaches the files to.
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: ./.github/actions/toolchain
 
@@ -105,6 +140,9 @@ jobs:
       - name: create the draft release
         # `none` stands for a tag with no release yet. A draft is there
         # where an earlier run of this workflow left one.
+        env:
+          # The workflow's own token, for gh: no secret is configured for this.
+          GH_TOKEN: ${{ github.token }}
         run: |
           draft="$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft || echo none)"
           case "$draft" in
@@ -121,6 +159,8 @@ jobs:
           esac
 
   build:
+    # Builds with a token that can only read, and hands the binary on as
+    # an artifact of the run: see the token, above.
     needs: release
     strategy:
       matrix:
@@ -148,6 +188,8 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: ./.github/actions/toolchain
 
@@ -155,33 +197,51 @@ jobs:
         if: matrix.webkitgtk
 
       - name: build
-        run: cargo build --release --locked -p ris ${{ matrix.features }}
-
-      - name: attach the binary
-        # --clobber: a run on a draft an earlier run left replaces the
-        # file that run attached.
         run: |
+          cargo build --release --locked -p ris ${{ matrix.features }}
           cp target/release/ris "${{ matrix.asset }}"
-          gh release upload "$GITHUB_REF_NAME" "${{ matrix.asset }}" --clobber
 
-  sums:
-    # The sums are taken of the files as the release holds them, so the
-    # file states what a person downloads. Publishing is this job's last
-    # step, and it needs every build, so the release is public only with
-    # all six binaries and their sums.
+      - name: hand the binary on
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+          if-no-files-found: error
+
+  publish:
+    # Attaches the six binaries and their sums, then publishes the
+    # release. It needs every build, so the release is public only with
+    # all six binaries and their sums. The sums are of the files this job
+    # attaches, which are what a person downloads.
     needs: build
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
+      # gh finds the repository from the checkout's remote.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - name: attach the sums
-        # Only the binaries are taken back: a draft an earlier run left
-        # may hold that run's SHA256SUMS, which --clobber replaces.
+      - name: take the binaries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/assets
+          merge-multiple: true
+
+      - name: take the sums
         run: |
-          gh release download "$GITHUB_REF_NAME" --pattern "ris-*" --dir "$RUNNER_TEMP/assets"
           cd "$RUNNER_TEMP/assets"
           sha256sum ris-* > SHA256SUMS
-          gh release upload "$GITHUB_REF_NAME" SHA256SUMS --clobber
+
+      - name: attach the files
+        # --clobber: a run on a draft an earlier run left replaces the
+        # files that run attached.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP"/assets/ris-* "$RUNNER_TEMP/assets/SHA256SUMS" --clobber
 
       - name: publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: gh release edit "$GITHUB_REF_NAME" --draft=false
