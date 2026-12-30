@@ -379,6 +379,26 @@ fn a_follow_up_another_seat_holds_names_its_holder() {
     assert!(next.contains("`ris decision follow-ups`"), "{next}");
 }
 
+/// A fact whose check cites what is not there is said by its place in
+/// the case's whole list, unchecked facts included, and not as the
+/// `--fact` given that many times: the second fact of a case whose first
+/// is unchecked is fact 2, though it is the case's only `--fact`.
+#[test]
+fn a_fact_not_found_is_said_by_its_place_in_the_list() {
+    let refusal = Refusal::FactNotFound {
+        decision: DecisionId(4),
+        fact: 2,
+        missing: crate::fact::Missing::NoFile {
+            path: "src/gone.rs".to_owned(),
+        },
+    };
+    assert_eq!(
+        refusal.to_string(),
+        "refused: fact 2 of D-4's case cites src/gone.rs, \
+         which is no file on the branch merges land on"
+    );
+}
+
 /// A decision that fails the standard is refused with each point it
 /// fails, in the standard's own words beside the field that fails it,
 /// and the next step cites the skill.

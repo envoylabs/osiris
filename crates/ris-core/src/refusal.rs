@@ -634,7 +634,7 @@ impl Refusal {
                 fact,
                 missing,
             } => format!(
-                "--fact {fact} of {decision}'s case cites {}",
+                "fact {fact} of {decision}'s case cites {}",
                 crate::fact::said(missing)
             ),
             Self::NotAsADecisionIsWritten { faults } => format!(
