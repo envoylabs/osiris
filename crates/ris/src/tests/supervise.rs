@@ -969,23 +969,6 @@ fn the_supervisor_ends_when_nothing_is_left_it_could_do_without_the_person() {
     assert!(ends_now(&p, true));
 }
 
-/// `project`, with rook in its configuration as a builder the
-/// supervisor starts, and `[runner] wait_for_work` on as `ris init`
-/// writes it.
-fn configured(name: &str) -> Project {
-    let p = project(name);
-    let config = p.root.join(crate::project::DIR).join("config.toml");
-    let text = std::fs::read_to_string(&config).unwrap();
-    crate::project::writes::with_file(
-        &p,
-        "config.toml",
-        &format!(
-            "{}\n\n[agents.rook]\nrole = \"builder\"\nrunner = \"claude\"\n",
-            text.trim_end()
-        ),
-    )
-}
-
 /// A run of `seat` that starts and finishes normally, with the file its
 /// output goes to, as the runner leaves it; `between` is done while it
 /// runs.
@@ -1030,7 +1013,7 @@ fn status_plan(p: &Project) -> Plan {
 #[test]
 fn ris_status_reads_a_pause_s_end_of_a_wait_as_the_supervisor_does() {
     // A seat that stopped for want of work, then paused and resumed.
-    let p = configured("status-pause");
+    let p = project("status-pause");
     ran(&p, "rook", || {});
     assert_eq!(status_waits(&p), (true, true));
     person(&p, pause, "rook");
@@ -1041,7 +1024,7 @@ fn ris_status_reads_a_pause_s_end_of_a_wait_as_the_supervisor_does() {
     assert!(plan.acts.is_empty() && plan.end, "{plan:?}");
 
     // A seat brought up, then paused and resumed before its start.
-    let p = configured("status-up-pause");
+    let p = project("status-up-pause");
     person(&p, up, "rook");
     assert_eq!(status_waits(&p), (false, true));
     person(&p, pause, "rook");
@@ -1053,7 +1036,7 @@ fn ris_status_reads_a_pause_s_end_of_a_wait_as_the_supervisor_does() {
 
 #[test]
 fn a_run_that_stops_while_its_seat_is_paused_waits_for_nothing_after_a_resume() {
-    let p = configured("stop-paused");
+    let p = project("stop-paused");
     ran(&p, "rook", || person(&p, pause, "rook"));
     person(&p, resume, "rook");
     add_item(&p, "work new to it");
@@ -1689,7 +1672,7 @@ fn a_seat_that_stops_with_an_item_in_hand_is_started_once_and_not_again() {
 
 #[test]
 fn ris_status_names_what_a_waiting_seat_s_items_wait_for() {
-    let p = configured("hand-status");
+    let p = project("hand-status");
     add_item(&p, "the work");
     ran(&p, "rook", || {
         claim(&p);
@@ -2166,7 +2149,7 @@ fn a_seat_paused_after_its_fault_is_not_started_when_its_item_merges() {
 /// says nothing waits.
 #[test]
 fn a_seat_paused_before_its_faulted_run_stops_is_not_started_after_its_item_merges_and_a_resume() {
-    let p = configured("fault-paused-in-run");
+    let p = project("fault-paused-in-run");
     add_item(&p, "the work");
     add_item(&p, "more work");
     ran(&p, "rook", || {

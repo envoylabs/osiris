@@ -7,6 +7,7 @@
 
 pub mod command;
 pub mod event;
+pub mod fact;
 pub mod ids;
 pub mod primitives;
 pub mod refusal;

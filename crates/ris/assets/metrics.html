@@ -297,10 +297,11 @@
   };
 
   // What each further seat adds: the phase's time and merges at each
-  // number of writing seats with a run going, and each such seat's
-  // running time with how much of it an item of its was done and
-  // waiting to merge. The figures are the document's; no advice is
-  // drawn from them here.
+  // number of writing seats with a run going, and each writing seat's
+  // running time beside the time an item of the phase it held was
+  // handed over and not yet merged, with that time's share of the
+  // phase. The figures are the document's; no advice is drawn from them
+  // here.
   var drawSeats = function (box, m) {
     add(box, el("h3", "", "by writing seats running"));
     if (m.by_seats_running.length === 0) {
@@ -314,10 +315,10 @@
     }
     var seats = Object.keys(m.waiting_to_merge);
     if (seats.length) {
-      table(box, ["seat", "running", "done and waiting to merge", "share of running"], seats,
+      table(box, ["seat", "running", "handed over, not merged", "share of the phase"], seats,
         function (s) {
           var w = m.waiting_to_merge[s];
-          return [[s], [w.running_ms, "ms"], [w.waiting_ms, "ms"], [w.share, "share"]];
+          return [[s], [w.running_ms, "ms"], [w.tied_up_ms, "ms"], [w.tied_up_share, "share"]];
         });
     }
   };

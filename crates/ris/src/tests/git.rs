@@ -1,9 +1,22 @@
 use super::{
-    NumstatRecord, git, head, is_repository, lines_changed, numstat, numstat_record, status,
+    NumstatRecord, git, head, is_hash, is_repository, lines_changed, numstat, numstat_record,
+    status,
 };
 use ris_core::primitives::MergedLines;
 
 use crate::git_identity as identity;
+
+/// A word is a commit's hash where it is 40 or 64 hex digits, and only
+/// then.
+#[test]
+fn a_hash_is_forty_or_sixty_four_hex_digits() {
+    assert!(is_hash(&"a1".repeat(20)));
+    assert!(is_hash(&"F0".repeat(32)));
+    assert!(!is_hash(&"a".repeat(39)));
+    assert!(!is_hash(&"a".repeat(41)));
+    assert!(!is_hash(&format!("{}g", "a".repeat(39))));
+    assert!(!is_hash(""));
+}
 
 #[test]
 fn repository_and_head_follow_git_initialization_and_commit() {

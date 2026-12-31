@@ -298,6 +298,24 @@ fn reworking_unmerged_work_names_the_finding_to_send_instead() {
     assert!(next.contains("--kind finding --about I-1"), "{next}");
 }
 
+/// A second item for a finding gives the item already for it, and the
+/// next step says to read that one and how to add a further item.
+#[test]
+fn a_second_item_for_a_finding_cites_the_item_already_for_it() {
+    let refusal = Refusal::FindingHasItem {
+        message: MessageId(4),
+        item: ItemId(2),
+    };
+    assert_eq!(
+        refusal.to_string(),
+        "refused: the goal cites M-4, a finding I-2 is already for"
+    );
+    let next = refusal.next_step();
+    assert!(next.starts_with("read I-2 (`ris show I-2`)"), "{next}");
+    assert!(next.contains("`--further`"), "{next}");
+    assert!(next.contains("`--no-rework`"), "{next}");
+}
+
 /// A command an item's state does not accept gives the item and the
 /// state it is in.
 #[test]
@@ -359,6 +377,26 @@ fn a_follow_up_another_seat_holds_names_its_holder() {
     );
     let next = refusal.next_step();
     assert!(next.contains("`ris decision follow-ups`"), "{next}");
+}
+
+/// A fact whose check cites what is not there is said by its place in
+/// the case's whole list, unchecked facts included, and not as the
+/// `--fact` given that many times: the second fact of a case whose first
+/// is unchecked is fact 2, though it is the case's only `--fact`.
+#[test]
+fn a_fact_not_found_is_said_by_its_place_in_the_list() {
+    let refusal = Refusal::FactNotFound {
+        decision: DecisionId(4),
+        fact: 2,
+        missing: crate::fact::Missing::NoFile {
+            path: "src/gone.rs".to_owned(),
+        },
+    };
+    assert_eq!(
+        refusal.to_string(),
+        "refused: fact 2 of D-4's case cites src/gone.rs, \
+         which is no file on the branch merges land on"
+    );
 }
 
 /// A decision that fails the standard is refused with each point it

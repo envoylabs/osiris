@@ -314,6 +314,8 @@ pub struct PhaseMetrics {
     /// the phase was open were written, by the seat that raised them; a
     /// seat that raised none and was refused none is absent.
     pub decisions_written: BTreeMap<AgentName, DecisionsWritten>,
+    /// How often work was spent on something not checked first.
+    pub not_checked_first: NotCheckedFirst,
     pub steps: BTreeMap<String, u64>,
     pub answers: BTreeMap<String, u64>,
     pub usage_limits: UsageLimits,
@@ -323,8 +325,8 @@ pub struct PhaseMetrics {
     /// which no time was spent and nothing merged is absent.
     pub by_seats_running: Vec<AtSeats>,
     /// For each writing seat that had a run going while the phase was
-    /// open, how much of that time it had an item done and waiting to
-    /// merge.
+    /// open, or an item of the phase handed over and not yet merged, its
+    /// running time and the time it was tied up waiting to merge.
     pub waiting_to_merge: BTreeMap<AgentName, SeatWaiting>,
 }
 
@@ -501,19 +503,35 @@ pub struct AtSeats {
     pub merged_per_hour: Measure<f64>,
 }
 
-/// How much of a seat's running time in a phase it spent with an item
-/// done and waiting to merge.
+/// A seat's time in a phase: its running time, and the time an item of
+/// the phase it held was handed over and not yet merged.
 #[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 pub struct SeatWaiting {
     /// The time the seat had a run going while the phase was open, in
-    /// milliseconds.
+    /// milliseconds; 0 for a seat here only for its `tied_up_ms`.
     pub running_ms: u64,
-    /// The part of `running_ms` in which an item the seat held was done
-    /// and not yet merged or refused, in milliseconds.
+    /// Superseded by `tied_up_ms`. The part of `running_ms` in which an
+    /// item the seat held, of any phase, was done and not yet merged or
+    /// refused, in milliseconds, the wait having no bound. A seat is not
+    /// running while its item waits, so this is 0 for a seat with no
+    /// item left done from an earlier phase, and all of `running_ms` for
+    /// one with such an item.
     pub waiting_ms: u64,
-    /// `waiting_ms` as a share of `running_ms`, to a hundredth: 0.5 is
-    /// half.
+    /// Superseded by `tied_up_share`. `waiting_ms` as a share of
+    /// `running_ms`, to a hundredth: 0.5 is half; 0 where `running_ms`
+    /// is 0.
     pub share: f64,
+    /// The time, inside the phase's time, in which an item of the phase
+    /// the seat held was handed over (`item_handed_over`, which `ris
+    /// done` records before the item's checks run) and not yet merged or
+    /// refused, whether the seat had a run going or not, in
+    /// milliseconds: the time the seat was tied to its own checks and
+    /// merge. Only a hand-over whose checks passed (`item_done`) is
+    /// counted.
+    pub tied_up_ms: u64,
+    /// `tied_up_ms` as a share of the phase's time, to a hundredth: 0.5
+    /// is half.
+    pub tied_up_share: f64,
 }
 
 /// How the substantive decisions seats raised for the person were
@@ -532,6 +550,43 @@ pub struct DecisionsWritten {
     /// the points of the standard a program checks. None of them was
     /// raised, so none is among `raised`.
     pub refused_at_raising: usize,
+}
+
+/// How often work in a phase was spent on something not checked first,
+/// counted from the events written while the phase was open.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct NotCheckedFirst {
+    /// The items retired (`items_retired`), by the kind each retire
+    /// records.
+    pub retired: RetiredByKind,
+    /// The claims (`item_claimed`) that ended with the item released by
+    /// someone (an `item_ready` that records `by`) or retired, with no
+    /// commit handed over since the claim (`item_handed_over`). A claim
+    /// ris ended by passing the item on from a seat stopped on a usage
+    /// limit is not among them, nor one a decision raised about the item
+    /// set aside (an `item_blocked` on a decision), whatever followed.
+    pub claims_ended_with_no_commit: usize,
+    /// The decisions whose first reading by an auditor (`decision_read`)
+    /// was recorded in the phase and failed the point `facts-checked`.
+    pub decisions_failed_facts_checked: usize,
+    /// The claims whose brief said that merged work had changed code the
+    /// item cites since it was written (`cited_change_shown`).
+    pub claims_shown_cited_change: usize,
+}
+
+/// A phase's retired items, counted by why each left the work, as the
+/// retire records it (`kind` on `items_retired`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct RetiredByKind {
+    /// Merged work already did what the item asked.
+    pub built: usize,
+    /// Another item asked for the same work.
+    pub duplicate: usize,
+    /// The work was no longer wanted.
+    pub unwanted: usize,
+    /// The retire records no kind: none was given, or it was written
+    /// before retires recorded one.
+    pub kind_not_recorded: usize,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]

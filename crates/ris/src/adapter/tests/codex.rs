@@ -429,8 +429,7 @@ fn the_prompt_names_the_command_that_prints_the_rules() {
     assert!(said.contains("`ris rules`"), "{said}");
 }
 
-/// The tool's program is its own, whatever `[runner] program` names,
-/// and `ris up` looks for it before starting anything.
+/// The tool's program is its own, whatever `[runner] program` gives.
 #[test]
 fn the_program_is_the_tool_s_own() {
     let runner = RunnerConfig {
@@ -438,7 +437,6 @@ fn the_program_is_the_tool_s_own() {
         ..RunnerConfig::default()
     };
     assert_eq!(Codex.program(&runner), "codex");
-    assert!(Codex.found_before_start());
 }
 
 /// What holds such a seat is said: the sandbox, a hook that fails open,

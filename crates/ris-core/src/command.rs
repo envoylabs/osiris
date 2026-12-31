@@ -9,6 +9,7 @@ use itertools::Itertools;
 
 use crate::event::key::{self, Side};
 use crate::event::{Event, Salt, Structure, TextPart};
+use crate::fact::{self, Fact, Facts};
 use crate::ids::{
     ActionId, Actor, AgentName, CheckId, CommitHash, DecisionId, EvidenceId, Hash, ItemId,
     MessageId, PhaseId, named_in,
@@ -16,8 +17,8 @@ use crate::ids::{
 use crate::primitives::{ActionState, Decision, SupervisorEnd};
 use crate::primitives::{
     Blocker, ConfigCommand, DecisionClass, DecisionState, FollowUp, ItemState, MessageKind,
-    ModelTokens, PhaseState, Process, PushSource, ReviewKind, RiskLevel, RunUsage, StopAt,
-    WorkKind,
+    ModelTokens, PhaseState, Process, PushSource, RetireKind, ReviewKind, RiskLevel, RunUsage,
+    StopAt, WorkKind,
 };
 use crate::refusal::Refusal;
 use crate::standard::{self, Fault, Point, ReaderPoint};
@@ -154,6 +155,10 @@ pub enum Command {
         carries: Vec<DecisionId>,
         /// What the item says of the merged work it corrects.
         reworks: Rework,
+        /// It is meant as a further item for a finding its goal cites
+        /// that another item is already for; without it such an add is
+        /// refused.
+        further: bool,
         /// Who adds it: the person or a seat, or whoever ran the command
         /// that adds it in its course.
         by: Actor,
@@ -184,6 +189,14 @@ pub enum Command {
         item: ItemId,
         agent: AgentName,
     },
+    /// Record that the brief `to` was given at its claim of `item` said
+    /// that merged work had changed code the item cites. The shell gives
+    /// this after the claim, since what merged work changed is git's to
+    /// say. An item the log holds, which no other seat holds.
+    CitedChangeShow {
+        item: ItemId,
+        to: AgentName,
+    },
     /// Raise a decision. A mechanical one is taken at once by the
     /// raiser, with its recommendation, and logged; a substantive one is
     /// queued for the person and sets the item it is about aside.
@@ -205,7 +218,8 @@ pub enum Command {
     },
     /// The full case for an open decision, for the person to read
     /// before deciding: what it is about, pros and cons per option as
-    /// `(option, text)`, and why the recommendation holds.
+    /// `(option, text)`, why the recommendation holds, and the facts it
+    /// rests on.
     Explain {
         decision: DecisionId,
         by: Actor,
@@ -213,6 +227,7 @@ pub enum Command {
         pros: Vec<(usize, Text)>,
         cons: Vec<(usize, Text)>,
         why: Text,
+        facts: Facts,
     },
     /// The person sending an open decision back to its raiser as
     /// unclear, with `why`, what they found unclear.
@@ -234,6 +249,7 @@ pub enum Command {
         pros: Vec<(usize, Text)>,
         cons: Vec<(usize, Text)>,
         why: Text,
+        facts: Facts,
     },
     /// An auditor's reading of an open decision another seat wrote for
     /// the person, with its case, against the points of the standard
@@ -631,20 +647,26 @@ pub enum Command {
     /// Take items that will not be built out of the work for good, with
     /// one reason for them all and nothing to replace them. Each must be
     /// unmerged and held by no seat, and none may be waited on by an
-    /// item left unretired. The person's only.
+    /// item left unretired. The person's only. `kind` is why they leave
+    /// the work; where none is given, the kind the seats that asked for
+    /// the retirement gave is recorded, where each item has an open
+    /// request and they agree.
     Retire {
         items: Vec<ItemId>,
         reason: Text,
+        kind: Option<RetireKind>,
         actor: Actor,
     },
     /// Ask the person to retire an item in which there is nothing left
     /// to build, for `reason`, which says what merged work leaves
     /// nothing; the item is set aside while the request stands. A seat's
     /// only, of an item nobody else holds and that is not finished;
-    /// which seats may ask is the shell's to check.
+    /// which seats may ask is the shell's to check. `kind` is why the
+    /// seat says the item leaves the work, where it gives one.
     RetireRequest {
         item: ItemId,
         reason: Text,
+        kind: Option<RetireKind>,
         actor: Actor,
     },
     /// Refuse the open request to retire an item, for `reason`, which is
@@ -702,6 +724,7 @@ impl Command {
             Self::PhaseReview { .. } => CommandKind::PhaseReview,
             Self::ItemAdd { .. } => CommandKind::ItemAdd,
             Self::Claim { .. } => CommandKind::Claim,
+            Self::CitedChangeShow { .. } => CommandKind::CitedChangeShow,
             Self::DecisionRaise {
                 class: DecisionClass::Mechanical,
                 ..
@@ -956,6 +979,7 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             tag,
             carries,
             reworks,
+            further,
             by,
         } => item_add(
             state,
@@ -966,6 +990,11 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
                 depends_on,
                 carries,
                 reworks: *reworks,
+                findings: match (reworks, further) {
+                    (Rework::Disclaimed, _) => Findings::Cited,
+                    (_, true) => Findings::Further,
+                    (_, false) => Findings::For,
+                },
             },
             tag,
         ),
@@ -980,6 +1009,15 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
         } => follow_up_record(state, kind, *decision, by, items, why.as_ref()),
 
         Command::Claim { item, agent } => claim(state, kind, *item, agent),
+
+        Command::CitedChangeShow { item, to } => {
+            require_item(state, *item)?;
+            require_claimant(state, *item, &Actor::Agent(to.clone()))?;
+            Ok(vec![Effect::new(Structure::CitedChangeShown {
+                item: *item,
+                to: to.clone(),
+            })])
+        }
 
         Command::DecisionRaise {
             by,
@@ -1010,6 +1048,7 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             pros,
             cons,
             why,
+            facts,
         } => explain(
             state,
             kind,
@@ -1020,6 +1059,7 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
                 pros,
                 cons,
                 why,
+                facts,
             },
         ),
 
@@ -1046,6 +1086,7 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             pros,
             cons,
             why,
+            facts,
         } => rewrite(
             state,
             kind,
@@ -1061,6 +1102,7 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
                 pros,
                 cons,
                 why,
+                facts,
             },
         ),
 
@@ -1540,13 +1582,15 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
         Command::Retire {
             items,
             reason,
+            kind: why,
             actor,
-        } => retire(state, kind, items, reason, actor),
+        } => retire(state, kind, items, reason, *why, actor),
         Command::RetireRequest {
             item,
             reason,
+            kind: why,
             actor,
-        } => retire_request(state, kind, *item, reason, actor),
+        } => retire_request(state, kind, *item, reason, *why, actor),
         Command::RetireRefuse {
             item,
             reason,
@@ -1699,12 +1743,28 @@ fn require_dependency(state: &State, on: ItemId) -> Result<(), Refusal> {
 }
 
 /// What a new item is linked to: its checks, the items it waits on,
-/// the decisions it carries out and the merged work it corrects.
+/// the decisions it carries out, the merged work it corrects and what
+/// it is to the findings its goal cites.
 struct Links<'a> {
     checks: &'a [CheckId],
     depends_on: &'a [ItemId],
     carries: &'a [DecisionId],
     reworks: Rework,
+    findings: Findings,
+}
+
+/// What a new item is to the findings its goal cites.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Findings {
+    /// It is for them: refused where another item already is for one.
+    For,
+    /// It is for them, and meant as a further item for any that another
+    /// item is already for; it is recorded as one only where another item
+    /// is.
+    Further,
+    /// It cites them only as what it was read against or as an example,
+    /// and is for none of them.
+    Cited,
 }
 
 /// The events that add an item with `goal` and `links`, tagged as `tag`
@@ -1721,6 +1781,7 @@ fn item_add(
         depends_on,
         carries,
         reworks,
+        findings,
     } = links;
     for d in carries {
         if !state.decisions.contains_key(d) {
@@ -1748,6 +1809,19 @@ fn item_add(
     {
         return Err(Refusal::FindingNotReworked { message, item });
     }
+    let found = match findings {
+        Findings::Cited => Vec::new(),
+        Findings::For | Findings::Further => findings_cited(state, goal),
+    };
+    // An item already for a cited finding refuses a plain add, and is
+    // what makes an add given --further a further item: without one the
+    // flag was not needed, and the event does not record it.
+    let has_item = finding_with_item(state, &found);
+    if findings == Findings::For
+        && let Some((message, item)) = has_item
+    {
+        return Err(Refusal::FindingHasItem { message, item });
+    }
     let item = state.next_item_id();
     // Added where the log stands, in the open phase or in none, which is
     // what a phase's tally counts by; a tag for anywhere else is its own
@@ -1759,6 +1833,8 @@ fn item_add(
         depends_on: depends_on.to_vec(),
         reworks: reworks.item(),
         by: Some(by.clone()),
+        findings: found,
+        further: findings == Findings::Further && has_item.is_some(),
     })
     .with("goal", goal);
     let scoped = (to != open).then(|| {
@@ -1785,11 +1861,39 @@ fn item_add(
 /// what the log holds for each, and by none of the goal's other words.
 fn finding_about_merged(state: &State, goal: &Text) -> Option<(MessageId, ItemId)> {
     named_in::<MessageId>(goal.as_str()).find_map(|id| {
-        let message = state.messages.iter().find(|m| m.id == id)?;
-        let about = message
-            .about
-            .filter(|_| message.kind == MessageKind::Finding)?;
+        let about = finding(state, id)?.about?;
         matches!(state.items.get(&about)?.state, ItemState::Merged { .. }).then_some((id, about))
+    })
+}
+
+/// The message `id`, where the log holds it as sent with `--kind
+/// finding`.
+fn finding(state: &State, id: MessageId) -> Option<&crate::primitives::Message> {
+    state
+        .messages
+        .iter()
+        .find(|m| m.id == id && m.kind == MessageKind::Finding)
+}
+
+/// The findings `goal` cites, each once, in the order it first cites
+/// them: the ids it cites of messages the log holds as findings.
+fn findings_cited(state: &State, goal: &Text) -> Vec<MessageId> {
+    named_in::<MessageId>(goal.as_str())
+        .unique()
+        .filter(|id| finding(state, *id).is_some())
+        .collect()
+}
+
+/// The first of `findings` that an item already is for, with that
+/// item: one that is neither retired nor superseded, which the work
+/// has set aside.
+fn finding_with_item(state: &State, findings: &[MessageId]) -> Option<(MessageId, ItemId)> {
+    findings.iter().find_map(|m| {
+        state
+            .items
+            .values()
+            .find(|i| i.findings.contains(m) && !i.state.is_withdrawn())
+            .map(|i| (*m, i.id))
     })
 }
 
@@ -1990,6 +2094,7 @@ struct Case<'a> {
     pros: &'a [(usize, Text)],
     cons: &'a [(usize, Text)],
     why: &'a Text,
+    facts: &'a Facts,
 }
 
 fn explain(
@@ -2004,13 +2109,15 @@ fn explain(
     if *by != Actor::Person && *by != d.by {
         return Err(Refusal::NotTheRaiser(decision));
     }
-    Ok(vec![case_effect(decision, by, d.options, &case)?])
+    Ok(vec![case_effect(state, decision, by, d.options, &case)?])
 }
 
 /// The `DecisionExplained` that gives `decision`, with `options`
-/// options, the case `case`; refused where a point cites no option, or
-/// the case is thin.
+/// options, the case `case`; refused where a point cites no option, the
+/// case is thin, or its facts are not as one written for the person
+/// lists them ([`listed_facts`]).
 fn case_effect(
+    state: &State,
     decision: DecisionId,
     by: &Actor,
     options: usize,
@@ -2041,6 +2148,7 @@ fn case_effect(
     if empty || standard::unpointed(&points).next().is_some() {
         return Err(Refusal::ThinExplanation(decision));
     }
+    let facts = listed_facts(state, decision, by, case.facts)?;
     let points = [(Side::Pro, case.pros), (Side::Con, case.cons)]
         .into_iter()
         .flat_map(|(side, list)| {
@@ -2056,10 +2164,53 @@ fn case_effect(
         by: by.clone(),
         pros: pro_counts,
         cons: con_counts,
+        facts: facts.iter().map(|f| f.check.checked()).collect(),
+        no_facts: matches!(case.facts, Facts::NoneBecause(_)),
     })
     .with("summary", case.summary)
     .with("why", case.why);
+    let explained = match case.facts {
+        Facts::NoneBecause(why) => explained.with(key::NO_FACTS, why),
+        Facts::Listed(_) => explained,
+    };
+    let explained = facts.iter().enumerate().fold(explained, |e, (k, f)| {
+        e.with(&key::fact(k), &f.fact)
+            .with(&key::fact_how(k), &f.how)
+    });
     Ok(points.fold(explained, |e, (field, text)| e.with(&field, text)))
+}
+
+/// The facts a case lists, each found where its check cites it. A case
+/// a seat writes for the person lists at least one, checked or not, or
+/// says why it rests on none; the person's own is held to neither.
+fn listed_facts<'a>(
+    state: &State,
+    decision: DecisionId,
+    by: &Actor,
+    facts: &'a Facts,
+) -> Result<&'a [Fact], Refusal> {
+    let listed: &[Fact] = match facts {
+        Facts::Listed(listed) if listed.is_empty() && *by != Actor::Person => {
+            return Err(Refusal::NoFactsListed(decision));
+        }
+        Facts::Listed(listed) => listed,
+        Facts::NoneBecause(why) if !why.as_str().trim().is_empty() => &[],
+        Facts::NoneBecause(_) => return Err(Refusal::NoFactsListed(decision)),
+    };
+    // Numbered by place in the list as given, unchecked facts included:
+    // `missing` finds nothing to look up in one.
+    match listed
+        .iter()
+        .enumerate()
+        .find_map(|(n, f)| fact::missing(state, &f.check).map(|m| (n, m)))
+    {
+        Some((n, missing)) => Err(Refusal::FactNotFound {
+            decision,
+            fact: n + 1,
+            missing,
+        }),
+        None => Ok(listed),
+    }
 }
 
 /// `decision`'s wording as written again: the fields of
@@ -2164,7 +2315,7 @@ fn rewrite(
     shaped(wording.options, wording.recommended)?;
     written_for_the_person(by, wording_faults(wording.question, wording.options))?;
     let options = wording.options.len();
-    let explained = case_effect(decision, by, options, &case)?;
+    let explained = case_effect(state, decision, by, options, &case)?;
     let rewritten = worded(
         Effect::new(Structure::DecisionRewritten {
             decision,
@@ -2551,8 +2702,9 @@ fn check_leap(state: &State, by: &Actor, phase: PhaseId, draw: u64) -> Result<()
 /// of `phase` goes into that phase, and one about none to the backlog.
 /// It reworks the item `about` cites where that item has merged, and
 /// nothing else: a finding its text cites is what it was read against,
-/// not work it corrects, and neither `ris audit` nor `ris leap` has a
-/// --reworks or --no-rework to say otherwise.
+/// not work it corrects nor a finding it is for, and neither `ris
+/// audit` nor `ris leap` has a --reworks, --no-rework or --further to
+/// say otherwise.
 fn finding_item(
     state: &State,
     by: &Actor,
@@ -2582,6 +2734,7 @@ fn finding_item(
         reworks: about
             .filter(|id| matches!(state.items[id].state, ItemState::Merged { .. }))
             .map_or(Rework::Disclaimed, Rework::Of),
+        findings: Findings::Cited,
     };
     Ok(item_add(state, by, goal, links, &tag)?
         .into_iter()
@@ -2720,6 +2873,7 @@ fn retire(
     kind: CommandKind,
     items: &[ItemId],
     reason: &Text,
+    why: Option<RetireKind>,
     actor: &Actor,
 ) -> Result<Vec<Effect>, Refusal> {
     if *actor != Actor::Person {
@@ -2748,9 +2902,22 @@ fn retire(
             });
         }
     }
+    let kind = why.or_else(|| requested_kind(state, &named));
     Ok(vec![
-        Effect::new(Structure::ItemsRetired { items: named }).with("reason", reason),
+        Effect::new(Structure::ItemsRetired { items: named, kind }).with("reason", reason),
     ])
+}
+
+/// The kind the open requests to retire `items` give, where every item
+/// has one and they give the same: what a retire that gives no kind of
+/// its own is recorded with.
+fn requested_kind(state: &State, items: &[ItemId]) -> Option<RetireKind> {
+    items
+        .iter()
+        .map(|item| state.items[item].retire_request.as_ref()?.kind)
+        .all_equal_value()
+        .ok()
+        .flatten()
 }
 
 /// A seat asks the person to retire `item`, which it found nothing left
@@ -2762,6 +2929,7 @@ fn retire_request(
     kind: CommandKind,
     item: ItemId,
     reason: &Text,
+    why: Option<RetireKind>,
     actor: &Actor,
 ) -> Result<Vec<Effect>, Refusal> {
     let Actor::Agent(by) = actor else {
@@ -2778,6 +2946,7 @@ fn retire_request(
         Effect::new(Structure::RetireRequested {
             item,
             by: by.clone(),
+            kind: why,
         })
         .with("reason", reason),
         set_aside_on(state, item, Blocker::RetireRequest),

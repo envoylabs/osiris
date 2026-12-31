@@ -7,8 +7,9 @@
 
 use ris_core::command::{Choice, Command, Tag, apply, seal};
 use ris_core::event::{Event, Salt};
+use ris_core::fact::{Check, Fact, Facts};
 use ris_core::ids::{ActionId, Actor, AgentName, DecisionId, EvidenceId, Hash, ItemId};
-use ris_core::primitives::{DecisionClass, MessageKind, ReviewKind};
+use ris_core::primitives::{DecisionClass, MessageKind, RetireKind, ReviewKind};
 use ris_core::state::State;
 use ris_core::text::{Policy, Text};
 
@@ -44,6 +45,7 @@ pub(crate) fn added_by(goal: &str, by: Actor) -> Command {
         depends_on: vec![],
         carries: vec![],
         reworks: ris_core::command::Rework::Unstated,
+        further: false,
         by,
     }
 }
@@ -58,6 +60,7 @@ pub(crate) fn depending(goal: &str, tag: Tag, on: &[u32]) -> Command {
         depends_on: on.iter().copied().map(ItemId).collect(),
         carries: vec![],
         reworks: ris_core::command::Rework::Unstated,
+        further: false,
         by: Actor::Person,
     }
 }
@@ -75,6 +78,7 @@ pub(crate) fn checked(goal: &str, checks: &[&str]) -> Command {
         depends_on: vec![],
         carries: vec![],
         reworks: ris_core::command::Rework::Unstated,
+        further: false,
         by: Actor::Person,
     }
 }
@@ -88,6 +92,7 @@ pub(crate) fn carrying(goal: &str, decision: u32) -> Command {
         depends_on: vec![],
         carries: vec![DecisionId(decision)],
         reworks: ris_core::command::Rework::Unstated,
+        further: false,
         by: Actor::Person,
     }
 }
@@ -139,6 +144,18 @@ pub(crate) fn retire_all(items: &[u32], reason: &str) -> Command {
     Command::Retire {
         items: items.iter().copied().map(ItemId).collect(),
         reason: text(reason),
+        kind: None,
+        actor: Actor::Person,
+    }
+}
+
+/// The person's `ris item retire I-<item> --reason <reason> --kind
+/// <kind>`.
+pub(crate) fn retire_as(item: u32, kind: RetireKind, reason: &str) -> Command {
+    Command::Retire {
+        items: vec![ItemId(item)],
+        reason: text(reason),
+        kind: Some(kind),
         actor: Actor::Person,
     }
 }
@@ -148,7 +165,49 @@ pub(crate) fn retire_request(item: u32, seat: &str, reason: &str) -> Command {
     Command::RetireRequest {
         item: ItemId(item),
         reason: text(reason),
+        kind: None,
         actor: agent(seat),
+    }
+}
+
+/// `<seat>`'s `ris item retire-request I-<item> --reason <reason> --kind
+/// <kind>`.
+pub(crate) fn retire_request_as(item: u32, seat: &str, kind: RetireKind, reason: &str) -> Command {
+    Command::RetireRequest {
+        item: ItemId(item),
+        reason: text(reason),
+        kind: Some(kind),
+        actor: agent(seat),
+    }
+}
+
+/// `ris release I-<item>` as the seat `name`.
+pub(crate) fn release(item: u32, name: &str) -> Command {
+    Command::Release {
+        item: ItemId(item),
+        by: agent(name),
+    }
+}
+
+/// What ris records when it passes I-<item> on from the seat `name`,
+/// stopped on a usage limit, with no reset known and no note.
+pub(crate) fn pass_on(item: u32, name: &str) -> Command {
+    Command::PassOn {
+        item: ItemId(item),
+        seat: seat(name),
+        actor: Actor::Person,
+        resets_at: None,
+        files: None,
+        words: None,
+    }
+}
+
+/// The record `ris claim` makes where the brief it gave the seat `name`
+/// for I-<item> said that cited code had changed.
+pub(crate) fn cited_change_shown(item: u32, name: &str) -> Command {
+    Command::CitedChangeShow {
+        item: ItemId(item),
+        to: seat(name),
     }
 }
 
@@ -171,6 +230,7 @@ pub(crate) fn reworking(goal: &str, of: u32) -> Command {
         depends_on: vec![],
         carries: vec![],
         reworks: ris_core::command::Rework::Of(ItemId(of)),
+        further: false,
         by: Actor::Person,
     }
 }
@@ -237,7 +297,8 @@ pub(crate) fn raise(
 
 /// `ris decision explain D-<decision>` by `by`, for a decision of two
 /// options: a summary that says what happens today, a point for the
-/// first option and one against the second.
+/// first option and one against the second, and the facts it rests on,
+/// one checked against the decision itself and one not checked.
 pub(crate) fn explain(decision: u32, by: Actor) -> Command {
     Command::Explain {
         decision: DecisionId(decision),
@@ -246,7 +307,24 @@ pub(crate) fn explain(decision: u32, by: Actor) -> Command {
         pros: vec![(0, text("nothing changes for the person"))],
         cons: vec![(1, text("a merge may land unseen"))],
         why: text("the first is what the person knows"),
+        facts: facts(decision),
     }
+}
+
+/// The facts [`explain`] gives D-<decision>'s case.
+pub(crate) fn facts(decision: u32) -> Facts {
+    Facts::Listed(vec![
+        Fact {
+            fact: text("the decision asks whether the merge goes on"),
+            how: text(&DecisionId(decision).to_string()),
+            check: Check::Decision(DecisionId(decision)),
+        },
+        Fact {
+            fact: text("no seat has asked for it"),
+            how: text("the messages of other projects are not read here"),
+            check: Check::Unchecked,
+        },
+    ])
 }
 
 /// The person's `ris decision send-back D-<decision> --reason
@@ -465,13 +543,27 @@ fn written(l: Loaded, command: &Command, kept: impl Fn(Event) -> Event) -> Loade
 /// `l`'s log, loaded for a project whose configuration asks for
 /// `reviews` and is otherwise `l`'s.
 pub(crate) fn wanting(l: Loaded, reviews: Vec<ReviewKind>) -> Loaded {
-    Loaded::configured(l.log, l.state, l.spot_scope, reviews, l.prices)
+    Loaded::configured(
+        l.log,
+        l.state,
+        l.spot_scope,
+        reviews,
+        l.prices,
+        l.merged_files,
+    )
 }
 
 /// `l`'s log, loaded for a project whose configuration gives `prices`
 /// for its models' tokens and is otherwise `l`'s.
 pub(crate) fn priced(l: Loaded, prices: crate::prices::Prices) -> Loaded {
-    Loaded::configured(l.log, l.state, l.spot_scope, l.reviews, prices)
+    Loaded::configured(
+        l.log,
+        l.state,
+        l.spot_scope,
+        l.reviews,
+        prices,
+        l.merged_files,
+    )
 }
 
 /// `ris item phase` as the person.

@@ -109,6 +109,10 @@ pub struct Item {
     /// added it was written before it recorded that.
     #[serde(default)]
     pub added_by: Option<Actor>,
+    /// The findings it is for, as the event that added it records them,
+    /// in the order its goal cites them.
+    #[serde(default)]
+    pub findings: Vec<MessageId>,
     /// The open request to retire it, while one stands: made by a seat
     /// that found nothing left to build, and closed when the person
     /// retires the item or refuses the request.
@@ -125,6 +129,24 @@ pub struct RetireRequest {
     pub by: AgentName,
     /// The event that recorded it; its text part holds `reason`.
     pub at: u64,
+    /// Why the seat says the item leaves the work, where it gave a kind.
+    #[serde(default)]
+    pub kind: Option<RetireKind>,
+}
+
+/// Why an item leaves the work unbuilt: the kind a retire, or a request
+/// for one, is recorded with beside the words of its reason, so that
+/// retirements are counted by it and nothing is read out of the words.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RetireKind {
+    /// Merged work already does what the item asks.
+    Built,
+    /// Another item asks for the same work.
+    Duplicate,
+    /// The work is no longer wanted.
+    Unwanted,
 }
 
 impl Item {
@@ -383,6 +405,10 @@ pub struct Explanation {
     pub by: Actor,
     pub pros: Vec<usize>,
     pub cons: Vec<usize>,
+    /// Whether each fact the case lists was checked.
+    pub facts: Vec<crate::fact::Checked>,
+    /// The case lists no fact, and its text part says why.
+    pub no_facts: bool,
 }
 
 /// How closely a file's change should be read: where to look first.

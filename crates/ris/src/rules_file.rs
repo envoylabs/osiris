@@ -38,7 +38,7 @@ pub fn seed(dir: &Path, source: &Path) -> Result<bool, CliError> {
 }
 
 /// Reuse the source cited by an existing rendered rules file, including
-/// projects that keep it somewhere other than the quickstart's location.
+/// projects that keep it somewhere other than the guide's location.
 fn existing_source(root: &Path) -> Option<String> {
     rendered_files(root)
         .into_iter()

@@ -21,6 +21,7 @@ pub mod depend;
 mod growth;
 pub mod help;
 pub mod ids;
+mod init;
 pub mod item_calls;
 pub mod leap;
 pub mod merge_line;
@@ -39,6 +40,7 @@ mod work;
 
 pub use backlog::backlog;
 pub use decisions::decisions;
+pub use init::init;
 pub use progress::{GOAL_START, PROGRESS_EVENTS, failed_runs, progress, progress_page};
 pub use records::record;
 pub use report::{Tally, report, report_data, tally};
@@ -50,6 +52,7 @@ use std::collections::BTreeMap;
 
 use itertools::Itertools;
 use ris_core::event::key::{self, Side};
+use ris_core::fact::Checked;
 use ris_core::ids::{Actor, AgentName, DecisionId, ItemId, PhaseId};
 use ris_core::primitives::{
     Action, ActionState, Blocker, Decision, DecisionClass, DecisionState, FollowUp, Item,
@@ -162,6 +165,16 @@ pub(crate) fn shown_state(l: &Loaded, i: &Item) -> &'static str {
 }
 
 fn item_json(l: &Loaded, i: &Item) -> schema::Item {
+    item_json_citing(l, i, crate::cited::changed_since(l, i))
+}
+
+/// [`item_json`], with the cited files merged work changed given, for a
+/// view that has worked them out already ([`cited`]).
+fn item_json_citing(
+    l: &Loaded,
+    i: &Item,
+    cited_changed: Option<Vec<schema::CitedChange>>,
+) -> schema::Item {
     let (evidence, commit) = match &i.state {
         ItemState::Done { evidence } => (Some(evidence.clone()), None),
         ItemState::Merged { evidence, commit } => (Some(evidence.clone()), Some(commit.clone())),
@@ -205,7 +218,46 @@ fn item_json(l: &Loaded, i: &Item) -> schema::Item {
         metrics: None,
         checkpoint: None,
         passed_on: None,
+        cited_changed,
     }
+}
+
+/// The files an item's goal cites that merged work has changed since it
+/// was written (`crate::cited::changed_since`), with the line that says
+/// so, as every view that plans or shows the item gives them.
+pub struct Cited {
+    /// The changes, as the JSON gives them.
+    pub changes: Option<Vec<schema::CitedChange>>,
+    /// [`cited_line`] with its indent and no line end; `None` where no
+    /// cited file changed.
+    pub line: Option<String>,
+}
+
+/// What `i`'s goal cites that merged work has changed, and the line that
+/// says so.
+pub fn cited(l: &Loaded, i: &Item) -> Cited {
+    let changes = crate::cited::changed_since(l, i);
+    let line = changes
+        .as_deref()
+        .and_then(cited_line)
+        .map(|line| format!("  {line}"));
+    Cited { changes, line }
+}
+
+/// The line that says which of the files an item's goal cites merged
+/// work has changed since the item was written (`changed`, from
+/// `crate::cited::changed_since`), and by which items; `None` where
+/// none has. It has no indent and no line end: each view gives its own.
+pub fn cited_line(changed: &[schema::CitedChange]) -> Option<String> {
+    (!changed.is_empty()).then(|| {
+        format!(
+            "cited code changed since this item was written: {}; read it before building",
+            changed
+                .iter()
+                .map(|c| format!("{} by {}", c.path, c.by.iter().join(" and ")))
+                .join(", ")
+        )
+    })
 }
 
 /// `heading` and then `lines`; nothing where there are no lines.
@@ -831,8 +883,12 @@ pub fn eli5_case(l: &Loaded, d: &Decision, styling: Styling) -> (String, schema:
         _ => String::new(),
     };
     let s = format!(
-        "{head}\n{}\n{options_text}\nwhy {}: {}\nexplained by {}\n{taken}",
-        explanation.summary, d.recommended, explanation.why, explanation.by
+        "{head}\n{}\n{}{options_text}\nwhy {}: {}\nexplained by {}\n{taken}",
+        explanation.summary,
+        fact_lines(explanation),
+        d.recommended,
+        explanation.why,
+        explanation.by
     );
     (s, case)
 }
@@ -858,7 +914,38 @@ pub fn case(l: &Loaded, d: &Decision) -> schema::Case {
                 })
                 .collect(),
             why: l.text(e.at, "why").to_owned(),
+            facts: e
+                .facts
+                .iter()
+                .enumerate()
+                .map(|(k, checked)| schema::CaseFact {
+                    fact: l.text(e.at, &key::fact(k)).to_owned(),
+                    checked: *checked == Checked::Checked,
+                    how: l.text(e.at, &key::fact_how(k)).to_owned(),
+                })
+                .collect(),
+            no_facts: e.no_facts.then(|| l.text(e.at, key::NO_FACTS).to_owned()),
         }),
+    }
+}
+
+/// The lines of `ris eli5` that list the facts a case rests on, under its
+/// summary: each checked one with its check, each one not checked marked
+/// so, with why; or why it rests on none. Nothing for a case written
+/// before facts were listed.
+fn fact_lines(e: &schema::Explanation) -> String {
+    let listed: String = e
+        .facts
+        .iter()
+        .map(|f| match f.checked {
+            true => format!("  - {} (checked: {})\n", f.fact, f.how),
+            false => format!("  - {} (not checked: {})\n", f.fact, f.how),
+        })
+        .collect();
+    match (&e.no_facts, listed.is_empty()) {
+        (Some(why), _) => format!("\nfacts it rests on: none listed; {why}\n"),
+        (None, true) => String::new(),
+        (None, false) => format!("\nfacts it rests on:\n{listed}"),
     }
 }
 

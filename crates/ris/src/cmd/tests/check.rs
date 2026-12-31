@@ -37,6 +37,7 @@ fn a_hand_over_and_the_checks_after_merges_carry_what_they_appended() {
             tag: Tag::Open,
             carries: Vec::new(),
             reworks: Rework::Unstated,
+            further: false,
             by: ris_core::ids::Actor::Person,
         },
     );

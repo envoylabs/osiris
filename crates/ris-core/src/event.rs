@@ -37,8 +37,8 @@ use crate::ids::{
     MessageId, PhaseId,
 };
 use crate::primitives::{
-    Blocker, ConfigCommand, DecisionClass, MessageKind, Process, ReviewKind, RiskLevel, RunUsage,
-    StopAt, WorkKind,
+    Blocker, ConfigCommand, DecisionClass, MessageKind, Process, RetireKind, ReviewKind, RiskLevel,
+    RunUsage, StopAt, WorkKind,
 };
 use crate::standard::{Point, ReaderPoint};
 use crate::text::Text;
@@ -130,9 +130,15 @@ pub enum Structure {
     /// is who added it: the person or a seat, and for an item the
     /// harness adds in the course of a command (the docs item of a phase
     /// opening, an item an import or a finding adds), whoever ran that
-    /// command. Each is left out of the stored form when absent, so that
-    /// an event written before it existed keeps its hash; `by` is absent
-    /// only on such events, which do not record who added the item.
+    /// command. `findings` are the findings the item is for: the
+    /// messages its goal cites that were sent as findings, none where it
+    /// cites them only as what it was read against or as an example.
+    /// `further` says it was added as a further item for a finding that
+    /// another item was already for. Each is left out of the stored form
+    /// when absent, empty or false, so that an event written before it
+    /// existed keeps its hash; `by` is absent only on such events, which
+    /// do not record who added the item, and an item added by such an
+    /// event is for no finding.
     ItemAdded {
         item: ItemId,
         phase: Option<PhaseId>,
@@ -142,6 +148,10 @@ pub enum Structure {
         reworks: Option<ItemId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         by: Option<Actor>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        findings: Vec<MessageId>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        further: bool,
     },
     /// An item's phase tag changed: to the open phase, to a later phase
     /// by number (one not opened yet, which has the item when it
@@ -171,6 +181,14 @@ pub enum Structure {
     ItemClaimed {
         item: ItemId,
         agent: AgentName,
+    },
+    /// The brief `to` was given at its claim of `item` said that merged
+    /// work had changed code the item cites since the item was written.
+    /// A record that nothing signals by and that changes no state: it is
+    /// there so that such claims can be counted.
+    CitedChangeShown {
+        item: ItemId,
+        to: AgentName,
     },
     /// A substantive decision was raised about a claimed item, which is
     /// set aside until it is taken.
@@ -276,19 +294,29 @@ pub enum Structure {
     },
     /// The person took items that will not be built out of the work,
     /// for good, with nothing to replace them. The text part carries
-    /// `reason`, one for every item given.
+    /// `reason`, one for every item given. `kind` is why they leave the
+    /// work, as the person gave it, or as the seat that asked for the
+    /// retirement gave it where the person gave none; absent where neither
+    /// did, and on events written before it existed, which keep their
+    /// hash.
     ItemsRetired {
         items: Vec<ItemId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<RetireKind>,
     },
     /// `by`, a seat that found nothing left to build in `item`, asked the
     /// person to retire it. The text part carries `reason`, which says
     /// what merged work leaves nothing to build. The item is set aside on
     /// the request by the `ItemBlocked` emitted with it; the person
     /// answers by retiring the item (`ItemsRetired`) or by refusing the
-    /// request (`RetireRefused`).
+    /// request (`RetireRefused`). `kind` is why the seat says the item
+    /// leaves the work; absent where it gave none, and on events written
+    /// before it existed, which keep their hash.
     RetireRequested {
         item: ItemId,
         by: AgentName,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<RetireKind>,
     },
     /// The person refused the open request to retire `item`: it is no
     /// longer set aside on the request, and returns to ready by the
@@ -666,12 +694,21 @@ pub enum Structure {
     },
     /// The full case for an open decision. The text part carries
     /// `summary`, `why`, and `option.{n}.pro.{k}` and `option.{n}.con.{k}`
-    /// for the counts given here, one entry per option.
+    /// for the counts given here, one entry per option. It carries
+    /// `fact.{k}` and `fact.{k}.how` for each of `facts`, which says
+    /// whether the fact was checked (`how` then cites the check) or not
+    /// (`how` then says why); and with `no_facts`, `no_facts`, why the
+    /// case lists none. Both are left out when empty, as on events
+    /// written before they existed, which keep their hash.
     DecisionExplained {
         decision: DecisionId,
         by: Actor,
         pros: Vec<usize>,
         cons: Vec<usize>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        facts: Vec<crate::fact::Checked>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        no_facts: bool,
     },
     /// An auditor read an open decision, as worded and with the case it
     /// then had, against the points of the standard that only a reader

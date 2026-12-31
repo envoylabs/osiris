@@ -16,12 +16,17 @@
 //! of the sandbox, which is the agent tool's and is not reproduced
 //! here. A tool not in the table is not checked. `[runner] preflight =
 //! false` turns it off for a build that needs none of it.
+//!
+//! What a seat lacks of the agent tool it runs on, the tool itself or
+//! its sign-in, is the preflight's too, and is in [`seats`].
 
 use std::path::{Path, PathBuf};
 
 use itertools::Itertools;
 
 use crate::config::{ChecksConfig, RunnerConfig};
+
+pub mod seats;
 
 /// A build tool a check may run: the programs it is run as, the caches
 /// it writes and the hosts it fetches dependencies from, at their

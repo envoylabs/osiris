@@ -240,7 +240,8 @@ fn decisions() -> Value {
                 {"option": 0, "text": "this way", "pros": ["short"], "cons": []},
                 {"option": 1, "text": "that way", "pros": [], "cons": ["long"]}
             ],
-            "why": "It is short."
+            "why": "It is short.",
+            "facts": [{"fact": "the item asks for it", "checked": true, "how": "I-6"}]
         }),
     );
     let d2 = set(
@@ -804,6 +805,88 @@ fn each_state_of_the_supervisor_has_its_colour() {
     assert!(progress.contains("#page .seat .running { color: var(--added); }"));
     assert!(progress.contains("#page .seat .stopped { color: var(--deleted); }"));
     assert!(progress.contains("#page .quiet { color: var(--faint); }"));
+}
+
+/// The decisions document in each of the four ways something waits on
+/// the person or does not, with how many decisions and how many retire
+/// requests wait in it: nothing, decisions only, retire requests only,
+/// and both.
+fn waits_on_the_person() -> [(Value, u64, u64); 4] {
+    let no_requests = |doc: &Value| set(doc, "/retire_requests", json!([]));
+    [
+        (no_requests(&decisions()), 0, 0),
+        (no_requests(&decisions_with_waiting()), 2, 0),
+        (decisions(), 0, 1),
+        (decisions_with_waiting(), 2, 1),
+    ]
+}
+
+/// What waits on the person is counted from the decisions document: its
+/// queued decisions and its open retire requests, each on its own.
+#[test]
+fn what_waits_on_the_person_is_counted_from_the_decisions_document() {
+    let page = open(&progress("show the work"), &first_map(), "");
+    for (doc, decisions, retires) in waits_on_the_person() {
+        assert_eq!(
+            read(&page, &format!("JSON.stringify(waitsOnPerson({doc}))")),
+            json!({"decisions": decisions, "retires": retires})
+        );
+    }
+    // A document that carries neither list has nothing waiting.
+    assert_eq!(
+        read(&page, "JSON.stringify(waitsOnPerson({}))"),
+        json!({"decisions": 0, "retires": 0})
+    );
+}
+
+/// The Decisions tab carries how many things wait on the person, the
+/// decisions and the retire requests together, with how many of each as
+/// its title, and carries nothing where nothing waits. The count is in
+/// the bar, so it is drawn whichever view is shown, from the first
+/// document and from each later one.
+#[test]
+fn the_decisions_tab_carries_how_many_things_wait_on_the_person() {
+    // The count is the tab's own, inside its button: the stand-in keeps
+    // no element inside another, so the markup is read for it.
+    assert!(SHELL.contains(">Decisions<span id=\"decisions-waits\" hidden></span></button>"));
+    let drawn = |decisions: u64, retires: u64| match decisions + retires {
+        0 => json!({"hidden": true, "count": "", "title": ""}),
+        all => json!({
+            "hidden": false,
+            "count": all.to_string(),
+            "title": format!(
+                "{decisions} decision(s) and {retires} retire request(s) wait on you"
+            )
+        }),
+    };
+    let tab = |page: &Page| read(page, "__decisionsWaits()");
+
+    // A later document changes the count, on a view that is not the
+    // Decisions view.
+    let page = open(&progress("show the work"), &first_map(), &at("map"));
+    assert_eq!(work(&page)["selected"], json!(["map"]));
+    for (doc, decisions, retires) in waits_on_the_person() {
+        hand(&page, "decisions", &doc);
+        assert_eq!(tab(&page), drawn(decisions, retires));
+    }
+
+    // A page's first document is counted as it opens.
+    for (doc, decisions, retires) in waits_on_the_person() {
+        let docs = Docs {
+            decisions: doc,
+            ..Docs::of(&progress("show the work"), &first_map())
+        };
+        let page = open_all(&docs, "", View::Progress);
+        assert_eq!(tab(&page), drawn(decisions, retires));
+    }
+}
+
+/// The count is in the colour the bar marks a fault of the supervisor
+/// in, its colour for what needs attention.
+#[test]
+fn the_count_of_what_waits_has_the_bar_s_colour_for_attention() {
+    assert!(SHELL.contains("#bar #decisions-waits { margin-left: 6px; color: var(--deleted); }"));
+    assert!(SHELL.contains("#bar #supervisor.fault { color: var(--deleted); }"));
 }
 
 #[test]
@@ -1985,7 +2068,9 @@ fn decisions_with_waiting() -> Value {
                 {"option": 0, "text": "this way", "pros": ["short"], "cons": []},
                 {"option": 1, "text": "that way", "pros": ["lasts"], "cons": ["long"]}
             ],
-            "why": "It lasts."
+            "why": "It lasts.",
+            "facts": [],
+            "no_facts": "it asks a preference"
         }),
     );
     let with = set(
@@ -3055,7 +3140,8 @@ fn the_metrics_view_draws_where_the_items_time_went() {
 }
 
 /// The Metrics view draws what the phase did at each number of writing
-/// seats running and each seat's time waiting to merge as the document
+/// seats running and each seat's running time and time tied up waiting
+/// to merge, with its share of the phase, as the document
 /// gives them: a time in hours, minutes and seconds, a rate as so many
 /// an hour or as not known with why, and a share as a percentage. A
 /// phase with no time recorded says so.
@@ -3073,7 +3159,8 @@ fn the_metrics_view_draws_the_figures_by_seats_running() {
     let doc = set(
         &doc,
         "/phases/1/metrics/waiting_to_merge",
-        json!({"finch": {"running_ms": 7_200_000, "waiting_ms": 3_600_000, "share": 0.5}}),
+        json!({"finch": {"running_ms": 7_200_000, "waiting_ms": 0, "share": 0.0,
+                          "tied_up_ms": 3_600_000, "tied_up_share": 0.25}}),
     );
     let docs = Docs {
         metrics: doc,
@@ -3111,12 +3198,12 @@ fn the_metrics_view_draws_the_figures_by_seats_running() {
         [
             "seat",
             "running",
-            "done and waiting to merge",
-            "share of running",
+            "handed over, not merged",
+            "share of the phase",
             "finch",
             "2h 0m 0s",
             "1h 0m 0s",
-            "50%",
+            "25%",
         ]
     );
 

@@ -237,6 +237,17 @@ pub struct EvidenceId(pub Hash);
 impl EvidenceId {
     /// The letter an evidence id begins with, before its dash.
     pub const PREFIX: &'static str = "E";
+
+    /// The fewest hex digits of a hash that cite evidence by its start.
+    pub const SHORTEST_START: usize = 8;
+
+    /// `hex` as the start of a hash that cites evidence, in lower case,
+    /// as the store names its blobs: at least [`Self::SHORTEST_START`]
+    /// hex digits and nothing else. None for any other text.
+    pub fn start(hex: &str) -> Option<String> {
+        (hex.len() >= Self::SHORTEST_START && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+            .then(|| hex.to_ascii_lowercase())
+    }
 }
 
 impl std::str::FromStr for EvidenceId {

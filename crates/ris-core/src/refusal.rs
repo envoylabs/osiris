@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::fact::Missing;
 use crate::ids::{ActionId, Actor, AgentName, DecisionId, ItemId, MessageId, PhaseId};
 use crate::retire_answers;
 use crate::standard::{self, Fault};
@@ -102,6 +103,17 @@ pub enum Refusal {
     /// An explanation needs a summary, a reason for the recommendation,
     /// and at least one pro or con for every option.
     ThinExplanation(DecisionId),
+    /// A case a seat writes for the person lists no fact it rests on,
+    /// checked or not, and does not say why it rests on none; or it says
+    /// it rests on none and gives no reason.
+    NoFactsListed(DecisionId),
+    /// What the check of the `fact`th fact a case lists, from 1, cites
+    /// is not where it says.
+    FactNotFound {
+        decision: DecisionId,
+        fact: usize,
+        missing: Missing,
+    },
     /// A decision a seat writes for the person fails points of the
     /// standard that a program checks ([`crate::standard`]).
     NotAsADecisionIsWritten {
@@ -234,6 +246,13 @@ pub enum Refusal {
     /// has merged, and the item says neither that it corrects that work
     /// nor that it does not.
     FindingNotReworked {
+        message: MessageId,
+        item: ItemId,
+    },
+    /// A new item's goal cites `message`, a finding that `item`, neither
+    /// retired nor superseded, is already for, and the add does not say
+    /// it is meant as a further item for it.
+    FindingHasItem {
         message: MessageId,
         item: ItemId,
     },
@@ -372,6 +391,17 @@ impl Refusal {
             Self::ThinExplanation(_) => {
                 "give --summary, --reason, and a --pro or --con for every option".into()
             }
+            Self::NoFactsListed(_) => {
+                "give each fact the case rests on with --fact \"the fact | how it was checked\", \
+                 one you could not check with --unchecked \"the fact | why not\", or, where it \
+                 rests on none, --no-facts \"why\""
+                    .into()
+            }
+            Self::FactNotFound { .. } => {
+                "check the fact where it is recorded and cite that, or give it with --unchecked \
+                 \"the fact | why not\""
+                    .into()
+            }
             Self::NotAsADecisionIsWritten { .. } => format!(
                 "write it as `ris skill {}` says, and give the command again",
                 standard::SKILL
@@ -486,6 +516,11 @@ impl Refusal {
                 "give `--reworks {item}` where the item corrects {item}'s work, or \
                  `--no-rework` where it cites {message} and does not"
             ),
+            Self::FindingHasItem { message, item } => format!(
+                "read {item} (`ris show {item}`), and add this item only where it asks for \
+                 something {item} does not, with `--further`; where it cites {message} only \
+                 as an example, give `--no-rework`"
+            ),
             Self::DependsOnRetired(item) => {
                 format!(
                     "leave {item} out of what the item depends on; `ris show {item}` says why \
@@ -531,6 +566,29 @@ fn join(ids: &[ItemId]) -> String {
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// What a fact's check cites and what is not there, as a refusal says it.
+fn missing_said(missing: &Missing) -> String {
+    match missing {
+        Missing::NoFile { path } => {
+            format!("{path}, which is no file on the branch merges land on")
+        }
+        Missing::PastEnd { path, line, lines } => {
+            format!("line {line} of {path}, which has {lines} lines")
+        }
+        Missing::NoEvent { event, last } => {
+            format!("event {event}, and the log's events run from 1 to {last}")
+        }
+        Missing::NoId { id } => format!("{id}, which the log does not hold"),
+        Missing::NoEvidence { start } => format!("E-{start}, which no stored evidence begins with"),
+        Missing::ManyEvidence { start, matches } => {
+            format!("E-{start}, which {matches} pieces of evidence begin with")
+        }
+        Missing::ChangedEvidence { start } => {
+            format!("E-{start}, whose content no longer has its id")
+        }
+    }
 }
 
 impl Refusal {
@@ -591,6 +649,17 @@ impl Refusal {
             }
             Self::ThinExplanation(d) => format!(
                 "{d}'s explanation leaves an option without a pro or a con, or has no summary or reason"
+            ),
+            Self::NoFactsListed(d) => format!(
+                "{d}'s case lists no fact it rests on, and gives no reason for resting on none"
+            ),
+            Self::FactNotFound {
+                decision,
+                fact,
+                missing,
+            } => format!(
+                "fact {fact} of {decision}'s case cites {}",
+                missing_said(missing)
             ),
             Self::NotAsADecisionIsWritten { faults } => format!(
                 "the decision is not written as one put to the person is: {}",
@@ -721,6 +790,9 @@ impl Refusal {
                 "the goal cites {message}, a finding about {item}, which has merged, \
                  and does not say whether the item corrects {item}'s work"
             ),
+            Self::FindingHasItem { message, item } => {
+                format!("the goal cites {message}, a finding {item} is already for")
+            }
             Self::NoFollowUp(d) => {
                 format!("{d} is not a taken substantive decision, so has no follow-up")
             }

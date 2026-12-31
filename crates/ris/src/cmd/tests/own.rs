@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use ris::project::{CliError, Project};
 use ris::render::Output;
+use ris::starter_check;
 use ris_core::command::Command;
 use ris_core::ids::{Actor, AgentName};
 

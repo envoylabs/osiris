@@ -20,6 +20,7 @@ use ris_store_sqlite::SqliteStore;
 
 use crate::config::{CHECKS_FILE, CONFIG_FILE, ChecksConfig, Config};
 use crate::evidence::EvidenceStore;
+use crate::starter_check::{self, Starter};
 
 /// The directory name.
 pub const DIR: &str = ".osiris";
@@ -419,6 +420,11 @@ pub struct Loaded {
     /// (`Config::prices`), as [`Loaded::configured`] is given them:
     /// none from [`Loaded::new`].
     pub prices: crate::prices::Prices,
+    /// The files each merged commit of the log changed, as git gives
+    /// them (`crate::cited::read`), as [`Loaded::configured`] is given
+    /// them: `None` where git was not asked, as from [`Loaded::new`] and
+    /// from every command that prints nothing of them.
+    pub merged_files: Option<crate::cited::MergedFiles>,
     pub state: State,
     pub log: Vec<Event>,
     by_seq: BTreeMap<u64, usize>,
@@ -435,20 +441,23 @@ impl Loaded {
             scope,
             crate::config::default_reviews(),
             crate::prices::Prices::new(),
+            None,
         )
     }
 
     /// `log` and its fold `state`, for a project whose configuration
     /// gives the spot check `scope`, asks for `reviews` and prices its
-    /// models' tokens at `prices`. Every Loaded is built here, so each
-    /// part of the configuration it carries is given at every place
-    /// that builds one.
+    /// models' tokens at `prices`, with the files its merged commits
+    /// changed where git was asked for them (`merged_files`). Every
+    /// Loaded is built here, so each part it carries from outside the
+    /// log is given at every place that builds one.
     pub(crate) fn configured(
         log: Vec<Event>,
         state: State,
         scope: crate::config::SpotScope,
         reviews: Vec<ris_core::primitives::ReviewKind>,
         prices: crate::prices::Prices,
+        merged_files: Option<crate::cited::MergedFiles>,
     ) -> Self {
         let by_seq = log.iter().enumerate().map(|(i, e)| (e.seq, i)).collect();
         let spot_check_due = state.open_phase().map(|p| p.id).filter(|id| {
@@ -465,12 +474,27 @@ impl Loaded {
             spot_check_due,
             reviews,
             prices,
+            merged_files,
         }
+    }
+
+    /// This log and its configuration, with `merged_files` as what git
+    /// gave for its merged commits.
+    pub fn with_merged_files(self, merged_files: Option<crate::cited::MergedFiles>) -> Self {
+        Self::configured(
+            self.log,
+            self.state,
+            self.spot_scope,
+            self.reviews,
+            self.prices,
+            merged_files,
+        )
     }
 
     /// The log as it stood when event `seq` was its last, folded again;
     /// the whole log where it has no such event. The configuration is
-    /// this one's.
+    /// this one's, and so is what git gave for the merged commits, which
+    /// is the same for a commit whenever it is asked.
     pub fn as_at(&self, seq: u64) -> Result<Self, StoreError> {
         let end = self.by_seq.get(&seq).map_or(self.log.len(), |i| i + 1);
         let log = self.log[..end].to_vec();
@@ -481,6 +505,7 @@ impl Loaded {
             self.spot_scope,
             self.reviews.clone(),
             self.prices.clone(),
+            self.merged_files.clone(),
         ))
     }
 
@@ -742,15 +767,20 @@ impl Project {
     /// Create `.osiris/` in `root` from the templates.
     /// Create `.osiris/`. With `local`, nothing tracked changes: the
     /// rules go inside `.osiris/`, and the ignore lines go in git's
-    /// local exclude file, which is never committed.
-    pub fn init(root: &Path, local: bool) -> Result<Self, CliError> {
+    /// local exclude file, which is never committed. The checks file is
+    /// the one for `starter`.
+    pub fn init(root: &Path, local: bool, starter: &Starter) -> Result<Self, CliError> {
         let dir = root.join(DIR);
         if dir.exists() {
             return Err(CliError::AlreadyAProject(dir));
         }
         fs::create_dir_all(&dir)?;
         fs::write(dir.join(CONFIG_FILE), Config::TEMPLATE)?;
-        fs::write(dir.join(CHECKS_FILE), ChecksConfig::TEMPLATE)?;
+        fs::write(dir.join(CHECKS_FILE), starter_check::checks_file(starter))?;
+        fs::write(
+            dir.join(crate::tools::FILE),
+            crate::tools::ToolsConfig::TEMPLATE,
+        )?;
         crate::rules_file::init(root, local)?;
         if local {
             if crate::git::is_repository(root) {
@@ -871,6 +901,7 @@ impl Project {
             self.config.spot_check.scope,
             self.config.reviews.clone(),
             self.config.prices.clone(),
+            None,
         ))
     }
 
@@ -963,11 +994,19 @@ pub(crate) fn with_own(before: Loaded, events: &[Event]) -> Result<Loaded, CliEr
         spot_scope,
         reviews,
         prices,
+        merged_files,
         ..
     } = before;
     let log: Vec<Event> = log.into_iter().chain(events.iter().cloned()).collect();
     let state = State::fold(&log).map_err(StoreError::Inconsistent)?;
-    Ok(Loaded::configured(log, state, spot_scope, reviews, prices))
+    Ok(Loaded::configured(
+        log,
+        state,
+        spot_scope,
+        reviews,
+        prices,
+        merged_files,
+    ))
 }
 
 /// Who is acting in the project at `root`, configured by `config`:

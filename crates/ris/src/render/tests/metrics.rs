@@ -19,6 +19,8 @@ fn adding(id: u32, phase: u32, reworks: Option<ItemId>, by: Option<Actor>) -> St
         checks: vec![],
         depends_on: vec![],
         by,
+        findings: vec![],
+        further: false,
     }
 }
 
@@ -120,6 +122,8 @@ fn a_phase_counts_its_added_items_by_who_added_them() {
             depends_on: vec![],
             reworks: None,
             by: heron(),
+            findings: vec![],
+            further: false,
         },
     ]);
     let out = phase(&l, p);
@@ -291,6 +295,7 @@ fn a_retired_item_is_left_out_of_a_closed_phase_s_times_and_counted() {
             vec![
                 Structure::ItemsRetired {
                     items: vec![ItemId(2)],
+                    kind: None,
                 },
                 Structure::PhaseClosed {
                     phase: p,

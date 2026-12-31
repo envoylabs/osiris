@@ -45,6 +45,8 @@ fn sample_log() -> Vec<Event> {
                 depends_on: vec![],
                 reworks: None,
                 by: None,
+                findings: vec![],
+                further: false,
             },
             text(&[("goal", "the event envelope")]),
         ),

@@ -784,6 +784,16 @@
           },
           "type": "array"
         },
+        "cited_changed": {
+          "description": "The files the item's goal cites that merged work has changed\nsince it was added, to read before building; empty when none\nhas, and absent where git could not be asked.",
+          "items": {
+            "$ref": "#/$defs/CitedChange"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "decisions": {
           "items": {
             "$ref": "#/$defs/BriefDecision"
@@ -962,6 +972,16 @@
     "BroughtIn": {
       "description": "`ris item bring-in`.",
       "properties": {
+        "cited_changed": {
+          "description": "The files its goal cites that merged work has changed since it\nwas added; absent where git could not be asked.",
+          "items": {
+            "$ref": "#/$defs/CitedChange"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "item": {
           "$ref": "#/$defs/ItemId"
         },
@@ -1170,6 +1190,28 @@
       ],
       "type": "object"
     },
+    "CaseFact": {
+      "description": "A fact a decision's case rests on.",
+      "properties": {
+        "checked": {
+          "description": "Whether it was checked.",
+          "type": "boolean"
+        },
+        "fact": {
+          "type": "string"
+        },
+        "how": {
+          "description": "How it was checked, as cited (`path:line`, `event <n>`, an id, or\n`ran <command>`); for one not checked, why not.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "fact",
+        "checked",
+        "how"
+      ],
+      "type": "object"
+    },
     "Category": {
       "description": "What the scan found.",
       "oneOf": [
@@ -1357,6 +1399,14 @@
       ],
       "type": "object"
     },
+    "Checked": {
+      "description": "Whether a fact of a recorded case was checked: the shape of the\nevent's text part, which holds the fact and its `how`.",
+      "enum": [
+        "checked",
+        "unchecked"
+      ],
+      "type": "string"
+    },
     "Checkpoint": {
       "description": "A checkpoint: the work a seat left unfinished on an item when its run\nended on its agent tool's usage limit, which ris committed to a branch\nnamed for the item. The commit is ris's and no item's: `ris merge`\ndoes not take it. The latest for an item stands until the item\nmerges, is retired or is superseded, when the branch is removed.",
       "properties": {
@@ -1469,6 +1519,27 @@
       },
       "required": [
         "checks"
+      ],
+      "type": "object"
+    },
+    "CitedChange": {
+      "description": "A file an item's goal cites, changed by merges recorded after the\nitem was added.",
+      "properties": {
+        "by": {
+          "description": "The items whose merged commits changed it, in the order merged.",
+          "items": {
+            "$ref": "#/$defs/ItemId"
+          },
+          "type": "array"
+        },
+        "path": {
+          "description": "The file, relative to the repository root, as the goal cites it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "by"
       ],
       "type": "object"
     },
@@ -1601,6 +1672,11 @@
         {
           "const": "RaiseRefused",
           "description": "Recording that a substantive decision was refused as a seat\nraised it, for how it was written.",
+          "type": "string"
+        },
+        {
+          "const": "CitedChangeShow",
+          "description": "Recording that a seat's brief, at its claim, said merged work had\nchanged code the item cites.",
           "type": "string"
         },
         {
@@ -2661,6 +2737,20 @@
         "by": {
           "$ref": "#/$defs/Actor"
         },
+        "facts": {
+          "description": "The facts the case rests on, those checked first; empty for a\ncase that lists none.",
+          "items": {
+            "$ref": "#/$defs/CaseFact"
+          },
+          "type": "array"
+        },
+        "no_facts": {
+          "description": "Why the case rests on no fact, where it says so.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "options": {
           "items": {
             "$ref": "#/$defs/ExplainedOption"
@@ -2679,7 +2769,8 @@
         "by",
         "summary",
         "options",
-        "why"
+        "why",
+        "facts"
       ],
       "type": "object"
     },
@@ -3351,8 +3442,26 @@
     "Init": {
       "description": "`ris init`.",
       "properties": {
+        "check": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InitCheck"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The starter check written to the checks file, or `null` where\nnone was: `project_files` then says why."
+        },
         "local": {
           "type": "boolean"
+        },
+        "project_files": {
+          "description": "The project files found in `root` that a starter check is chosen\nfrom. One gives `check`; none, or more than one, gives no check.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "root": {
           "type": "string"
@@ -3360,7 +3469,31 @@
       },
       "required": [
         "root",
-        "local"
+        "local",
+        "check",
+        "project_files"
+      ],
+      "type": "object"
+    },
+    "InitCheck": {
+      "description": "The starter check `ris init` wrote.",
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "from": {
+          "description": "The project file it was chosen from.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The name it is declared under in the checks file.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "command",
+        "from"
       ],
       "type": "object"
     },
@@ -3458,6 +3591,16 @@
             "$ref": "#/$defs/CheckId"
           },
           "type": "array"
+        },
+        "cited_changed": {
+          "description": "The files its goal cites that merged work has changed since it\nwas added, in path order; empty when none has. In `ris show I-n`\nand `ris report` only, and absent there for an item that is\nmerged, superseded or retired, and where git could not be asked.",
+          "items": {
+            "$ref": "#/$defs/CitedChange"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "commit": {
           "anyOf": [
@@ -3806,6 +3949,16 @@
     "ItemTagged": {
       "description": "`ris item phase`.",
       "properties": {
+        "cited_changed": {
+          "description": "The files its goal cites that merged work has changed since it\nwas added; absent where git could not be asked.",
+          "items": {
+            "$ref": "#/$defs/CitedChange"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "item": {
           "$ref": "#/$defs/ItemId"
         },
@@ -5322,6 +5475,156 @@
         }
       ]
     },
+    "Missing2": {
+      "description": "Why what a fact's check cites could not be found.",
+      "oneOf": [
+        {
+          "description": "No file at the path on the branch merges land on.",
+          "properties": {
+            "kind": {
+              "const": "no_file",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The file has fewer lines than the line cited.",
+          "properties": {
+            "kind": {
+              "const": "past_end",
+              "type": "string"
+            },
+            "line": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "lines": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "path",
+            "line",
+            "lines"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The log holds no event of the number; `last` is its last.",
+          "properties": {
+            "event": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "no_event",
+              "type": "string"
+            },
+            "last": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "event",
+            "last"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The log holds no record of the id.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "no_id",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "No stored piece of evidence begins with the hex given.",
+          "properties": {
+            "kind": {
+              "const": "no_evidence",
+              "type": "string"
+            },
+            "start": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "start"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "More than one does.",
+          "properties": {
+            "kind": {
+              "const": "many_evidence",
+              "type": "string"
+            },
+            "matches": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "start": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "start",
+            "matches"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One does, and its content no longer has its id.",
+          "properties": {
+            "kind": {
+              "const": "changed_evidence",
+              "type": "string"
+            },
+            "start": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "start"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "ModelShare": {
       "description": "One model's share of a phase's spend.",
       "properties": {
@@ -5558,6 +5861,40 @@
         "risk",
         "functions",
         "marks"
+      ],
+      "type": "object"
+    },
+    "NotCheckedFirst": {
+      "description": "How often work in a phase was spent on something not checked first,\ncounted from the events written while the phase was open.",
+      "properties": {
+        "claims_ended_with_no_commit": {
+          "description": "The claims (`item_claimed`) that ended with the item released by\nsomeone (an `item_ready` that records `by`) or retired, with no\ncommit handed over since the claim (`item_handed_over`). A claim\nris ended by passing the item on from a seat stopped on a usage\nlimit is not among them, nor one a decision raised about the item\nset aside (an `item_blocked` on a decision), whatever followed.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "claims_shown_cited_change": {
+          "description": "The claims whose brief said that merged work had changed code the\nitem cites since it was written (`cited_change_shown`).",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "decisions_failed_facts_checked": {
+          "description": "The decisions whose first reading by an auditor (`decision_read`)\nwas recorded in the phase and failed the point `facts-checked`.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "retired": {
+          "$ref": "#/$defs/RetiredByKind",
+          "description": "The items retired (`items_retired`), by the kind each retire\nrecords."
+        }
+      },
+      "required": [
+        "retired",
+        "claims_ended_with_no_commit",
+        "decisions_failed_facts_checked",
+        "claims_shown_cited_change"
       ],
       "type": "object"
     },
@@ -5880,6 +6217,10 @@
           "$ref": "#/$defs/LeapTotals",
           "description": "The person's leaps in the phase, and the items their answers\nadded."
         },
+        "not_checked_first": {
+          "$ref": "#/$defs/NotCheckedFirst",
+          "description": "How often work was spent on something not checked first."
+        },
         "opening": {
           "description": "The lines `ris metrics` and the Metrics view open with: what the\nphase cost (`cost`), each figure with that of the phase before\n(`cost_before`) beside it.",
           "items": {
@@ -5957,7 +6298,7 @@
           "additionalProperties": {
             "$ref": "#/$defs/SeatWaiting"
           },
-          "description": "For each writing seat that had a run going while the phase was\nopen, how much of that time it had an item done and waiting to\nmerge.",
+          "description": "For each writing seat that had a run going while the phase was\nopen, or an item of the phase handed over and not yet merged, its\nrunning time and the time it was tied up waiting to merge.",
           "type": "object"
         },
         "where_time_went": {
@@ -5990,6 +6331,7 @@
         "decisions_raised",
         "decisions_taken",
         "decisions_written",
+        "not_checked_first",
         "steps",
         "answers",
         "usage_limits",
@@ -7295,6 +7637,50 @@
         },
         {
           "additionalProperties": false,
+          "description": "A case a seat writes for the person lists no fact it rests on,\nchecked or not, and does not say why it rests on none; or it says\nit rests on none and gives no reason.",
+          "properties": {
+            "no_facts_listed": {
+              "$ref": "#/$defs/DecisionId"
+            }
+          },
+          "required": [
+            "no_facts_listed"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "What the check of the `fact`th fact a case lists, from 1, cites\nis not where it says.",
+          "properties": {
+            "fact_not_found": {
+              "properties": {
+                "decision": {
+                  "$ref": "#/$defs/DecisionId"
+                },
+                "fact": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "missing": {
+                  "$ref": "#/$defs/Missing2"
+                }
+              },
+              "required": [
+                "decision",
+                "fact",
+                "missing"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "fact_not_found"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "A decision a seat writes for the person fails points of the\nstandard that a program checks ([`crate::standard`]).",
           "properties": {
             "not_as_a_decision_is_written": {
@@ -7940,6 +8326,31 @@
         },
         {
           "additionalProperties": false,
+          "description": "A new item's goal cites `message`, a finding that `item`, neither\nretired nor superseded, is already for, and the add does not say\nit is meant as a further item for it.",
+          "properties": {
+            "finding_has_item": {
+              "properties": {
+                "item": {
+                  "$ref": "#/$defs/ItemId"
+                },
+                "message": {
+                  "$ref": "#/$defs/MessageId"
+                }
+              },
+              "required": [
+                "message",
+                "item"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "finding_has_item"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "Only a taken substantive decision has a follow-up; this one is\nopen, or mechanical.",
           "properties": {
             "no_follow_up": {
@@ -8101,6 +8512,26 @@
       ],
       "description": "`ris report`: the phase report, or that there is no phase yet."
     },
+    "RetireKind": {
+      "description": "Why an item leaves the work unbuilt: the kind a retire, or a request\nfor one, is recorded with beside the words of its reason, so that\nretirements are counted by it and nothing is read out of the words.",
+      "oneOf": [
+        {
+          "const": "built",
+          "description": "Merged work already does what the item asks.",
+          "type": "string"
+        },
+        {
+          "const": "duplicate",
+          "description": "Another item asks for the same work.",
+          "type": "string"
+        },
+        {
+          "const": "unwanted",
+          "description": "The work is no longer wanted.",
+          "type": "string"
+        }
+      ]
+    },
     "RetireRequestAnswered": {
       "description": "`ris item retire-request`: a seat's request recorded, or with\n`--refuse`, the person's refusal of it.",
       "properties": {
@@ -8141,6 +8572,42 @@
       },
       "required": [
         "items"
+      ],
+      "type": "object"
+    },
+    "RetiredByKind": {
+      "description": "A phase's retired items, counted by why each left the work, as the\nretire records it (`kind` on `items_retired`).",
+      "properties": {
+        "built": {
+          "description": "Merged work already did what the item asked.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "duplicate": {
+          "description": "Another item asked for the same work.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind_not_recorded": {
+          "description": "The retire records no kind: none was given, or it was written\nbefore retires recorded one.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unwanted": {
+          "description": "The work was no longer wanted.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "built",
+        "duplicate",
+        "unwanted",
+        "kind_not_recorded"
       ],
       "type": "object"
     },
@@ -9165,21 +9632,32 @@
       "type": "object"
     },
     "SeatWaiting": {
-      "description": "How much of a seat's running time in a phase it spent with an item\ndone and waiting to merge.",
+      "description": "A seat's time in a phase: its running time, and the time an item of\nthe phase it held was handed over and not yet merged.",
       "properties": {
         "running_ms": {
-          "description": "The time the seat had a run going while the phase was open, in\nmilliseconds.",
+          "description": "The time the seat had a run going while the phase was open, in\nmilliseconds; 0 for a seat here only for its `tied_up_ms`.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
         },
         "share": {
-          "description": "`waiting_ms` as a share of `running_ms`, to a hundredth: 0.5 is\nhalf.",
+          "description": "Superseded by `tied_up_share`. `waiting_ms` as a share of\n`running_ms`, to a hundredth: 0.5 is half; 0 where `running_ms`\nis 0.",
+          "format": "double",
+          "type": "number"
+        },
+        "tied_up_ms": {
+          "description": "The time, inside the phase's time, in which an item of the phase\nthe seat held was handed over (`item_handed_over`, which `ris\ndone` records before the item's checks run) and not yet merged or\nrefused, whether the seat had a run going or not, in\nmilliseconds: the time the seat was tied to its own checks and\nmerge. Only a hand-over whose checks passed (`item_done`) is\ncounted.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tied_up_share": {
+          "description": "`tied_up_ms` as a share of the phase's time, to a hundredth: 0.5\nis half.",
           "format": "double",
           "type": "number"
         },
         "waiting_ms": {
-          "description": "The part of `running_ms` in which an item the seat held was done\nand not yet merged or refused, in milliseconds.",
+          "description": "Superseded by `tied_up_ms`. The part of `running_ms` in which an\nitem the seat held, of any phase, was done and not yet merged or\nrefused, in milliseconds, the wait having no bound. A seat is not\nrunning while its item waits, so this is 0 for a seat with no\nitem left done from an earlier phase, and all of `running_ms` for\none with such an item.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -9188,7 +9666,9 @@
       "required": [
         "running_ms",
         "waiting_ms",
-        "share"
+        "share",
+        "tied_up_ms",
+        "tied_up_share"
       ],
       "type": "object"
     },
@@ -10153,7 +10633,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "`phase` is the phase open when the item was added, or null when\nnone was: the item then has no phase, which is the backlog.\n`reworks` is the merged item whose work this one corrects, where\nit cites one; it holds nothing back, as `depends_on` does. `by`\nis who added it: the person or a seat, and for an item the\nharness adds in the course of a command (the docs item of a phase\nopening, an item an import or a finding adds), whoever ran that\ncommand. Each is left out of the stored form when absent, so that\nan event written before it existed keeps its hash; `by` is absent\nonly on such events, which do not record who added the item.",
+          "description": "`phase` is the phase open when the item was added, or null when\nnone was: the item then has no phase, which is the backlog.\n`reworks` is the merged item whose work this one corrects, where\nit cites one; it holds nothing back, as `depends_on` does. `by`\nis who added it: the person or a seat, and for an item the\nharness adds in the course of a command (the docs item of a phase\nopening, an item an import or a finding adds), whoever ran that\ncommand. `findings` are the findings the item is for: the\nmessages its goal cites that were sent as findings, none where it\ncites them only as what it was read against or as an example.\n`further` says it was added as a further item for a finding that\nanother item was already for. Each is left out of the stored form\nwhen absent, empty or false, so that an event written before it\nexisted keeps its hash; `by` is absent only on such events, which\ndo not record who added the item, and an item added by such an\nevent is for no finding.",
           "properties": {
             "by": {
               "anyOf": [
@@ -10180,6 +10660,15 @@
             "event": {
               "const": "item_added",
               "type": "string"
+            },
+            "findings": {
+              "items": {
+                "$ref": "#/$defs/MessageId"
+              },
+              "type": "array"
+            },
+            "further": {
+              "type": "boolean"
             },
             "item": {
               "$ref": "#/$defs/ItemId"
@@ -10300,6 +10789,28 @@
             "event",
             "item",
             "agent"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The brief `to` was given at its claim of `item` said that merged\nwork had changed code the item cites since the item was written.\nA record that nothing signals by and that changes no state: it is\nthere so that such claims can be counted.",
+          "properties": {
+            "event": {
+              "const": "cited_change_shown",
+              "type": "string"
+            },
+            "item": {
+              "$ref": "#/$defs/ItemId"
+            },
+            "to": {
+              "$ref": "#/$defs/AgentName"
+            }
+          },
+          "required": [
+            "event",
+            "item",
+            "to"
           ],
           "type": "object"
         },
@@ -10648,7 +11159,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "The person took items that will not be built out of the work,\nfor good, with nothing to replace them. The text part carries\n`reason`, one for every item given.",
+          "description": "The person took items that will not be built out of the work,\nfor good, with nothing to replace them. The text part carries\n`reason`, one for every item given. `kind` is why they leave the\nwork, as the person gave it, or as the seat that asked for the\nretirement gave it where the person gave none; absent where neither\ndid, and on events written before it existed, which keep their\nhash.",
           "properties": {
             "event": {
               "const": "items_retired",
@@ -10659,6 +11170,16 @@
                 "$ref": "#/$defs/ItemId"
               },
               "type": "array"
+            },
+            "kind": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RetireKind"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -10669,7 +11190,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "`by`, a seat that found nothing left to build in `item`, asked the\nperson to retire it. The text part carries `reason`, which says\nwhat merged work leaves nothing to build. The item is set aside on\nthe request by the `ItemBlocked` emitted with it; the person\nanswers by retiring the item (`ItemsRetired`) or by refusing the\nrequest (`RetireRefused`).",
+          "description": "`by`, a seat that found nothing left to build in `item`, asked the\nperson to retire it. The text part carries `reason`, which says\nwhat merged work leaves nothing to build. The item is set aside on\nthe request by the `ItemBlocked` emitted with it; the person\nanswers by retiring the item (`ItemsRetired`) or by refusing the\nrequest (`RetireRefused`). `kind` is why the seat says the item\nleaves the work; absent where it gave none, and on events written\nbefore it existed, which keep their hash.",
           "properties": {
             "by": {
               "$ref": "#/$defs/AgentName"
@@ -10680,6 +11201,16 @@
             },
             "item": {
               "$ref": "#/$defs/ItemId"
+            },
+            "kind": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RetireKind"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -11765,7 +12296,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "The full case for an open decision. The text part carries\n`summary`, `why`, and `option.{n}.pro.{k}` and `option.{n}.con.{k}`\nfor the counts given here, one entry per option.",
+          "description": "The full case for an open decision. The text part carries\n`summary`, `why`, and `option.{n}.pro.{k}` and `option.{n}.con.{k}`\nfor the counts given here, one entry per option. It carries\n`fact.{k}` and `fact.{k}.how` for each of `facts`, which says\nwhether the fact was checked (`how` then cites the check) or not\n(`how` then says why); and with `no_facts`, `no_facts`, why the\ncase lists none. Both are left out when empty, as on events\nwritten before they existed, which keep their hash.",
           "properties": {
             "by": {
               "$ref": "#/$defs/Actor"
@@ -11784,6 +12315,15 @@
             "event": {
               "const": "decision_explained",
               "type": "string"
+            },
+            "facts": {
+              "items": {
+                "$ref": "#/$defs/Checked"
+              },
+              "type": "array"
+            },
+            "no_facts": {
+              "type": "boolean"
             },
             "pros": {
               "items": {

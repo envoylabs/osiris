@@ -38,23 +38,11 @@ pub(crate) fn up(
 ) -> Result<Output, CliError> {
     ris_core::command::require_seat_control(actor)?;
     let seats = seats_named(&p.config.agents, named)?;
-    // Before anything changes: is each seat's agent tool there, where
-    // its adapter has that looked for?
-    let path = std::env::var("PATH").ok();
-    let absent = tools_missing(&p.config.agents, &p.config.runner, &seats, path.as_deref());
-    if !absent.is_empty() {
-        return Err(CliError::Config(tools_missing_said(&absent)));
-    }
-    // Before any seat starts: can the writing seats run the checks?
-    // A seat that cannot would find out mid-item, unattended.
-    if seats
-        .iter()
-        .any(|s| ris::config::started(&p.config.agents, s).is_some_and(|c| c.role.writes()))
-    {
-        let missing = preflight(p);
-        if !missing.is_empty() {
-            return Err(CliError::Config(ris::preflight::render(&missing)));
-        }
+    // Before anything changes: is each seat's agent tool there and
+    // signed in, and can the writing seats run the checks? A seat that
+    // cannot would find out as it starts or mid-item, unattended.
+    if let Some(said) = not_ready(p, &seats) {
+        return Err(CliError::Config(said));
     }
     let (runs, appended) = close_checked(p, &Appended::none(), actor)?;
     let closed = runs
@@ -198,39 +186,37 @@ fn seats_named(
     })
 }
 
-/// A seat `ris up` would start whose agent tool is not there: the seat,
-/// its runner adapter's name and the program that adapter starts.
-#[derive(Debug, PartialEq, Eq)]
-struct ToolMissing {
-    seat: String,
-    runner: &'static str,
-    program: String,
-}
-
-/// The `seats` that `ris up` starts (not the attended ones) whose
-/// agent tool's program is not found on `path`, for each adapter that
-/// has it looked for before anything starts
-/// (`Adapter::found_before_start`).
-fn tools_missing(
-    agents: &BTreeMap<String, AgentConfig>,
-    runner: &RunnerConfig,
-    seats: &[String],
-    path: Option<&str>,
-) -> Vec<ToolMissing> {
-    seats
+/// What the preflight finds lacking for `ris up` to start `seats`, as
+/// the refusal says it: what the seats lack of their agent tools
+/// (`ris::preflight::seats`), each tool asked for its sign-in as the
+/// person, and then, where a seat among them writes, what the writing
+/// seats lack to run the checks. `None` where nothing is lacking, and
+/// where `[runner] preflight = false` turns the preflight off.
+fn not_ready(p: &Project, seats: &[String]) -> Option<String> {
+    use ris::preflight::seats::{ASK_WITHIN, check, render, signed_out};
+    if !p.config.runner.preflight {
+        return None;
+    }
+    let path = std::env::var("PATH").ok();
+    let lacks = check(
+        &p.config.agents,
+        &p.config.runner,
+        seats,
+        path.as_deref(),
+        &|program, ask| signed_out(program, ask, ASK_WITHIN),
+    );
+    let writes = seats
         .iter()
-        .filter_map(|seat| {
-            let cfg = ris::config::started(agents, seat)?;
-            let adapter =
-                ris::adapter::named(cfg.runner.as_deref()).filter(|a| a.found_before_start())?;
-            let program = adapter.program(runner);
-            (!ris::preflight::on_path(&program, path)).then(|| ToolMissing {
-                seat: seat.clone(),
-                runner: adapter.name(),
-                program,
-            })
-        })
-        .collect()
+        .any(|s| ris::config::started(&p.config.agents, s).is_some_and(|c| c.role.writes()));
+    let missing = if writes { preflight(p) } else { Vec::new() };
+    let said = [
+        (!lacks.is_empty()).then(|| render(&lacks)),
+        (!missing.is_empty()).then(|| ris::preflight::render(&missing)),
+    ]
+    .into_iter()
+    .flatten()
+    .join("\n");
+    (!said.is_empty()).then_some(said)
 }
 
 /// The `seats` on an agent tool that reads files by shell command with
@@ -281,27 +267,6 @@ fn holding_back(
             Some((seat.clone(), said))
         })
         .collect()
-}
-
-/// The refusal for seats whose agent tool is not there, with what to do
-/// next.
-fn tools_missing_said(absent: &[ToolMissing]) -> String {
-    let seats: String = absent
-        .iter()
-        .map(|m| {
-            format!(
-                "seat {} has runner = \"{}\", whose program `{}` is {}\n",
-                m.seat,
-                m.runner,
-                m.program,
-                ris::preflight::not_found(&m.program)
-            )
-        })
-        .collect();
-    format!(
-        "{seats}  next: install it, or take the runner line off the seat in .osiris/config.toml, \
-         then `ris up`"
-    )
 }
 
 /// The lines `ris up` printed about starting seats (`starts`), and

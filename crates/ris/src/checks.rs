@@ -154,9 +154,9 @@ pub fn run_sh(
 /// How a command run under a time limit ended.
 #[derive(Debug)]
 pub enum Limited {
-    /// It ended within the limit: whether it exited zero, and its
-    /// combined output.
-    Finished(bool, Vec<u8>),
+    /// It ended within the limit: how it exited, and its combined
+    /// output.
+    Finished(std::process::ExitStatus, Vec<u8>),
     /// It ran past the limit and was stopped. `kill_fault` is what went
     /// wrong when stopping its process group, if anything did: with a
     /// fault, what the command started may still be running.
@@ -198,13 +198,24 @@ fn fault_of(pgid: rustix::process::Pid, sent: rustix::io::Result<()>) -> Option<
     }
 }
 
-/// Run `command` with `sh -c` in `dir`, with no input, for at most
-/// `limit`. When it runs past the limit it is killed with everything it
-/// started (it runs in a process group of its own), and what it printed
-/// is dropped.
+/// Run `command` with `sh -c` in `dir`, as [`program_limited`] runs a
+/// program.
 pub fn run_limited(
     dir: &Path,
     command: &str,
+    limit: std::time::Duration,
+) -> Result<Limited, CliError> {
+    program_limited(dir, "sh", &["-c", command], limit)
+}
+
+/// Run `program` with `args` in `dir`, with no input, for at most
+/// `limit`. When it runs past the limit it is killed with everything it
+/// started (it runs in a process group of its own), and what it printed
+/// is dropped.
+pub fn program_limited(
+    dir: &Path,
+    program: &str,
+    args: &[&str],
     limit: std::time::Duration,
 ) -> Result<Limited, CliError> {
     use std::io::Read;
@@ -213,8 +224,8 @@ pub fn run_limited(
     // Mutable by interface: `std::process::Child` gives up its pipes, by
     // `take`, and is waited on and killed, by `try_wait`, `kill` and
     // `wait`, through `&mut self`.
-    let mut child = Command::new("sh")
-        .args(["-c", command])
+    let mut child = Command::new(program)
+        .args(args)
         .current_dir(dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -256,7 +267,7 @@ pub fn run_limited(
         err.join().unwrap_or_default(),
     ]
     .concat();
-    Ok(Limited::Finished(status.success(), bytes))
+    Ok(Limited::Finished(status, bytes))
 }
 
 /// `git rev-parse HEAD` in `root`.

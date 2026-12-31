@@ -9,6 +9,7 @@ use ris::schema;
 use ris_core::command::{Command, Rework, Tag};
 use ris_core::event::Structure;
 use ris_core::ids::{Actor, AgentName, ItemId, PhaseId};
+use ris_core::primitives::RetireKind;
 use ris_core::{Event, State, StoreError};
 
 use super::agent_only;
@@ -44,6 +45,7 @@ pub(crate) fn add(p: &Project, actor: &Actor, a: &ItemAdd) -> Result<Output, Cli
             (None, true) => Rework::Disclaimed,
             (None, false) => Rework::Unstated,
         },
+        further: a.further,
         by: actor.clone(),
     })?;
     let id = *l.state.items.last().expect("just added").0;
@@ -102,7 +104,24 @@ pub(crate) fn tag(
         }
         None => format!("{item} has no phase (the backlog)"),
     };
-    Ok(Output::of(text, &schema::ItemTagged { item, phase }))
+    let cited = cited_changed(p, l, item);
+    Ok(Output::of(
+        std::iter::once(text).chain(cited.line).join("\n"),
+        &schema::ItemTagged {
+            item,
+            phase,
+            cited_changed: cited.changes,
+        },
+    ))
+}
+
+/// The files `item`'s goal cites that merged work has changed since it
+/// was written, as git in the project gives them now
+/// (`ris::render::cited`), with the line that says so where there are
+/// any: what a command that plans the item prints after its own line.
+fn cited_changed(p: &Project, l: ris::project::Loaded, item: ItemId) -> ris::render::Cited {
+    let l = ris::cited::looked_up(l, &p.root);
+    ris::render::cited(&l, &l.state.items[&item])
 }
 
 /// `ris item depend`: record that an item waits on others, found after
@@ -173,11 +192,13 @@ pub(crate) fn retire(
     actor: &Actor,
     items: &[ItemId],
     reason: &str,
+    kind: Option<RetireKind>,
 ) -> Result<Output, CliError> {
     let reason = p.text("reason", reason)?;
     let (l, events) = p.run(&Command::Retire {
         items: items.to_vec(),
         reason,
+        kind,
         actor: actor.clone(),
     })?;
     let named: Vec<ItemId> = items.iter().copied().unique().collect();
@@ -224,12 +245,14 @@ fn tell_retired(p: &Project, item: ItemId, seat: &AgentName, landing: Option<&st
 
 /// `ris item retire-request`: a seat asks the person to retire an item
 /// it found nothing left to build in, or with `refuse`, the person
-/// refuses that request and its reason goes to the seat.
+/// refuses that request and its reason goes to the seat. `kind` is why
+/// the seat says the item leaves the work; a refusal has none.
 pub(crate) fn retire_request(
     p: &Project,
     actor: &Actor,
     item: ItemId,
     reason: &str,
+    kind: Option<RetireKind>,
     refuse: bool,
 ) -> Result<Output, CliError> {
     let reason = p.text("reason", reason)?;
@@ -244,6 +267,7 @@ pub(crate) fn retire_request(
         Command::RetireRequest {
             item,
             reason,
+            kind,
             actor,
         }
     };
@@ -280,9 +304,16 @@ pub(crate) fn bring_in(p: &Project, actor: &Actor, item: ItemId) -> Result<Outpu
         actor: actor.clone(),
     })?;
     let phase = l.state.open_phase().expect("bring-in needs one").id;
+    let cited = cited_changed(p, l, item);
     Ok(Output::of(
-        format!("{item} brought into {phase}"),
-        &schema::BroughtIn { item, phase },
+        std::iter::once(format!("{item} brought into {phase}"))
+            .chain(cited.line)
+            .join("\n"),
+        &schema::BroughtIn {
+            item,
+            phase,
+            cited_changed: cited.changes,
+        },
     ))
 }
 
@@ -336,6 +367,7 @@ pub(crate) fn claim(p: &Project, actor: &Actor, item: ItemId) -> Result<Output, 
         item,
         agent: agent.clone(),
     })?;
+    let l = ris::cited::looked_up(l, &p.root);
     let role = p
         .config
         .agents
@@ -360,8 +392,23 @@ pub(crate) fn claim(p: &Project, actor: &Actor, item: ItemId) -> Result<Output, 
             content,
         },
     );
+    // A record for `ris metrics` to count by. The claim stands and its
+    // brief is printed whether or not the record is written; where it is
+    // not, what is printed says so.
+    let not_recorded = data
+        .cited_changed
+        .as_ref()
+        .filter(|c| !c.is_empty())
+        .and_then(|_| {
+            p.run(&Command::CitedChangeShow {
+                item,
+                to: agent.clone(),
+            })
+            .err()
+        })
+        .map(|e| e.to_string());
     Ok(Output::of(
-        format!("{}\n{text}", ris::render::item_calls::claimed(item)),
+        ris::render::item_calls::claim_printed(item, &text, not_recorded.as_deref()),
         &data,
     ))
 }

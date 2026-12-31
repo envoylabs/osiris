@@ -820,25 +820,25 @@ fn a_run_that_reached_no_service_is_recorded_so_and_shown_with_its_next_start() 
 fn the_person_adds_seats_and_a_name_in_the_log_is_never_reused() {
     use crate::cmd::own;
     let p = own::project("seat-add");
-    let out = seat_said(&p, "person", &["add", "rook", "--role", "builder"]).unwrap();
-    assert!(out.contains("seat rook added"), "{out}");
+    let out = seat_said(&p, "person", &["add", "plover", "--role", "builder"]).unwrap();
+    assert!(out.contains("seat plover added"), "{out}");
     let text = config_of(&p.root);
     assert!(text.contains("# osiris configuration"), "comments kept");
     assert!(
-        text.contains("[agents.rook]\nrole = \"builder\"\nrunner = \"claude\"\n"),
+        text.ends_with("[agents.plover]\nrole = \"builder\"\nrunner = \"claude\"\n"),
         "{text}"
     );
     let was = config_of(&p.root);
     let said = seat_said(&p, "heron", &["add", "kite", "--role", "lead"]).unwrap_err();
     assert!(said.contains("the person's"), "{said}");
-    assert!(seat_said(&p, "person", &["add", "rook", "--role", "lead"]).is_err());
+    assert!(seat_said(&p, "person", &["add", "plover", "--role", "lead"]).is_err());
     assert!(
         crate::Cli::try_parse_from(["ris", "seat", "add", "kite", "--role", "boss"]).is_err(),
         "a role there is none of is refused by the command line"
     );
     assert_eq!(config_of(&p.root), was);
 
-    // rook claims, so the log has its name; out of the file, the name is
+    // plover claims, so the log has its name; out of the file, the name is
     // still refused.
     own::open(&p, "seats");
     own::add(&p, "a task");
@@ -846,18 +846,18 @@ fn the_person_adds_seats_and_a_name_in_the_log_is_never_reused() {
         &p,
         &ris_core::command::Command::Claim {
             item: ris_core::ids::ItemId(1),
-            agent: ris_core::ids::AgentName("rook".to_owned()),
+            agent: ris_core::ids::AgentName("plover".to_owned()),
         },
     );
     std::fs::write(
         p.root.join(".osiris/config.toml"),
         was.replace(
-            "[agents.rook]\nrole = \"builder\"\nrunner = \"claude\"\n",
+            "[agents.plover]\nrole = \"builder\"\nrunner = \"claude\"\n",
             "",
         ),
     )
     .unwrap();
-    let said = seat_said(&p, "person", &["add", "rook", "--role", "auditor"]).unwrap_err();
+    let said = seat_said(&p, "person", &["add", "plover", "--role", "auditor"]).unwrap_err();
     assert!(said.contains("never given to another seat"), "{said}");
 }
 
@@ -1193,14 +1193,14 @@ fn a_change_to_the_configuration_is_recorded_and_no_change_is_not() {
     use crate::cmd::own;
     let p = own::project("seat-changed");
     let root = p.root.clone();
-    seat_said(&p, "person", &["add", "rook", "--role", "builder"]).unwrap();
-    seat_said(&p, "person", &["set", "rook", "--model", "some-model"]).unwrap();
+    seat_said(&p, "person", &["add", "plover", "--role", "builder"]).unwrap();
+    seat_said(&p, "person", &["set", "plover", "--model", "some-model"]).unwrap();
     seat_said(&p, "person", &["allow", "--add-read", "Bash(cat *)"]).unwrap();
     assert_eq!(config_changes(&p), ["seat_add", "seat_set", "seat_allow"]);
 
     // The same again changes nothing in the file, and records nothing.
     let was = config_of(&root);
-    seat_said(&p, "person", &["set", "rook", "--model", "some-model"]).unwrap();
+    seat_said(&p, "person", &["set", "plover", "--model", "some-model"]).unwrap();
     seat_said(&p, "person", &["allow", "--add-read", "Bash(cat *)"]).unwrap();
     assert_eq!(config_of(&root), was);
     assert_eq!(config_changes(&p).len(), 3);
@@ -1231,7 +1231,7 @@ fn a_pause_names_what_each_seat_finishes_and_refuses_an_unknown_seat() {
         "{unknown:?}"
     );
     let out = super::set_paused(&p, &Actor::Person, None, true).unwrap();
-    assert_eq!(out.text, "paused: heron, wren\n  heron finishes I-1");
+    assert_eq!(out.text, "paused: heron, rook, wren\n  heron finishes I-1");
     assert_eq!(
         out.json["finishing"],
         serde_json::json!(["heron finishes I-1"])
@@ -1244,13 +1244,14 @@ fn a_pause_names_what_each_seat_finishes_and_refuses_an_unknown_seat() {
             .map(|s| (s.seat, s.paused))
             .collect()
     };
-    assert_eq!(
-        paused(&p),
-        [("heron".to_owned(), true), ("wren".to_owned(), true)]
-    );
+    let seats = |heron| {
+        [
+            ("heron".to_owned(), heron),
+            ("rook".to_owned(), true),
+            ("wren".to_owned(), true),
+        ]
+    };
+    assert_eq!(paused(&p), seats(true));
     super::set_paused(&p, &Actor::Person, Some("heron"), false).unwrap();
-    assert_eq!(
-        paused(&p),
-        [("heron".to_owned(), false), ("wren".to_owned(), true)]
-    );
+    assert_eq!(paused(&p), seats(false));
 }

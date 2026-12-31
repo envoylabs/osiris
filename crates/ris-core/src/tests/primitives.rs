@@ -20,6 +20,7 @@ fn item(state: ItemState, author: Option<&str>, audited_by: &[&str]) -> Item {
         carries: Vec::new(),
         reworks: None,
         added_by: None,
+        findings: Vec::new(),
         retire_request: None,
     }
 }

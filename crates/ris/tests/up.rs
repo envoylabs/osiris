@@ -843,8 +843,13 @@ fn summary_says_when_no_seat_is_running() {
 #[test]
 fn up_reports_a_start_that_fails() {
     let rig = Rig::new("up-fails", WAITING_AGENT);
+    // The preflight is off: on, it finds the tool missing and `ris up`
+    // starts nothing (`tests/runner_codex.rs` shows that refusal).
     common::built::reconfigure(&rig.repo, |c| {
-        c.replace(AGENT_PROGRAM, "no-such-agent-tool")
+        c.replace(
+            &format!("program = \"{AGENT_PROGRAM}\"\n"),
+            "program = \"no-such-agent-tool\"\npreflight = false\n",
+        )
     });
     let out = rig.ok(None, &["up", "wren"]);
     let failure = "could not run `no-such-agent-tool`";

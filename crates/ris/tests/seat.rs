@@ -13,7 +13,7 @@ fn a_seat_the_person_adds_works_at_once() {
     ok(
         &dir,
         "person",
-        &["seat", "add", "rook", "--role", "builder"],
+        &["seat", "add", "plover", "--role", "builder"],
     );
     common::built::reconfigure(&dir, |written| {
         written.replace(
@@ -23,5 +23,5 @@ fn a_seat_the_person_adds_works_at_once() {
     });
     ok(&dir, "person", &["phase", "open", "seats"]);
     ok(&dir, "person", &["item", "add", "a task"]);
-    assert!(ok(&dir, "rook", &["claim", "I-1"]).contains("I-1"));
+    assert!(ok(&dir, "plover", &["claim", "I-1"]).contains("I-1"));
 }

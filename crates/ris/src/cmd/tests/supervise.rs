@@ -17,7 +17,7 @@ use super::{Round, after_looks, ended_said, last_look, owned_said, rounds, start
 /// left for a supervisor to do until a seat is brought up.
 fn project(name: &str) -> PathBuf {
     let dir = crate::cmd::own::dir(&format!("supervise-last-{name}"));
-    Project::init(&dir, false).unwrap();
+    Project::init(&dir, false, &ris::starter_check::Starter::NoProjectFile).unwrap();
     std::fs::write(
         dir.join(".osiris/config.toml"),
         "denylist = [\"example client\"]\ndocs_item = false\n\
@@ -101,7 +101,7 @@ fn each_final_round_records_its_reason_and_only_a_completed_handover_is_recorded
     let root = project("exit-record");
     let p = Project::open(&root).unwrap();
     let (lock, held) = own_lock(&root);
-    super::supervise(&p, &Actor::Person, true, None).unwrap();
+    super::supervise(&p, &Actor::Person, true, None, &[]).unwrap();
     let log = p.load().unwrap();
     let reasons: Vec<_> = log
         .log
@@ -132,7 +132,7 @@ fn only_the_latest_lock_owners_exit_explains_why_it_is_down() {
 
     let root = project("missing-exit");
     let p = Project::open(&root).unwrap();
-    super::supervise(&p, &Actor::Person, false, None).unwrap();
+    super::supervise(&p, &Actor::Person, false, None, &[]).unwrap();
     let status = || ris::status::supervisor(&p, &p.load().unwrap());
     let first = status().latest_run.unwrap();
     assert_eq!(first.end, Some(SupervisorEnd::NothingLeft));
@@ -181,7 +181,7 @@ fn a_handed_over_end_names_the_start_of_the_run_that_handed_over() {
     let status = || ris::status::supervisor(&p, &p.load().unwrap());
     let previous = status().latest_run.unwrap().started;
     let (_lock, held) = own_lock(&root);
-    super::supervise(&p, &Actor::Person, true, Some(previous)).unwrap();
+    super::supervise(&p, &Actor::Person, true, Some(previous), &[]).unwrap();
     let handed_over: Vec<_> = p
         .load()
         .unwrap()
@@ -202,6 +202,82 @@ fn a_handed_over_end_names_the_start_of_the_run_that_handed_over() {
     let run = status().latest_run.unwrap();
     assert_eq!(run.started, previous);
     assert_eq!(run.end, Some(SupervisorEnd::HandedOver));
+}
+
+/// A hand-over this build refuses, for an argument it does not know,
+/// still records the end of the run that handed over, with the refusal
+/// as its reason, and starts no run of its own; the run would otherwise
+/// be shown as ended with no record, as it was when the parser refused
+/// the hand-over before the command ran.
+#[test]
+fn a_hand_over_that_is_refused_records_the_end_of_the_run_that_handed_over() {
+    use ris_core::event::Structure;
+    use ris_core::primitives::{ErrorKind, SupervisorEnd};
+
+    let root = project("hand-over-refused");
+    let p = Project::open(&root).unwrap();
+    p.run(&Command::SupervisorStarted).unwrap();
+    let previous = ris::status::supervisor(&p, &p.load().unwrap())
+        .latest_run
+        .unwrap()
+        .started;
+    let refused = super::supervise(
+        &p,
+        &Actor::Person,
+        true,
+        Some(previous),
+        &["--from-a-later-build=1".to_owned()],
+    )
+    .err()
+    .expect("the hand-over is refused");
+    assert!(
+        refused
+            .to_string()
+            .contains("was given --from-a-later-build=1, which this ris does not know"),
+        "{refused}"
+    );
+    let supervisors: Vec<_> = p
+        .load()
+        .unwrap()
+        .log
+        .iter()
+        .filter_map(|event| match event.structure {
+            Structure::SupervisorStarted => Some(None),
+            Structure::SupervisorEnded { started, reason } => Some(Some((started, reason))),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        supervisors,
+        [
+            None,
+            Some((Some(previous), SupervisorEnd::Error(ErrorKind::Other)))
+        ]
+    );
+    let run = ris::status::supervisor(&p, &p.load().unwrap())
+        .latest_run
+        .unwrap();
+    assert_eq!(run.started, previous);
+    assert_eq!(run.end, Some(SupervisorEnd::Error(ErrorKind::Other)));
+}
+
+/// A start is given only with a hand-over: without one, `ris supervise`
+/// refuses it and records nothing.
+#[test]
+fn a_start_given_with_no_hand_over_is_refused_and_records_nothing() {
+    let root = project("start-alone");
+    let p = Project::open(&root).unwrap();
+    let before = p.load().unwrap().log.len();
+    let refused = super::supervise(&p, &Actor::Person, false, Some(1), &[])
+        .err()
+        .expect("the start is refused");
+    assert!(
+        refused
+            .to_string()
+            .contains("`--started` is given only by a supervisor handing itself over"),
+        "{refused}"
+    );
+    assert_eq!(p.load().unwrap().log.len(), before);
 }
 
 /// The places in the log of `p` of the supervisor starts it holds,
@@ -242,7 +318,7 @@ fn a_round_that_takes_the_lock_again_records_a_start_that_its_end_names() {
         if n > 0 {
             return Err(CliError::Config("detail".into()));
         }
-        super::supervise(&p, &Actor::Person, false, None)?;
+        super::supervise(&p, &Actor::Person, false, None, &[])?;
         Ok(Round::Again)
     };
     let (started, ended) = rounds(&p, &lock, &round);

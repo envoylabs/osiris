@@ -46,8 +46,32 @@ pub(crate) fn show(
     // stored piece has. The stored output is printed as it is.
     match ris::evidence::named_start(id) {
         Some(hex) => show_evidence(p, &hex),
-        None => render::show(&p.load()?, id, actor, styling).map_err(CliError::Other),
+        None => {
+            let loaded = p.load()?;
+            let l = if shows_cited_changes(id) {
+                ris::cited::looked_up(loaded, &p.root)
+            } else {
+                loaded
+            };
+            render::show(&l, id, actor, styling).map_err(CliError::Other)
+        }
     }
+}
+
+/// Whether `ris show <id>` gives the cited code that merged work has
+/// changed, and so asks git for the files of every merged commit
+/// (`ris::cited::looked_up`): for an item only. A decision, an action, a
+/// phase and a message are shown from the loaded log alone, and the
+/// items a phase lists carry no `cited_changed`.
+fn shows_cited_changes(id: &str) -> bool {
+    id.parse::<ItemId>().is_ok()
+}
+
+/// `ris report`: the phase as the person reads it, each item with the
+/// cited code that changed since it was written.
+pub(crate) fn report(p: &Project, styling: Styling) -> Result<Output, CliError> {
+    let l = ris::cited::looked_up(p.load()?, &p.root);
+    Ok(render::report(&l, styling))
 }
 
 /// `ris show E-<hex>`: one piece of evidence, by full hash or a unique

@@ -5,6 +5,8 @@ $ ris ready
 
 $ ris init
 initialised .osiris and wrote OSIRIS.md (the agents' rules)
+  check: wrote none in .osiris/checks.toml: no Cargo.toml, package.json, go.mod, deps.edn or project.clj is in this directory;
+         add the project's own check to that file
   next: point your agents' rules file at OSIRIS.md (for example `@OSIRIS.md` in CLAUDE.md),
         set the denylist and seats in .osiris/config.toml and checks in .osiris/checks.toml,
         then `ris phase open <goal>`
@@ -75,6 +77,15 @@ ris decision follow-ups         # taken decisions waiting for their work; read b
   what to build. `ris inbox` shows what is current for you; `--all`
   shows every message you were ever sent.
 
+- A brief with the line `cited code changed since this item was
+  written` lists files the item's goal cites that merged work has
+  changed since the item was added, each with the items that changed
+  it. Read those files as they are now before you build: the item was
+  written against code that has moved. Where the work it asks for is
+  already done, ask for the retire (`ris item retire-request`, below).
+  `ris show I-7` prints the same line, and so do `ris item phase` and
+  `ris item bring-in`, for whoever plans the item.
+
 - An item lands as one commit, carrying exactly one `Item:` trailer and
   exactly one `Agent:` trailer giving your seat, unless the project has
   turned trailers off (`ris done` says which). `ris done` refuses a
@@ -125,8 +136,12 @@ ris decision follow-ups         # taken decisions waiting for their work; read b
 - An item with nothing left to build, because merged work already
   does what it asks, is not a decision: nothing is being judged
   between options. Ask the person to retire it with `ris item
-  retire-request I-7 --reason "..."`, citing the merged commit or item
-  that does the work, and take another. It is refused for an item
+  retire-request I-7 --kind built --reason "..."`, citing the merged
+  commit or item that does the work, and take another. The kind is
+  recorded beside the reason, and `ris metrics` counts retirements by
+  it: `built` where merged work already does what the item asks, and
+  `duplicate` where another item asks for the same work, which the
+  reason then cites. It is refused for an item
   another seat holds, and for one done or merged. The item is set
   aside, so no seat claims it, until the person answers: `ris item
   retire` retires it and closes the request, and a refusal returns it
@@ -161,6 +176,13 @@ ris decision follow-ups         # taken decisions waiting for their work; read b
   that has merged and says nothing of the link: give `--reworks` with
   that item, or `--no-rework` where the item cites the finding and
   does not correct that item's work.
+- A finding has one item. `ris item add` refuses an item whose goal
+  cites a finding (`M-n`, sent with `--kind finding`) that another
+  item, neither retired nor superseded, is already for, and says which.
+  Read that item first. Add this one only where it asks for something
+  that one does not, and then with `--further`; where the goal cites
+  the finding only as an example, give `--no-rework`, and the item is
+  for none of the findings it cites.
 - An item that asks the code to decide, refuse or count something states
   the recorded fact it goes by (the kind a message was sent with, the
   state of an item, a link between them), never the wording of a text.
@@ -231,7 +253,9 @@ The test is the cost of reversing, not whether reversal is possible.
   ```
   ris decision explain D-4 --summary "what is asked, what happens today, what happens under each option" \
     --pro "0: ..." --con "0: ..." --pro "1: ..." --con "1: ..." \
-    --reason "why the recommendation is the recommendation"
+    --reason "why the recommendation is the recommendation" \
+    --fact "what a command does today | path/of/its/source.rs:40" \
+    --unchecked "a fact you could not check | why not"
   ```
   Every option gets at least one point for or against.
   Adding a dependency is substantive. Prefer an existing library to
@@ -254,6 +278,17 @@ yours to check before you raise it, and its case quotes them; a
 decision never asks the person to find a fact out (read documentation,
 run a search, look a thing up). Where you cannot reach what would check
 a fact, that is a setup fault (Person actions), not a decision.
+
+The case lists each fact with how it was checked: `--fact "the fact |
+check"`, once for each, the check a line of the code (`path:line`), an
+event of the log (`event 812`), an id (`I-7`, `D-4`, `M-12`, or `E-`
+and at least eight characters of its hash) or a command you ran (`ran
+cargo test -p ris`). `ris` looks up what each check cites, the line on
+the branch merges land on, and refuses one it cannot find. A fact you
+could not check is given with `--unchecked "the fact | why not"`, and
+`ris eli5` marks it. A case that rests on no fact says why, with
+`--no-facts "why"`; one a seat attaches with none of the three is
+refused.
 
 The person may send a queued decision back as unclear (`ris decision
 send-back D-4 --reason "what is unclear"`). It leaves their queue, the item it
@@ -454,7 +489,11 @@ ris decision read D-4 --fails answered-alone --fails one-thing \
 
 The points are named `facts-checked`, `answered-alone`, `options-seen`,
 `commands-named`, `summary-walks` and `one-thing`, in the order the
-checklist gives them. A failed reading goes to the seat that raised the
+checklist gives them. `facts-checked` is read from the list of facts
+`ris eli5` prints under the summary: a fact the case states that the
+list does not hold, or holds with a check that does not bear it out,
+fails it, as does a fact marked not checked that the raiser could have
+checked. A failed reading goes to the seat that raised the
 decision as a finding about the decision's item, with the points and
 the auditor's words: no `ris send` is needed beside it. A queued
 decision's question and options are written again only once the person
@@ -731,6 +770,7 @@ $ ris --json report
         "checks": [
           "test"
         ],
+        "cited_changed": [],
         "depends_on": [],
         "goal": "the event envelope",
         "id": "I-1",
@@ -743,6 +783,7 @@ $ ris --json report
           "lint",
           "test"
         ],
+        "cited_changed": [],
         "depends_on": [
           "I-1"
         ],
@@ -760,6 +801,7 @@ $ ris --json report
           "D-2"
         ],
         "checks": [],
+        "cited_changed": [],
         "depends_on": [],
         "goal": "the cli",
         "id": "I-3",
@@ -771,6 +813,7 @@ $ ris --json report
         "checks": [
           "lint"
         ],
+        "cited_changed": [],
         "depends_on": [],
         "goal": "a lint fix",
         "id": "I-4",
@@ -885,6 +928,7 @@ $ ris --json report
         "checks": [
           "test"
         ],
+        "cited_changed": [],
         "depends_on": [],
         "goal": "the event envelope",
         "id": "I-1",
@@ -897,6 +941,7 @@ $ ris --json report
           "lint",
           "test"
         ],
+        "cited_changed": [],
         "depends_on": [
           "I-1"
         ],
@@ -914,6 +959,7 @@ $ ris --json report
           "D-2"
         ],
         "checks": [],
+        "cited_changed": [],
         "depends_on": [],
         "goal": "the cli",
         "id": "I-3",
@@ -925,6 +971,7 @@ $ ris --json report
         "checks": [
           "lint"
         ],
+        "cited_changed": [],
         "depends_on": [],
         "goal": "a lint fix",
         "id": "I-4",
@@ -1050,6 +1097,7 @@ $ ris --json report
         "checks": [
           "test"
         ],
+        "cited_changed": [],
         "depends_on": [],
         "goal": "the event envelope",
         "id": "I-1",
@@ -1062,6 +1110,7 @@ $ ris --json report
           "lint",
           "test"
         ],
+        "cited_changed": [],
         "depends_on": [
           "I-1"
         ],
@@ -1079,6 +1128,7 @@ $ ris --json report
           "D-2"
         ],
         "checks": [],
+        "cited_changed": [],
         "depends_on": [],
         "goal": "the cli",
         "id": "I-3",
@@ -1091,6 +1141,7 @@ $ ris --json report
         "checks": [
           "lint"
         ],
+        "cited_changed": [],
         "depends_on": [],
         "goal": "a lint fix",
         "id": "I-4",
@@ -1684,6 +1735,7 @@ $ ris --json report
           "lint",
           "test"
         ],
+        "cited_changed": [],
         "depends_on": [
           "I-1"
         ],
@@ -1714,6 +1766,7 @@ $ ris --json report
         "checks": [
           "lint"
         ],
+        "cited_changed": [],
         "depends_on": [],
         "goal": "a lint fix",
         "id": "I-4",

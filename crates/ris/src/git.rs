@@ -31,6 +31,23 @@ fn git_bytes_given(dir: &Path, args: &[&str], given: &[(&str, &Path)]) -> Result
 /// input is written from a thread of its own, so a git that answers as
 /// it reads cannot fill both pipes and stop.
 pub fn git_fed(dir: &Path, args: &[&str], input: Vec<u8>) -> std::io::Result<Vec<u8>> {
+    fed(dir, args, input).map(|out| out.stdout)
+}
+
+/// Run git with `args` in `dir`, given `input` on its stdin: what it
+/// printed on stdout where it ran and ended well, and `None` where it
+/// could not be run or failed, so that an answer cut short by a failure
+/// is not read as a whole one.
+pub fn git_fed_whole(dir: &Path, args: &[&str], input: Vec<u8>) -> Option<Vec<u8>> {
+    fed(dir, args, input)
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| out.stdout)
+}
+
+/// Git run with `args` in `dir` and given `input` on its stdin, with its
+/// stderr dropped: how it ended and what it printed.
+fn fed(dir: &Path, args: &[&str], input: Vec<u8>) -> std::io::Result<std::process::Output> {
     // Mutable by interface: `std::process::Child` gives up the pipe to
     // its stdin only through `&mut self` (`child.stdin.take()`).
     let mut child = Command::new("git")
@@ -50,7 +67,7 @@ pub fn git_fed(dir: &Path, args: &[&str], input: Vec<u8>) -> std::io::Result<Vec
     });
     let out = child.wait_with_output()?;
     let _ = writer.join();
-    Ok(out.stdout)
+    Ok(out)
 }
 
 /// Run git with `args` in `dir`: its trimmed stdout, or its trimmed
@@ -292,6 +309,12 @@ pub fn numstat(out: &str) -> Option<ris_core::primitives::MergedLines> {
 /// A commit as ris shows it to a reader: its first twelve characters.
 pub fn short(commit: &str) -> &str {
     &commit[..commit.len().min(12)]
+}
+
+/// Whether `word` is written as a commit's hash: 40 or 64 hex digits,
+/// the lengths of a SHA-1 and a SHA-256 object name.
+pub fn is_hash(word: &str) -> bool {
+    matches!(word.len(), 40 | 64) && word.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 #[cfg(test)]

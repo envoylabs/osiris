@@ -32,6 +32,21 @@ pub fn claimed(item: ItemId) -> String {
     format!("claimed {item}")
 }
 
+/// What `ris claim` prints when it claims `item`: the line that says so,
+/// then `brief`. Where the brief said that cited code had changed and the
+/// record `ris metrics` counts such claims by was not written,
+/// `not_recorded` is why, and a last line says that the count leaves this
+/// claim out; the claim stands either way.
+pub fn claim_printed(item: ItemId, brief: &str, not_recorded: Option<&str>) -> String {
+    let gap = not_recorded.map(|why| {
+        format!(
+            "\nnot recorded: that this brief showed changed cited code ({why}); the claim \
+             stands, and `ris metrics` does not count it among claims shown cited change"
+        )
+    });
+    format!("{}\n{brief}{}", claimed(item), gap.unwrap_or_default())
+}
+
 /// The words the line `ris merge` prints when `item` lands begin with,
 /// before the commit it landed at.
 pub fn merged_at(item: ItemId) -> String {
@@ -93,3 +108,7 @@ pub fn checkpoint_taken(t: &crate::schema::CheckpointTaken) -> String {
 pub fn released(item: ItemId) -> String {
     format!("{} it is ready again", released_from(item))
 }
+
+#[cfg(test)]
+#[path = "tests/item_calls.rs"]
+mod tests;

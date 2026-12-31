@@ -85,6 +85,18 @@ is `plugins and MCP servers: not listed in this tool's output`.
   `--reworks` nor `--no-rework`, is refused with
   `{"finding_not_reworked": {"message": "M-n", "item": "I-n"}}`;
   `--no-rework` writes no link.
+- The findings an item is for are `findings` on its `item_added`
+  event, the ids of the messages its goal cites that were sent with
+  `--kind finding`, in the order first cited; it is left out when
+  empty, and is empty for an item added with `--no-rework`, for a spot
+  check's or a leap's finding, and for every item added before ris
+  recorded it. `ris item add` whose goal cites a finding that an item,
+  neither retired nor superseded, is already for is refused with
+  `{"finding_has_item": {"message": "M-n", "item": "I-n"}}`, unless it
+  gives `--further`, which writes `"further": true` on the event (left
+  out when false), so that such items can be counted. Where no such
+  item is for a finding the goal cites, `--further` is not needed: the
+  add is applied and writes no `further`.
 - `ris item changed <path>:<line>`: `path`, `line`, `commit`, the
   commit `git blame` gives for the line in the current checkout (null
   where it is not committed yet), and `item`, the item the log records
@@ -294,6 +306,25 @@ is `plugins and MCP servers: not listed in this tool's output`.
   refused with `{"not_in_open_phase": {"item", "phase"}}`, `phase`
   being `null` when the item has none, and an agent's bring-in with
   `{"bring_in_is_for_the_person": "I-n"}`.
+- `cited_changed`, the code an item cites that has changed since the
+  item was written: a list, in path order, of each file the item's
+  goal cites by its path that a merge recorded after the item's
+  `item_added` event changed, each with `path` and `by`, the items
+  merged at the commits that changed it, in the order merged. A word
+  of the goal is a cited file where it is the path of a file one of
+  those commits changed, with the brackets, quotes and punctuation
+  around it and a line after a colon (`src/main.rs:12`) left off; a
+  directory is not a file. The list is empty where no cited file
+  changed. `ris show I-n` and each item of `ris report` carry it,
+  left out for an item that is merged, superseded or retired; `ris
+  claim I-n` (the brief), `ris item phase` and `ris item bring-in`
+  carry it for their item. It is left out wherever git could not be
+  asked for the commits' files, and a commit git no longer holds
+  counts for nothing. Where the list is not empty the text of `ris
+  show`, the brief, `ris item phase` and `ris item bring-in` has one
+  line for it, `cited code changed since this item was written:
+  <path> by <items>; read it before building`. It reports and refuses
+  nothing.
 - `ris item depend I-n --on I-m [--on I-k ...]`, anyone's, for a
   dependency found after the item was added: `item`; `added`, the
   items given that it did not depend on already, each once, in the
@@ -313,10 +344,18 @@ is `plugins and MCP servers: not listed in this tool's output`.
   replaced, and one such item refuses the whole command;
   `{"already_depends_on": "I-n"}` where the item depends on every item
   given already; `{"depends_on_retired": "I-m"}`; and `unknown_item`.
-- `ris item retire I-n [I-m ...] --reason "<why>"`, the person's only:
+- `ris item retire I-n [I-m ...] --reason "<why>" [--kind <kind>]`, the
+  person's only:
   `items`, those retired, each once, in the order given. One
   `items_retired` event records them all, its text part carrying the
-  one `reason`. A retired item's `state` is `retired` and its record
+  one `reason`. The event carries `kind`, why the items leave the work
+  (`built`, merged work already does what they ask; `duplicate`,
+  another item asks for the same; `unwanted`, the work is no longer
+  wanted), where `--kind` gives one, or else where every item given has
+  an open request to retire it and those requests carry the same kind;
+  otherwise it has no `kind`, as an event written before retires
+  recorded one has none. Nothing is decided from the words of the
+  reason. A retired item's `state` is `retired` and its record
   carries `retired_reason`; it is final, never offered, claimed,
   brought in or tagged, and `ris summary --all` leaves it out. It takes
   an item that is ready, blocked, claimed, or done and never merged; a
@@ -336,16 +375,20 @@ is `plugins and MCP servers: not listed in this tool's output`.
   --reworks` citing an item that has not merged, and
   `{"finding_not_reworked": {"message", "item"}}` for `ris item add`
   citing a finding about merged work with neither `--reworks` nor
-  `--no-rework`. A retirement closes the item's open request to
+  `--no-rework`, and `{"finding_has_item": {"message", "item"}}` for
+  `ris item add` citing a finding another item is already for, with
+  neither `--further` nor `--no-rework`. A retirement closes the item's open request to
   retire it, if it has one.
-- `ris item retire-request I-n --reason "<why>"`, a writing seat's or
+- `ris item retire-request I-n --reason "<why>" [--kind <kind>]`, a
+  writing seat's or
   an auditor's (an advisor is refused it by its role): a request that
   the person retire an item in which there is nothing left to build,
   with the reason, which cites the merged commit or item that does the
   work. It is not a decision, and no decision is raised or taken
   anywhere in its flow. `item`; `refused`, `false`; `seat`, the seat
   that asked; and `state`, the item's state after, `blocked`. One
-  `retire_requested` event records it, with `item` and `by`, its text
+  `retire_requested` event records it, with `item` and `by`, and with
+  `kind` (as on `items_retired`) where `--kind` gives one, its text
   part carrying `reason`, and an `item_blocked` event sets the item
   aside on `{"kind": "retire_request"}`, a blocker with no `id`, beside
   what it was set aside on already. It takes an item that is ready,
@@ -700,6 +743,14 @@ is `plugins and MCP servers: not listed in this tool's output`.
 - `ris merge`: `item` and `commit` (as `merged at` says) where the merge
   has landed; else `item` and `started`, the merge put in the line, and
   false where it was running already. It returns at once.
+- `ris init [--local]`: `root`, the directory initialised; `local`,
+  true with `--local`, which keeps the rules inside `.osiris/` and
+  changes nothing tracked; `check`, the starter check written to
+  `.osiris/checks.toml`, `{"name", "command", "from"}`, `from` being the
+  project file it was chosen from, or null where none was written; and
+  `project_files`, the project files found in `root` that a starter
+  check is chosen from: the one that gave `check`, none, or the several
+  among which none was chosen.
 - `ris seat add`: `seat`, `role`, `runner`, the runner adapter written
   for it (`claude` where none was given), `model`, the model written
   for it, or null where none was given, `reasoning`, the level its
@@ -726,7 +777,9 @@ is `plugins and MCP servers: not listed in this tool's output`.
   `{"kind": "program", "check", "program"}`, `{"kind": "write", "tool",
   "path"}` or `{"kind": "network", "tool", "host"}`; empty when nothing
   is missing or `[runner] preflight` is off. `ris up` refuses with the
-  same findings, as a `config` error, before it starts any seat.
+  same findings, as a `config` error, before it starts any seat, and
+  with what a seat it would start lacks of its agent tool (the tool not
+  found, or signed out), which `ris phase open` does not look for.
   `pushes` lists the pushes of closed phases the open recorded, with
   `[push] record = "reflog"` (empty with it off), each as `ris phase
   pushed` gives one; `push_not_read` says why the remote-tracking branch
@@ -791,6 +844,33 @@ is `plugins and MCP servers: not listed in this tool's output`.
   that exits other than zero is the error `other`, whose message holds
   what it printed; an auditor or an advisor that specifies a tool not
   declared `reads_only` is the error `role_forbids`.
+- `ris eli5 D-n` gives `decision` and `explanation`, null before a case
+  is attached; an explanation carries `facts`, the facts the case rests
+  on as `ris decision explain` or `ris decision rewrite` gave them, the
+  checked ones first, each `{"fact", "checked", "how"}`, `how` being the
+  check as cited or, for one not checked, why not; and `no_facts`, why
+  the case rests on none, left out where it does not say so. A case
+  attached before facts were listed has `facts` empty and no
+  `no_facts`. The case's event, `decision_explained`, carries `facts`,
+  `checked` or `unchecked` for each, its text part `fact.<k>` and
+  `fact.<k>.how`, and `no_facts`, true where the case says why it rests
+  on none, its text part then carrying `no_facts`; both keys are left
+  out when empty or false. Each `--fact`'s check is looked up, and the
+  case refused with `{"fact_not_found": {"decision", "fact", "missing"}}`
+  where what it cites is not there: `fact` is the fact's place in the
+  case's list, from 1, which for the `--fact`s is their place among
+  them since they come first, and `missing` one of `{"kind": "no_file",
+  "path"}`, `{"kind": "past_end", "path", "line", "lines"}`, `{"kind":
+  "no_event", "event", "last"}`, `{"kind": "no_id", "id"}`,
+  `{"kind": "no_evidence", "start"}`, `{"kind": "many_evidence",
+  "start", "matches"}` and `{"kind": "changed_evidence", "start"}`, the
+  one piece that begins so having content that no longer has its id. A
+  lookup that fails (the branch merges land on not found, git failing,
+  the evidence store unreadable) is no refusal of the fact: the command
+  fails with that error. A case a seat attaches with no `--fact`, no
+  `--unchecked` and no `--no-facts`, or with `--no-facts` and an empty
+  reason, is refused with `{"no_facts_listed": "D-n"}`; the person's
+  own case may list none.
 - `ris decide` with no decision: `queue`, the open substantive
   decisions oldest first, whatever phase raised them, each entry the
   `data` that `ris eli5 D-n` gives (`decision`, and `explanation` or
@@ -882,6 +962,30 @@ is `plugins and MCP servers: not listed in this tool's output`.
   they stand failed, each with `decision`, `raised_by`, `read_by` and
   `failed`. The two lists are of the queue as the review began,
   whatever phase raised each decision.
+- Work spent on something not checked first, counted. `ris claim`
+  writes a `cited_change_shown` event (`item`, and `to`, the seat)
+  after its `item_claimed` where the brief it prints says that merged
+  work has changed code the item cites (`cited_changed` is not empty);
+  the event changes no state. Where the event cannot be written, the
+  claim stands, its JSON is as it would be, and a last line of its text
+  says that the showing was not recorded and why. `ris metrics P-n` carries
+  `not_checked_first`, counted from the events written while the phase
+  was open: `retired`, the items of its `items_retired` events by the
+  `kind` each event carries (`built`, `duplicate`, `unwanted`, and
+  `kind_not_recorded` for an event with none);
+  `claims_ended_with_no_commit`, its `item_claimed` events after which
+  the first of the item's events to settle it is its release by someone
+  (an `item_ready` that carries `by`) or its `items_retired`, and not an
+  `item_handed_over`, an `item_done`, a later `item_claimed`, an
+  `item_passed_on`, which is ris taking the item from a seat stopped on
+  a usage limit, or an `item_blocked` whose `on` holds a decision, which
+  is a substantive decision raised about the item setting it aside (a
+  block on a request to retire the item holds none, and the retire
+  after it counts); `decisions_failed_facts_checked`, its `decision_read`
+  events that are the first reading of their decision and whose
+  `failed` holds `facts_checked`; and `claims_shown_cited_change`, its
+  `cited_change_shown` events. Each is a count of events, and none
+  reads a reason, a goal or a finding.
 - How seats held back near their usage limit, counted. A run's start
   or stop that finds its seat holding back, where the log has no hold
   of that seat standing, is followed by a `hold_began` event (`seat`,
@@ -1231,6 +1335,9 @@ still held has `held_ms` unknown. `held_back` gives, by seat, how often
 and for how long each seat held back near its limit, as "How seats
 held back near their usage limit, counted" under "What a client reads
 most" says.
+`not_checked_first` counts how often work was spent on something not
+checked first, as "Work spent on something not checked first, counted"
+under "What a client reads most" says.
 `where_time_went` says where the time of the phase's items went
 between their adding and their merge, and how full the line of merges
 was, from the events the log records for them. `hand_overs` counts the
@@ -1307,14 +1414,37 @@ its openings, so an open phase is measured to the last thing recorded.
   a handed-over item with no agent running, so a merge may be counted at
   fewer seats than built it.
 - `waiting_to_merge` has, for each writing seat with a run going while
-  the phase was open, `running_ms`, that time; `waiting_ms`, the part of
-  it in which an item the seat held was done and waiting to merge; and
-  `share`, the second as a fraction of the first, to a hundredth. An
-  item waits from its `item_done` to the next event that merges it,
-  refuses its merge or takes it out of that state (`item_merged`,
-  `merge_refused`, `item_ready`, `item_blocked`, `item_claimed`, another
-  `item_done`, `item_superseded`, `items_retired`), and its wait is that
-  of the seat whose `item_claimed` came before the `item_done`.
+  the phase was open or an item of the phase waiting to merge:
+  `running_ms`, the time it had a run going while the phase was open, 0
+  for a seat there only for its wait; `tied_up_ms`, the time, inside the
+  phase's time, in which an item of the phase the seat held was handed
+  over and not yet merged, whether the seat had a run going or not; and
+  `tied_up_share`, `tied_up_ms` as a fraction of the phase's time, to a
+  hundredth. Read together they give a seat's time working, its time
+  tied to its own checks and merge, and the rest. An item waits to
+  merge from its `item_done`, recorded once its checks pass, to the
+  next event that merges it, refuses its merge or
+  takes it out of that state (`item_merged`, `merge_refused`,
+  `item_ready`, `item_blocked`, `item_claimed`, another `item_done`,
+  `item_superseded`, `items_retired`), and its wait is that of the seat
+  whose `item_claimed` came before the `item_done`. `tied_up_ms` counts
+  the wait from the `item_handed_over` that the `item_done` answers,
+  which `ris done` records before the checks run: the last one before
+  the `item_done` with none of those events between the two, and the
+  `item_done` itself where the log has none. A hand-over whose checks
+  did not pass has no `item_done` and is not counted. An item of the phase
+  is one whose phase, as the log has it now (the last of its
+  `item_added` and `item_scoped`), is the phase, so an item of an
+  earlier phase left done adds nothing.
+  `waiting_ms` and `share` are superseded by `tied_up_ms` and
+  `tied_up_share`, and keep their meaning: `waiting_ms` is the part of
+  `running_ms` in which an item the seat held, of any phase, was
+  waiting to merge, with no bound on the wait, and `share` is it as a
+  fraction of `running_ms`, to a hundredth, 0 where `running_ms` is 0.
+  A seat's session ends when it hands an item over, so a seat is not
+  running while its item waits, and the two are 0 for a seat with no
+  item left done from an earlier phase and the whole of its running
+  time for one with such an item.
 
 `cost` is what the phase cost, in the few figures a phase's
 measurements open with, over the runs started while it was open;

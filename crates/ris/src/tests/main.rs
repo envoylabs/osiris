@@ -1,8 +1,10 @@
 #[path = "json_keys.rs"]
 mod json_keys;
 use json_keys::keys;
-#[path = "readme.rs"]
-mod readme;
+#[path = "first_run.rs"]
+mod first_run;
+#[path = "hand_over_args.rs"]
+mod hand_over_args;
 use std::collections::BTreeSet;
 
 use clap::CommandFactory;
@@ -571,10 +573,67 @@ fn every_ris_command_in_a_skill_exists() {
     );
 }
 
+/// The command `words` give, from the program down, and the words left
+/// after its name: `decision explain D-4 --fact x` gives `ris decision
+/// explain` and `D-4 --fact x`.
+fn command_of<'a>(
+    program: &'a clap::Command,
+    words: &[&'a str],
+) -> (&'a clap::Command, Vec<&'a str>) {
+    match words.split_first() {
+        Some((word, rest)) => match program.find_subcommand(word) {
+            Some(sub) => command_of(sub, rest),
+            None => (program, words.to_vec()),
+        },
+        None => (program, Vec::new()),
+    }
+}
+
+/// Every flag a skill gives on a `ris` command is a flag that command,
+/// or the program, takes, so a skill cannot cite a flag that is gone.
+#[test]
+fn every_flag_a_skill_gives_is_one_its_command_takes() {
+    let program = super::Cli::command();
+    let takes = |c: &clap::Command, flag: &str| {
+        c.get_arguments()
+            .chain(program.get_arguments())
+            .any(|a| a.get_long() == Some(flag))
+    };
+    let flags: Vec<(&str, String, String)> = ris::skills::SHIPPED
+        .iter()
+        .flat_map(|skill| {
+            ris::skills::commands_named(skill.text, "ris")
+                .into_iter()
+                .map(move |command| (skill.name, command))
+        })
+        .flat_map(|(skill, command)| {
+            let words: Vec<&str> = command.split_whitespace().skip(1).collect();
+            let (c, rest) = command_of(&program, &words);
+            rest.iter()
+                .filter_map(|w| w.strip_prefix("--"))
+                .map(|flag| flag.split('=').next().unwrap_or(flag))
+                .filter(|flag| !flag.is_empty())
+                .filter(|flag| !takes(c, flag))
+                .map(|flag| (skill, command.clone(), flag.to_owned()))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert_eq!(
+        flags,
+        [],
+        "flags a skill gives that its command does not take"
+    );
+    let (explain, _) = command_of(&program, &["decision", "explain"]);
+    assert!(
+        takes(explain, "fact") && !takes(explain, "no-such-flag"),
+        "the check can fail"
+    );
+}
+
 /// Listing and printing the skills run anywhere, before a project is
 /// looked for or who is acting is read, so every role and the person may
 /// read them; the install reads the project's configuration for each
-/// tool's program, so it needs a project, as the quickstart says.
+/// tool's program, so it needs a project, as the guide says.
 #[test]
 fn the_skills_are_read_anywhere_and_the_install_needs_a_project() {
     let dir = crate::cmd::own::dir("main-skills");
@@ -599,12 +658,10 @@ fn the_skills_are_read_anywhere_and_the_install_needs_a_project() {
             "the install runs in a project"
         );
     }
-    let quickstart = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/quickstart.md"
-    ))
-    .unwrap();
-    let flat = quickstart.split_whitespace().collect::<Vec<_>>().join(" ");
+    let guide =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/guide.md"))
+            .unwrap();
+    let flat = guide.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(flat.contains("Unlike listing and printing, it runs in a project"));
     let _ = std::fs::remove_dir_all(&dir);
 }

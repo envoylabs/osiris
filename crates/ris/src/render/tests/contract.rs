@@ -94,6 +94,7 @@ fn explain(n: u32) -> Command {
         pros: vec![(0, text("small")), (1, text("fast"))],
         cons: vec![(0, text("slow"))],
         why: text("Speed matters here"),
+        facts: ris_core::fact::Facts::NoneBecause(text("it asks a preference")),
     }
 }
 
@@ -109,6 +110,7 @@ fn rewrite(n: u32) -> Command {
         pros: vec![(0, text("small")), (1, text("fast"))],
         cons: Vec::new(),
         why: text("Speed matters here"),
+        facts: ris_core::fact::Facts::NoneBecause(text("it asks a preference")),
     }
 }
 

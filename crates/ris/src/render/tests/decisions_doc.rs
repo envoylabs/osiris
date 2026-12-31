@@ -108,6 +108,7 @@ fn the_document_holds_every_decision_taken_with_its_case() {
             pros: vec![(0, text("simple"))],
             cons: vec![(1, text("a dependency"))],
             why: text("Simple is enough."),
+            facts: ris_core::fact::Facts::NoneBecause(text("it asks a preference")),
         },
         // D-3: answered outside its options.
         substantive(Actor::Person, None, "Which colour?", &["red", "blue"]),
@@ -264,6 +265,7 @@ fn the_document_holds_each_open_decision_under_the_waiting_list() {
             pros: vec![(0, text("simple"))],
             cons: vec![(1, text("a dependency"))],
             why: text("Simple is enough."),
+            facts: ris_core::fact::Facts::NoneBecause(text("it asks a preference")),
         },
         // D-3: taken; D-4: sent back to its raiser.
         mechanical("Which name?"),

@@ -1,8 +1,8 @@
 # The standing checks from .osiris/checks.toml, plus the exit scan over
 # the tree and, on the main line, the check that the rules file is
-# current. The toolchain comes from rust-toolchain.toml, which rustup
-# (preinstalled on GitHub's runners) reads, so CI and a local run use the
-# same compiler, clippy and rustfmt.
+# current. The toolchain comes from rust-toolchain.toml
+# (.github/actions/toolchain), so CI and a local run use the same
+# compiler, clippy and rustfmt.
 #
 # The scan here applies the built-in patterns only: the denylist lives in
 # each machine's .osiris/config.toml, which is never committed.
@@ -30,19 +30,12 @@ jobs:
           # closed phase, which it reads from the closing merge.
           fetch-depth: 0
 
-      - name: toolchain
-        # Installs what rust-toolchain.toml names, then prints it.
-        run: |
-          rustup toolchain install
-          rustup show active-toolchain
+      # The toolchain and the window's system package are each stated
+      # once, in an action under .github/actions that release.yml uses
+      # too.
+      - uses: ./.github/actions/toolchain
 
-      - name: system packages
-        # The map page's window (crates/ris-window) holds the system's
-        # web view, which on Linux is WebKitGTK: its development package
-        # brings GTK's with it.
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends libwebkit2gtk-4.1-dev
+      - uses: ./.github/actions/webkitgtk
 
       - name: build
         run: cargo build --workspace

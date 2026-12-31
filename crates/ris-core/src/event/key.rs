@@ -37,6 +37,20 @@ pub fn point(n: usize, side: Side, k: usize) -> String {
     format!("{}.{k}", points(n, side))
 }
 
+/// The field holding fact `k` of a decision's case.
+pub fn fact(k: usize) -> String {
+    format!("fact.{k}")
+}
+
+/// The field holding how fact `k` of a decision's case was checked, or
+/// why it was not.
+pub fn fact_how(k: usize) -> String {
+    format!("{}.how", fact(k))
+}
+
+/// The field holding why a decision's case lists no fact.
+pub const NO_FACTS: &str = "no_facts";
+
 /// The field holding the name of the `n`th model a run used.
 pub fn model(n: usize) -> String {
     format!("model.{n}")

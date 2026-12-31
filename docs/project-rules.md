@@ -10,7 +10,8 @@ take work from it.
 the cost model, the working model, the architecture, storage,
 confidentiality, a risk or a falsifier. What a command does, prints or
 accepts, and the configuration that sets it, goes in the documentation
-(`docs/quickstart.md`, `docs/json.md`), and `DESIGN.md` points there
+(`docs/guide.md`, `docs/configuration.md`, `docs/json.md`), and
+`DESIGN.md` points there
 rather than saying it again.
 
 What follows is this repository's own, beside the rules above. The file

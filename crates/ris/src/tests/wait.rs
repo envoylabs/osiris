@@ -115,6 +115,7 @@ fn an_open_item_is_claimable_by_a_writing_seat_until_it_is_retired() {
         &Command::Retire {
             items: vec![ItemId(1)],
             reason,
+            kind: None,
             actor: Actor::Person,
         },
     );
@@ -513,6 +514,7 @@ fn a_decision_sent_back_is_its_raisers_work_and_leaves_the_persons_queue() {
             pros: vec![(0, text(&p, "pro", "nothing changes"))],
             cons: vec![(1, text(&p, "con", "a reader changes"))],
             why: text(&p, "why", "a phase's log is read alone"),
+            facts: ris_core::fact::Facts::NoneBecause(text(&p, "no_facts", "it asks a preference")),
         },
     );
     let l = p.load().unwrap();

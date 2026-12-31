@@ -1,0 +1,22 @@
+# The system package a Linux job needs to build ris with its window,
+# stated once for every workflow. A job checks the repository out before
+# it uses this action, since the action is read from the checkout.
+#
+# The form of the action is unchecked, as
+# .github/actions/toolchain/action.yml says of its own, which is the
+# same.
+
+name: webkitgtk
+description: Installs WebKitGTK's development package on a Linux runner.
+
+runs:
+  using: composite
+  steps:
+    - name: system packages
+      # The window (crates/ris-window) holds the system's web view,
+      # which on Linux is WebKitGTK: its development package brings
+      # GTK's with it.
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install --yes --no-install-recommends libwebkit2gtk-4.1-dev

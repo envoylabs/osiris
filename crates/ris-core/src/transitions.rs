@@ -75,6 +75,9 @@ pub enum CommandKind {
     /// Recording that a substantive decision was refused as a seat
     /// raised it, for how it was written.
     RaiseRefused,
+    /// Recording that a seat's brief, at its claim, said merged work had
+    /// changed code the item cites.
+    CitedChangeShow,
     /// The person replacing an item that has not been started with
     /// another.
     Supersede,
@@ -185,6 +188,7 @@ impl CommandKind {
         Self::Rewrite,
         Self::ReadDecision,
         Self::RaiseRefused,
+        Self::CitedChangeShow,
         Self::Supersede,
         Self::Retire,
         Self::RetireRequest,

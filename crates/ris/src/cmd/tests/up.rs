@@ -8,9 +8,9 @@ use ris_core::ids::ItemId;
 use ris_core::primitives::StopAt;
 
 use super::{
-    Doing, Keeps, Outcome, Start, ToolMissing, awake_said, cannot_read, down_said, finish_said,
-    held_back, held_lines, holding_back, rebase_held_back, said, seats_named, settled_commits,
-    settled_of, stop_at, tools_missing, tools_missing_said, works_in_a_worktree,
+    Doing, Keeps, Outcome, Start, awake_said, cannot_read, down_said, finish_said, held_back,
+    held_lines, holding_back, rebase_held_back, said, seats_named, settled_commits, settled_of,
+    stop_at, works_in_a_worktree,
 };
 
 /// A seat that holds back near its usage limit is named with why and
@@ -472,55 +472,6 @@ fn on(
         runner: Some(runner.to_owned()),
         ..agent
     })
-}
-
-/// A seat on the second tool is refused before anything starts when
-/// that tool's program is not found, with what to do next. A seat on
-/// the first tool is not looked for here, an attended seat is started
-/// by nobody, and a seat not among those named is not this command's.
-#[test]
-fn a_seat_whose_tool_is_looked_for_and_not_found_is_refused() {
-    let agents = on(
-        agents(&[("rook", Role::Builder), ("heron", Role::Lead)]),
-        "rook",
-        "codex",
-    );
-    let runner = RunnerConfig::default();
-    let all = ["heron".to_owned(), "rook".to_owned()];
-    // A directory this test makes, holding nothing: no program is in it.
-    let empty = crate::cmd::own::dir("up-no-tool");
-    let path = empty.to_str().unwrap();
-
-    let absent = tools_missing(&agents, &runner, &all, Some(path));
-    assert_eq!(
-        absent,
-        [ToolMissing {
-            seat: "rook".into(),
-            runner: "codex",
-            program: "codex".into(),
-        }]
-    );
-    assert_eq!(
-        tools_missing_said(&absent),
-        "seat rook has runner = \"codex\", whose program `codex` is not on PATH\n  \
-         next: install it, or take the runner line off the seat in .osiris/config.toml, \
-         then `ris up`"
-    );
-    // With no PATH at all it is not found either.
-    assert_eq!(tools_missing(&agents, &runner, &all, None).len(), 1);
-    // Not named, so not started by this command.
-    assert!(tools_missing(&agents, &runner, &["heron".to_owned()], Some(path)).is_empty());
-    // Attended: the person starts it, and finds out then.
-    let attended = with(agents.clone(), "rook", |rook| AgentConfig {
-        start: false,
-        ..rook
-    });
-    assert!(tools_missing(&attended, &runner, &all, Some(path)).is_empty());
-
-    // Found once a file of that name is on the path.
-    std::fs::write(empty.join("codex"), "").unwrap();
-    assert!(tools_missing(&agents, &runner, &all, Some(path)).is_empty());
-    std::fs::remove_dir_all(&empty).unwrap();
 }
 
 /// After the line that says a seat started, `ris up` says what holds a

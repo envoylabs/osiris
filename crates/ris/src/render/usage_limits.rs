@@ -156,7 +156,7 @@ fn hold_ended(s: &Structure, item: ItemId, seat: &AgentName) -> Option<HeldUntil
         {
             Some(HeldUntil::Left)
         }
-        Structure::ItemsRetired { items } if items.contains(&item) => Some(HeldUntil::Left),
+        Structure::ItemsRetired { items, .. } if items.contains(&item) => Some(HeldUntil::Left),
         _ => None,
     }
 }

@@ -77,7 +77,8 @@ fn project(main: &Path) {
         common::built::CHECK_OK,
     )
     .unwrap();
-    SEATS.iter().for_each(|seat| {
+    // The starter gives rook, the first of them.
+    SEATS[1..].iter().for_each(|seat| {
         common::built::person(main, &["seat", "add", seat, "--role", "builder"]);
     });
     common::built::person(main, &["phase", "open", "line"]);

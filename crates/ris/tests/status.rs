@@ -18,11 +18,7 @@ fn status_shows_where_each_seat_is() {
     common::built::committed(&main, common::built::README);
     ok(&main, "person", &["init", "--local"]);
     common::built::denylist(&main);
-    ok(
-        &main,
-        "person",
-        &["seat", "add", "rook", "--role", "builder"],
-    );
+    // The starter gives rook; kite is a second builder, with no worktree.
     ok(
         &main,
         "person",

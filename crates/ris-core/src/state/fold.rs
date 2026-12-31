@@ -66,6 +66,8 @@ impl State {
                 depends_on,
                 reworks,
                 by,
+                findings,
+                further: _,
             } => self.item_added(Item {
                 id: *item,
                 phase: *phase,
@@ -80,6 +82,7 @@ impl State {
                 carries: Vec::new(),
                 reworks: *reworks,
                 added_by: by.clone(),
+                findings: findings.clone(),
                 retire_request: None,
             }),
             // The phase may be one not opened yet: a tag is a plan.
@@ -293,6 +296,9 @@ impl State {
             // A worker's process is read from the log by what stops it;
             // nothing in the state depends on it.
             Structure::WorkBegun { .. } => self,
+            // What a brief showed is counted from the log; nothing in the
+            // state depends on it.
+            Structure::CitedChangeShown { .. } => self,
             // A checkpoint is read from the log by what shows it; nothing
             // in the state depends on it.
             Structure::CheckpointMade { .. }
@@ -338,20 +344,23 @@ impl State {
                 }
             }
             // Retiring an item closes any request to retire it.
-            Structure::ItemsRetired { items } => items.iter().try_fold(self, |s, item| {
+            Structure::ItemsRetired { items, .. } => items.iter().try_fold(self, |s, item| {
                 s.with_item(seq, *item, |i| Item {
                     state: ItemState::Retired { at: seq },
                     retire_request: None,
                     ..i.clone()
                 })
             })?,
-            Structure::RetireRequested { item, by } => self.with_item(seq, *item, |i| Item {
-                retire_request: Some(RetireRequest {
-                    by: by.clone(),
-                    at: seq,
-                }),
-                ..i.clone()
-            })?,
+            Structure::RetireRequested { item, by, kind } => {
+                self.with_item(seq, *item, |i| Item {
+                    retire_request: Some(RetireRequest {
+                        by: by.clone(),
+                        at: seq,
+                        kind: *kind,
+                    }),
+                    ..i.clone()
+                })?
+            }
             // The move back to Ready, where nothing else holds the item,
             // is its own event, emitted by apply.
             Structure::RetireRefused { item, .. } => self.with_item(seq, *item, |i| Item {
@@ -394,12 +403,16 @@ impl State {
                 by,
                 pros,
                 cons,
+                facts,
+                no_facts,
             } => self.with_decision(seq, *decision, |d| Decision {
                 explained: Some(crate::primitives::Explanation {
                     at: seq,
                     by: by.clone(),
                     pros: pros.clone(),
                     cons: cons.clone(),
+                    facts: facts.clone(),
+                    no_facts: *no_facts,
                 }),
                 ..d.clone()
             })?,

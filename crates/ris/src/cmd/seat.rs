@@ -556,7 +556,7 @@ fn taken_over(
 /// appended by then, its run's start at the least, and is handed over
 /// all the same (D-236): the arguments it carries on with start no run
 /// and record nothing it has recorded.
-fn handed_on(e: CliError, seat: &str, quiet: bool, status: Option<i32>) -> CliError {
+pub(crate) fn handed_on(e: CliError, seat: &str, quiet: bool, status: Option<i32>) -> CliError {
     if matches!(e, CliError::HandOver { .. }) {
         return e;
     }
