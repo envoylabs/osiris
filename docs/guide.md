@@ -1043,7 +1043,11 @@ triangle, in the colour of a stopped seat, while it is down and a seat
 is due or has work in its queue, or it ended with no record or with an
 error. Rest the pointer on the mark for the line `ris status` prints of
 the supervisor, with `ris up` as the next step where it is down. The
-map is drawn again when a merge moves the phase's branch or an auditor
+Decisions tab carries, on every view, how many things wait on you: the
+decisions queued for you and the open requests to retire an item,
+counted together, in the colour of the triangle. Rest the pointer on
+the tab for how many of each; where nothing waits it carries no count.
+The map is drawn again when a merge moves the phase's branch or an auditor
 records a risk judgement, and for nothing else; a redraw keeps your
 place where the new map still has it: the file picked and where its
 diff is scrolled to, the rows you expanded, and which of the list, the

@@ -64,6 +64,10 @@
   #bar #supervisor.up { color: var(--added); }
   #bar #supervisor.down { color: var(--faint); }
   #bar #supervisor.fault { color: var(--deleted); }
+  /* How many things wait on the person, in the Decisions tab: in the
+     colour of the supervisor's fault, the bar's colour for what needs
+     attention. */
+  #bar #decisions-waits { margin-left: 6px; color: var(--deleted); }
   /* The progress, leap, backlog, decisions and metrics views are laid
      out as their own pages' bodies are. */
   #progress-view, #leap-view, #backlog-view, #decisions-view, #metrics-view {
@@ -147,7 +151,7 @@
   <button id="tab-map" type="button" role="tab" aria-selected="false" aria-controls="map-view" tabindex="-1">Map</button>
   <button id="tab-leap" type="button" role="tab" aria-selected="false" aria-controls="leap-view" tabindex="-1">Leap</button>
   <button id="tab-backlog" type="button" role="tab" aria-selected="false" aria-controls="backlog-view" tabindex="-1">Backlog</button>
-  <button id="tab-decisions" type="button" role="tab" aria-selected="false" aria-controls="decisions-view" tabindex="-1">Decisions</button>
+  <button id="tab-decisions" type="button" role="tab" aria-selected="false" aria-controls="decisions-view" tabindex="-1">Decisions<span id="decisions-waits" hidden></span></button>
   <button id="tab-metrics" type="button" role="tab" aria-selected="false" aria-controls="metrics-view" tabindex="-1">Metrics</button>
   <span id="supervisor" role="img"></span>
   <span>&#x2190; &#x2192; move between them; click an id to read it</span>
@@ -207,6 +211,16 @@
 <script nonce="/*NONCE*/">/*DECISIONS_SCRIPT*/</script>
 <script nonce="/*NONCE*/">/*METRICS_SCRIPT*/</script>
 <script nonce="/*NONCE*/">
+// How many things wait on the person in the decisions document `doc`:
+// the decisions queued for them, and the retire requests open.
+function waitsOnPerson(doc) {
+  "use strict";
+  return {
+    decisions: (doc.waiting || []).length,
+    retires: (doc.retire_requests || []).length
+  };
+}
+
 (function () {
   "use strict";
   // The views, in the bar's order, and which is shown. The progress,
@@ -310,6 +324,22 @@
   };
   supervisor(JSON.parse(byId("progress-data").textContent));
 
+  // The count in the Decisions tab, which is there whichever view is
+  // shown: how many things wait on the person in the decisions document
+  // (`waitsOnPerson`), the decisions and the retire requests together,
+  // with how many of each as the tab's title. Where nothing waits, the
+  // tab carries no count and no title.
+  var waits = function (doc) {
+    var n = waitsOnPerson(doc);
+    var all = n.decisions + n.retires;
+    var count = byId("decisions-waits");
+    count.hidden = all === 0;
+    count.textContent = all === 0 ? "" : String(all);
+    byId("tab-decisions").title = all === 0 ? "" :
+      n.decisions + " decision(s) and " + n.retires + " retire request(s) wait on you";
+  };
+  waits(JSON.parse(byId("decisions-data").textContent));
+
   // The page's address gives the view shown as `#view=NAME`, a fragment
   // that is no element's id. Set to one that is, the browser scrolls to
   // that element and moves the focus to it, or to the body when it
@@ -396,12 +426,14 @@
 
   // In the window, each later map document is asked for at its own
   // path. Opened anywhere else, the asking fails and the map stays as
-  // first drawn. The bar asks for the progress document on its own
-  // account, apart from the Progress view's asking, so that neither
-  // script depends on the other's.
+  // first drawn. The bar asks for the progress document and the
+  // decisions document on its own account, apart from the asking of the
+  // Progress and Decisions views, so that no script depends on
+  // another's.
   if (typeof follow === "function") {
     follow("map", function (doc) { mapDoc = doc; map(false); }, 1000);
     follow("progress", supervisor, 1000);
+    follow("decisions", waits, 1000);
   }}());
 </script>
 </body>

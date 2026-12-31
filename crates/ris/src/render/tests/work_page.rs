@@ -807,6 +807,88 @@ fn each_state_of_the_supervisor_has_its_colour() {
     assert!(progress.contains("#page .quiet { color: var(--faint); }"));
 }
 
+/// The decisions document in each of the four ways something waits on
+/// the person or does not, with how many decisions and how many retire
+/// requests wait in it: nothing, decisions only, retire requests only,
+/// and both.
+fn waits_on_the_person() -> [(Value, u64, u64); 4] {
+    let no_requests = |doc: &Value| set(doc, "/retire_requests", json!([]));
+    [
+        (no_requests(&decisions()), 0, 0),
+        (no_requests(&decisions_with_waiting()), 2, 0),
+        (decisions(), 0, 1),
+        (decisions_with_waiting(), 2, 1),
+    ]
+}
+
+/// What waits on the person is counted from the decisions document: its
+/// queued decisions and its open retire requests, each on its own.
+#[test]
+fn what_waits_on_the_person_is_counted_from_the_decisions_document() {
+    let page = open(&progress("show the work"), &first_map(), "");
+    for (doc, decisions, retires) in waits_on_the_person() {
+        assert_eq!(
+            read(&page, &format!("JSON.stringify(waitsOnPerson({doc}))")),
+            json!({"decisions": decisions, "retires": retires})
+        );
+    }
+    // A document that carries neither list has nothing waiting.
+    assert_eq!(
+        read(&page, "JSON.stringify(waitsOnPerson({}))"),
+        json!({"decisions": 0, "retires": 0})
+    );
+}
+
+/// The Decisions tab carries how many things wait on the person, the
+/// decisions and the retire requests together, with how many of each as
+/// its title, and carries nothing where nothing waits. The count is in
+/// the bar, so it is drawn whichever view is shown, from the first
+/// document and from each later one.
+#[test]
+fn the_decisions_tab_carries_how_many_things_wait_on_the_person() {
+    // The count is the tab's own, inside its button: the stand-in keeps
+    // no element inside another, so the markup is read for it.
+    assert!(SHELL.contains(">Decisions<span id=\"decisions-waits\" hidden></span></button>"));
+    let drawn = |decisions: u64, retires: u64| match decisions + retires {
+        0 => json!({"hidden": true, "count": "", "title": ""}),
+        all => json!({
+            "hidden": false,
+            "count": all.to_string(),
+            "title": format!(
+                "{decisions} decision(s) and {retires} retire request(s) wait on you"
+            )
+        }),
+    };
+    let tab = |page: &Page| read(page, "__decisionsWaits()");
+
+    // A later document changes the count, on a view that is not the
+    // Decisions view.
+    let page = open(&progress("show the work"), &first_map(), &at("map"));
+    assert_eq!(work(&page)["selected"], json!(["map"]));
+    for (doc, decisions, retires) in waits_on_the_person() {
+        hand(&page, "decisions", &doc);
+        assert_eq!(tab(&page), drawn(decisions, retires));
+    }
+
+    // A page's first document is counted as it opens.
+    for (doc, decisions, retires) in waits_on_the_person() {
+        let docs = Docs {
+            decisions: doc,
+            ..Docs::of(&progress("show the work"), &first_map())
+        };
+        let page = open_all(&docs, "", View::Progress);
+        assert_eq!(tab(&page), drawn(decisions, retires));
+    }
+}
+
+/// The count is in the colour the bar marks a fault of the supervisor
+/// in, its colour for what needs attention.
+#[test]
+fn the_count_of_what_waits_has_the_bar_s_colour_for_attention() {
+    assert!(SHELL.contains("#bar #decisions-waits { margin-left: 6px; color: var(--deleted); }"));
+    assert!(SHELL.contains("#bar #supervisor.fault { color: var(--deleted); }"));
+}
+
 #[test]
 fn each_view_draws_its_own_document_and_asks_for_it_at_its_own_path() {
     let page = open(&progress("show the work"), &first_map(), "");

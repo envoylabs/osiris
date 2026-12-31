@@ -158,6 +158,17 @@ function __supervisor() {
   });
 }
 
+// What a reader sees of the count in the Decisions tab, and the tab's
+// title: `{ hidden, count, title }`.
+function __decisionsWaits() {
+  var count = document.getElementById("decisions-waits");
+  return JSON.stringify({
+    hidden: Boolean(count.hidden),
+    count: count.textContent,
+    title: __tab("decisions").title || ""
+  });
+}
+
 // What a reader sees of the pane that shows the record an id refers to.
 function __record() {
   return JSON.stringify({
