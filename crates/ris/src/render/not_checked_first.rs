@@ -6,12 +6,14 @@
 //! records, by kind and by the ids they carry, and none from the words
 //! of a reason, a goal or a finding.
 
+use itertools::Itertools;
 use ris_core::event::{Event, Structure};
-use ris_core::ids::{DecisionId, ItemId};
+use ris_core::ids::ItemId;
 use ris_core::primitives::{Blocker, RetireKind};
 use ris_core::standard::ReaderPoint;
 
 use crate::schema::metrics::{NotCheckedFirst, RetiredByKind};
+use crate::standard::first_reading;
 
 #[cfg(test)]
 #[path = "tests/not_checked_first.rs"]
@@ -32,12 +34,10 @@ pub(super) fn not_checked_first(log: &[Event], during: &[&Event]) -> NotCheckedF
         decisions_failed_facts_checked: during
             .iter()
             .filter(|e| match &e.structure {
-                Structure::DecisionRead {
-                    decision, failed, ..
-                } => {
-                    failed.contains(&ReaderPoint::FactsChecked)
-                        && is_first_reading(log, e.seq, *decision)
-                }
+                Structure::DecisionRead { decision, .. } => first_reading(log, *decision)
+                    .is_some_and(|(seq, failed)| {
+                        seq == e.seq && failed.contains(&ReaderPoint::FactsChecked)
+                    }),
                 _ => false,
             })
             .count(),
@@ -51,15 +51,15 @@ pub(super) fn not_checked_first(log: &[Event], during: &[&Event]) -> NotCheckedF
 /// The items retired among `during`, counted by the kind each retire
 /// records.
 fn retired(during: &[&Event]) -> RetiredByKind {
-    let of = |kind: Option<RetireKind>| -> usize {
-        during
-            .iter()
-            .filter_map(|e| match &e.structure {
-                Structure::ItemsRetired { items, kind: k } if *k == kind => Some(items.len()),
-                _ => None,
-            })
-            .sum()
-    };
+    let by_kind = during
+        .iter()
+        .filter_map(|e| match &e.structure {
+            Structure::ItemsRetired { items, kind } => Some((*kind, items.len())),
+            _ => None,
+        })
+        .into_grouping_map()
+        .sum();
+    let of = |kind: Option<RetireKind>| by_kind.get(&kind).copied().unwrap_or(0);
     RetiredByKind {
         built: of(Some(RetireKind::Built)),
         duplicate: of(Some(RetireKind::Duplicate)),
@@ -104,15 +104,4 @@ fn ended_with_no_commit(log: &[Event], claimed: u64, item: ItemId) -> bool {
             _ => None,
         })
         .unwrap_or(false)
-}
-
-/// Whether the reading of `decision` recorded at `read` is its first in
-/// `log`.
-fn is_first_reading(log: &[Event], read: u64, decision: DecisionId) -> bool {
-    !log.iter().take_while(|e| e.seq < read).any(|e| {
-        matches!(
-            &e.structure,
-            Structure::DecisionRead { decision: d, .. } if *d == decision
-        )
-    })
 }

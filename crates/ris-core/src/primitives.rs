@@ -138,7 +138,7 @@ pub struct RetireRequest {
 /// for one, is recorded with beside the words of its reason, so that
 /// retirements are counted by it and nothing is read out of the words.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RetireKind {
     /// Merged work already does what the item asks.

@@ -15,6 +15,7 @@ use itertools::Itertools;
 use ris_core::event::{Event, Structure};
 use ris_core::ids::{Actor, AgentName, DecisionId};
 use ris_core::primitives::{Decision, DecisionClass, Reading};
+use ris_core::standard::ReaderPoint;
 
 use crate::project::Loaded;
 use crate::schema::metrics::DecisionsWritten;
@@ -116,19 +117,24 @@ pub fn total<'a>(of_seats: impl IntoIterator<Item = &'a DecisionsWritten>) -> De
         })
 }
 
+/// The first reading of `decision` in `log`, as the sequence number of
+/// the event that records it and the points it failed; none where no
+/// auditor has read it.
+pub(crate) fn first_reading(log: &[Event], decision: DecisionId) -> Option<(u64, &[ReaderPoint])> {
+    log.iter().find_map(|e| match &e.structure {
+        Structure::DecisionRead {
+            decision: d,
+            failed,
+            ..
+        } if *d == decision => Some((e.seq, failed.as_slice())),
+        _ => None,
+    })
+}
+
 /// Whether the first reading of `decision` in `log` passed: false where
 /// it failed, and where no auditor has read it.
 fn passed_first_reading(log: &[Event], decision: DecisionId) -> bool {
-    log.iter()
-        .find_map(|e| match &e.structure {
-            Structure::DecisionRead {
-                decision: d,
-                failed,
-                ..
-            } if *d == decision => Some(failed.is_empty()),
-            _ => None,
-        })
-        .unwrap_or(false)
+    first_reading(log, decision).is_some_and(|(_, failed)| failed.is_empty())
 }
 
 /// How many times a case was attached to `decision` in `log`: more than
