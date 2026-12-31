@@ -82,7 +82,10 @@
 #   artifact action's README states a permission of the workflow's
 #   token that it needs.
 #
-# Unchecked, written from no page read: that the filter `v*` starts the
+# Unchecked, written from no page read: that gh acts on the repository
+# GH_REPO gives (owner/name), which every step that runs gh sets to the
+# workflow's own repository, so that none depends on the directory it
+# runs in or on a checkout's git remote; that the filter `v*` starts the
 # workflow for a tag that begins with v; `gh release create` with
 # --generate-notes and with --draft; `gh release view` with
 # `--json isDraft --jq .isDraft`, that it prints true for a draft and
@@ -143,6 +146,7 @@ jobs:
         env:
           # The workflow's own token, for gh: no secret is configured for this.
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           draft="$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft || echo none)"
           case "$draft" in
@@ -218,11 +222,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      # gh finds the repository from the checkout's remote.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
+      # No checkout: gh is given the repository by GH_REPO, and no step
+      # reads the repository's files.
       - name: take the binaries
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -239,9 +240,11 @@ jobs:
         # files that run attached.
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP"/assets/ris-* "$RUNNER_TEMP/assets/SHA256SUMS" --clobber
 
       - name: publish the release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: gh release edit "$GITHUB_REF_NAME" --draft=false
