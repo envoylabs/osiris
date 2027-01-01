@@ -2906,7 +2906,7 @@ dependencies = [
 
 [[package]]
 name = "ris"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anstyle",
  "boa_engine",
@@ -2938,7 +2938,7 @@ dependencies = [
 
 [[package]]
 name = "ris-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "derive_more",
  "itertools",
@@ -2953,7 +2953,7 @@ dependencies = [
 
 [[package]]
 name = "ris-store-sqlite"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ris-core",
  "rusqlite",
@@ -2963,7 +2963,7 @@ dependencies = [
 
 [[package]]
 name = "ris-window"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "tao",
  "wry",
